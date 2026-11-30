@@ -5,7 +5,7 @@
 | 功能 | 参考方向 | TNT 设置路径 | 适配策略 |
 | --- | --- | --- | --- |
 | 强制显示全屏按钮 | QEdge | 聊天增强 / 输入框 | 仅匹配全屏按钮状态类中首参数为 Boolean 的构造器 |
-| 强制使用系统 Emoji | QFun | 聊天增强 / 表情显示 | 仅处理两个具名、int 返回值的 Emoji resolver |
+| 强制使用系统 Emoji | QFun | 聊天增强 / 表情显示 | 仅处理两个具名、int 返回值的 Emoji resolver |\n| 隐藏主页顶部横幅广告 | QEdge | 界面净化 / 主页 | 只清空 LebaPluginBannerView#setData(List) 数据；不拦截 SSO 网络请求 |
 | 屏蔽虚拟形象 | QEdge | 界面净化 / 表情面板 | 同时过滤面板数据和 tab adapter 数据，按对象运行时类型缓存 type 字段 |
 | 移除超级表情 | QEdge | 界面净化 / 表情面板 | 过滤相同数据源；发生删除时让 ViewPager 页面失效并重建 |
 
