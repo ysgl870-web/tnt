@@ -171,6 +171,243 @@ private object QQInspectorAppearanceDialog {
 }
 
 /**
+ * Configures the host Activity's Android status and navigation bars.
+ * Values are persisted once and re-applied to each resumed QQ/TIM Activity.
+ */
+private object QQInterfaceStateDialog {
+    private const val STATUS_ENABLED = "tnt_qq_status_bar_enabled_v1"
+    private const val NAV_ENABLED = "tnt_qq_navigation_bar_enabled_v1"
+    private const val STATUS_COLOR = "tnt_qq_status_bar_color_v1"
+    private const val NAV_COLOR = "tnt_qq_navigation_bar_color_v1"
+    private const val STATUS_ALPHA = "tnt_qq_status_bar_alpha_v1"
+    private const val NAV_ALPHA = "tnt_qq_navigation_bar_alpha_v1"
+    private const val LIGHT_STATUS = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+    private const val LIGHT_NAV = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+
+    private val palette = listOf(
+        "深海蓝" to 0x182740,
+        "曜石黑" to 0x17191F,
+        "星空紫" to 0x302044,
+        "翡翠绿" to 0x173A32,
+        "雾面白" to 0xF4F7FB
+    )
+
+    private data class SavedBars(
+        val statusColor: Int,
+        val navigationColor: Int,
+        val lightFlags: Int,
+        val statusContrast: Boolean,
+        val navigationContrast: Boolean
+    )
+
+    private data class BarControls(
+        val enabled: android.widget.CheckBox,
+        val alpha: android.widget.SeekBar,
+        var color: Int
+    )
+
+    private val saved = java.util.WeakHashMap<android.view.Window, SavedBars>()
+
+    fun show(context: Context) {
+        val config = ConfigManager.getDefaultConfig()
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 18), dp(context, 10), dp(context, 18), dp(context, 8))
+        }
+
+        fun addBar(
+            title: String,
+            enabledKey: String,
+            colorKey: String,
+            alphaKey: String
+        ): BarControls {
+            val enabled = android.widget.CheckBox(context).apply {
+                text = title
+                textSize = 14f
+                setTextColor(0xFF172A40.toInt())
+                isChecked = config.getBooleanOrFalse(enabledKey)
+            }
+            content.addView(enabled)
+
+            val colorSummary = TextView(context).apply {
+                textSize = 12f
+                setTextColor(0xFF456078.toInt())
+                setPadding(dp(context, 4), dp(context, 3), dp(context, 4), dp(context, 4))
+            }
+            content.addView(colorSummary)
+
+            val seek = android.widget.SeekBar(context).apply {
+                max = 100
+                progress = config.getIntOrDefault(alphaKey, 100).coerceIn(0, 100)
+            }
+            val alphaLabel = TextView(context).apply {
+                textSize = 12f
+                setTextColor(0xFF456078.toInt())
+                text = "颜色浓度：${seek.progress}%"
+            }
+            content.addView(alphaLabel)
+            content.addView(seek, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 36)
+            ))
+            seek.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                    alphaLabel.text = "颜色浓度：${progress}%"
+                }
+                override fun onStartTrackingTouch(bar: android.widget.SeekBar?) = Unit
+                override fun onStopTrackingTouch(bar: android.widget.SeekBar?) = Unit
+            })
+
+            val controls = BarControls(
+                enabled,
+                seek,
+                config.getIntOrDefault(colorKey, palette.first().second).and(0xFFFFFF)
+            )
+            val colorRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            palette.forEach { (name, value) ->
+                val chip = TextView(context).apply {
+                    text = name
+                    textSize = 10f
+                    gravity = Gravity.CENTER
+                    setTextColor(if (value == 0xF4F7FB) 0xFF172A40.toInt() else 0xFFFFFFFF.toInt())
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(context, 8).toFloat()
+                        setColor(0xFF000000.toInt() or value)
+                        setStroke(dp(context, 1), 0x665A7189)
+                    }
+                    setPadding(dp(context, 2), dp(context, 8), dp(context, 2), dp(context, 8))
+                    setOnClickListener {
+                        controls.color = value
+                        controls.enabled.isChecked = true
+                        colorSummary.text = "当前颜色：${name}"
+                    }
+                }
+                colorRow.addView(chip, LinearLayout.LayoutParams(0, dp(context, 36), 1f).apply {
+                    if (colorRow.childCount > 0) marginStart = dp(context, 4)
+                })
+            }
+            content.addView(colorRow)
+            val initialName = palette.firstOrNull { it.second == controls.color }?.first ?: "自定义颜色"
+            colorSummary.text = "当前颜色：${initialName}"
+            content.addView(View(context).apply {
+                setBackgroundColor(0x223C5974)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 1)).apply {
+                topMargin = dp(context, 12)
+                bottomMargin = dp(context, 8)
+            })
+            return controls
+        }
+
+        val status = addBar("启用顶部状态栏颜色", STATUS_ENABLED, STATUS_COLOR, STATUS_ALPHA)
+        val navigation = addBar("启用底部导航栏颜色", NAV_ENABLED, NAV_COLOR, NAV_ALPHA)
+
+        AlertDialog.Builder(context)
+            .setTitle("顶栏 / 底栏参数")
+            .setMessage("分别设置 QQ 顶部状态栏和底部系统导航栏。关闭开关后会恢复该页面原来的颜色与图标样式。")
+            .setView(content)
+            .setPositiveButton("保存并应用") { _, _ ->
+                config.edit()
+                    .putBoolean(STATUS_ENABLED, status.enabled.isChecked)
+                    .putBoolean(NAV_ENABLED, navigation.enabled.isChecked)
+                    .putInt(STATUS_COLOR, status.color)
+                    .putInt(NAV_COLOR, navigation.color)
+                    .putInt(STATUS_ALPHA, status.alpha.progress)
+                    .putInt(NAV_ALPHA, navigation.alpha.progress)
+                    .apply()
+                val activity = findActivity(context) ?: runCatching { ContextUtils.getCurrentActivity() }.getOrNull()
+                if (activity != null) apply(activity)
+                Toast.makeText(context, "顶栏 / 底栏参数已保存", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("取消", null)
+            .showInspectorStyled(context, .88f)
+    }
+
+    fun apply(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        if (activity.packageName !in setOf("com.tencent.mobileqq", "com.tencent.tim")) return
+
+        val config = ConfigManager.getDefaultConfig()
+        val statusEnabled = config.getBooleanOrFalse(STATUS_ENABLED)
+        val navEnabled = config.getBooleanOrFalse(NAV_ENABLED)
+        val window = activity.window
+        val decor = window.decorView
+        val original = synchronized(saved) {
+            saved[window] ?: if (statusEnabled || navEnabled) {
+                val flags = decor.systemUiVisibility
+                SavedBars(
+                    statusColor = window.statusBarColor,
+                    navigationColor = window.navigationBarColor,
+                    lightFlags = flags and (LIGHT_STATUS or LIGHT_NAV),
+                    statusContrast = if (android.os.Build.VERSION.SDK_INT >= 29) window.isStatusBarContrastEnforced else false,
+                    navigationContrast = if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced else false
+                ).also { saved[window] = it }
+            } else null
+        } ?: return
+
+        var flags = decor.systemUiVisibility
+        if (statusEnabled) {
+            val color = blend(original.statusColor, config.getIntOrDefault(STATUS_COLOR, palette.first().second),
+                config.getIntOrDefault(STATUS_ALPHA, 100))
+            window.statusBarColor = color
+            flags = if (isLight(color)) flags or LIGHT_STATUS else flags and LIGHT_STATUS.inv()
+        } else {
+            window.statusBarColor = original.statusColor
+            flags = (flags and LIGHT_STATUS.inv()) or (original.lightFlags and LIGHT_STATUS)
+        }
+
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            if (navEnabled) {
+                val color = blend(original.navigationColor, config.getIntOrDefault(NAV_COLOR, palette.first().second),
+                    config.getIntOrDefault(NAV_ALPHA, 100))
+                window.navigationBarColor = color
+                flags = if (isLight(color)) flags or LIGHT_NAV else flags and LIGHT_NAV.inv()
+            } else {
+                window.navigationBarColor = original.navigationColor
+                flags = (flags and LIGHT_NAV.inv()) or (original.lightFlags and LIGHT_NAV)
+            }
+        } else if (!navEnabled) {
+            window.navigationBarColor = original.navigationColor
+        }
+
+        if (decor.systemUiVisibility != flags) decor.systemUiVisibility = flags
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            window.isStatusBarContrastEnforced = if (statusEnabled) false else original.statusContrast
+            window.isNavigationBarContrastEnforced = if (navEnabled) false else original.navigationContrast
+        }
+
+        if (!statusEnabled && !navEnabled) synchronized(saved) { saved.remove(window) }
+    }
+
+    private fun blend(base: Int, overlayRgb: Int, opacity: Int): Int {
+        val amount = opacity.coerceIn(0, 100) / 100f
+        val inverse = 1f - amount
+        val r = (((base shr 16) and 0xFF) * inverse + ((overlayRgb shr 16) and 0xFF) * amount).toInt()
+        val g = (((base shr 8) and 0xFF) * inverse + ((overlayRgb shr 8) and 0xFF) * amount).toInt()
+        val b = ((base and 0xFF) * inverse + (overlayRgb and 0xFF) * amount).toInt()
+        return android.graphics.Color.rgb(r, g, b)
+    }
+
+    private fun isLight(color: Int): Boolean {
+        val red = (color shr 16) and 0xFF
+        val green = (color shr 8) and 0xFF
+        val blue = color and 0xFF
+        return (red * 299 + green * 587 + blue * 114) >= 150_000
+    }
+
+    private fun findActivity(context: Context): Activity? {
+        var current: Context? = context
+        repeat(12) {
+            val candidate = current ?: return@repeat
+            if (candidate is Activity) return candidate
+            current = (candidate as? android.content.ContextWrapper)?.baseContext
+        }
+        return null
+    }
+}
+
+/**
  * A one-shot history viewer. Link capture is activated with 抓取区控件探测器.
  */
 @HookItem(
@@ -333,6 +570,7 @@ private object QQInspectorRuntime {
     private const val BUTTON_TAG = "tnt.qq.inspector.entry"
     private const val PANEL_OPEN_KEY = "tnt_qq_inspector_panel_open_v1"
     @Volatile private var lastActivity = java.lang.ref.WeakReference<Activity>(null)
+    private val appliedRoots = WeakHashMap<Activity, WeakReference<ViewGroup>>()
 
     fun install(fallbackActivity: Activity? = null) {
         if (installed) return
@@ -344,20 +582,27 @@ private object QQInspectorRuntime {
                 ?: return
             try {
                 app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-                    override fun onActivityCreated(activity: Activity, state: Bundle?) {
-                        if (isEnabled()) {
-                            runCatching { QQInspectorLinks.captureActivity(activity) }
-                                .onFailure { Logger.w("TNT Activity URL scan failed: " + it.javaClass.simpleName) }
-                        }
-                    }
+                    override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
                     override fun onActivityStarted(activity: Activity) = Unit
                     override fun onActivityResumed(activity: Activity) {
+                        // Apply saved bar values on resume; defer tree work until the content root changes.
+                        // Full URL extraction is deliberately user-triggered by the page scanner.
                         activity.window.decorView.post {
                             runCatching {
+                                QQInterfaceStateDialog.apply(activity)
                                 if (isEnabled()) {
-                                    QQInspectorLinks.captureActivity(activity)
-                                    InspectorControlState.applyPersistent(activity)
-                                    QQInspectorPersistentControls.apply(activity)
+                                    val root = activity.findViewById<ViewGroup>(android.R.id.content)
+                                    val shouldApplyRules = synchronized(appliedRoots) {
+                                        val previous = appliedRoots[activity]?.get()
+                                        if (root != null && previous !== root) {
+                                            appliedRoots[activity] = WeakReference(root)
+                                            true
+                                        } else false
+                                    }
+                                    if (shouldApplyRules) {
+                                        InspectorControlState.applyPersistent(activity)
+                                        QQInspectorPersistentControls.apply(activity)
+                                    }
                                     attach(activity)
                                 } else {
                                     setPanelOpen(false)
@@ -373,6 +618,7 @@ private object QQInspectorRuntime {
                     override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
                     override fun onActivityDestroyed(activity: Activity) {
                         removeOverlayOnly(activity)
+                        synchronized(appliedRoots) { appliedRoots.remove(activity) }
                         if (lastActivity.get() === activity) lastActivity.clear()
                     }
                 })
