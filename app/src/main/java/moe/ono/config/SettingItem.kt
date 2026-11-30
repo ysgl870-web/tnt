@@ -5,6 +5,22 @@ import moe.ono.hooks._base.BaseHookItem
 import moe.ono.hooks._base.BaseSwitchFunctionHookItem
 import moe.ono.hooks._core.factory.HookItemFactory
 
+/**
+ * Runtime description for one feature row in the TNT settings center.
+ * Keep this model separate from the safe row-discovery functions below.
+ */
+data class SettingItem(
+    val key: String,
+    val title: String,
+    val path: String,
+    val t: String,
+    val group: String = t,
+    val iconResId: Int? = null,
+    val summary: String? = null,
+    val isSwitch: Boolean,
+    val clazz: BaseHookItem
+)
+
 private fun buildSettingItem(
     hookItem: BaseHookItem,
     isSwitch: Boolean
