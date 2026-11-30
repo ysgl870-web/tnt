@@ -189,6 +189,7 @@ open class OUOSettingActivity : BaseActivity() {
 
     class SettingsFragment : PreferenceFragmentCompat() {
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+            try {
             setPreferencesFromResource(R.xml.root_preferences, rootKey)
             val version = findPreference<Preference>("version")
             val buildTime = findPreference<Preference>("build_time")
@@ -496,6 +497,16 @@ open class OUOSettingActivity : BaseActivity() {
                 }
                 extraBaseGroup.addPreference(preference)
                 screen.addPreference(extraBaseGroup)
+            }
+            } catch (error: Throwable) {
+                android.util.Log.e("TNT-Settings", "Failed to build feature area: " + t, error)
+                val fallback = preferenceManager.createPreferenceScreen(requireContext())
+                fallback.addPreference(Preference(requireContext()).apply {
+                    title = "分区暂时无法加载"
+                    summary = "已阻止设置页闪退。请查看日志中 TNT-Settings 的错误详情；通常是某个宿主版本的功能项异常。"
+                    isSelectable = false
+                })
+                preferenceScreen = fallback
             }
         }
 
