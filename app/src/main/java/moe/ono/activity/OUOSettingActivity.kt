@@ -27,6 +27,7 @@ import moe.ono.BuildConfig
 import moe.ono.R
 import moe.ono.config.ConfigManager
 import moe.ono.config.GrabAreaConfig
+import moe.ono.config.FeatureAreaConfig
 import moe.ono.config.SettingItem
 import moe.ono.config.getDynamicClickableSettings
 import moe.ono.config.getDynamicSwitchSettings
@@ -362,8 +363,9 @@ open class OUOSettingActivity : BaseActivity() {
             GrabAreaConfig.migrateLegacySettings(
                 (allSwitchSettings + allClickableSettings).map { it.clazz }.distinctBy { it.path }
             )
-            val grabAreaEnabled = config.getBooleanOrFalse(GrabAreaConfig.MASTER_KEY)
-            val grabAreaGroups = ArrayList<PreferenceCategory>()
+            val areaKey = FeatureAreaConfig.masterKeyForZone(t)
+            val areaEnabled = config.getBooleanOrDefault(areaKey, true)
+            val areaGroups = ArrayList<PreferenceCategory>()
 
             fun addSwitch(settingItem: SettingItem, target: PreferenceCategory? = null) {
                 val preference = MaterialSwitchPreference(requireContext()).apply {
@@ -371,11 +373,8 @@ open class OUOSettingActivity : BaseActivity() {
                     title = settingItem.title
                     summary = settingItem.summary
                     icon = settingItem.iconResId?.let { requireContext().getDrawable(it) }
-                    // Read the persisted value so temporarily disabling the master switch
-                    // never erases or visually loses each feature's own preference.
-                    isChecked = if (settingItem.t == GrabAreaConfig.CATEGORY) {
-                        config.getBooleanOrFalse("$PrekXXX${settingItem.path}")
-                    } else settingItem.isSwitch
+                    // Per-feature preferences survive an area master switch being turned off.
+                    isChecked = config.getBooleanOrFalse("$PrekXXX${settingItem.path}")
                     isPersistent = false
                     setOnPreferenceClickListener {
                         handleItemClick(settingItem, isChecked)
@@ -403,31 +402,33 @@ open class OUOSettingActivity : BaseActivity() {
             val switches = allSwitchSettings.filter { it.t == t }
             val actions = allClickableSettings.filter { it.t == t }
 
-            if (t == GrabAreaConfig.CATEGORY) {
-                val masterGroup = PreferenceCategory(requireContext()).apply {
-                    title = "抓取区总开关"
-                    summary = "集中启用或停用本区功能；修改后重启 QQ 生效"
+            // Version 3 layout: a compact, persistent master row followed by grouped
+            // feature categories. Disabling a zone never clears individual choices.
+            val masterGroup = PreferenceCategory(requireContext()).apply {
+                title = "$t · 总开关"
+                summary = "集中启用或停用本区功能；单项开关状态会保留，修改后重启 QQ 生效"
+            }
+            screen.addPreference(masterGroup)
+            val masterSwitch = MaterialSwitchPreference(requireContext()).apply {
+                key = areaKey
+                title = "开启$t"
+                summary = "关闭后本区功能不会在 QQ 启动时加载"
+                isChecked = areaEnabled
+                isPersistent = false
+                setOnPreferenceClickListener {
+                    val enabledNow = isChecked
+                    config.edit().putBoolean(areaKey, enabledNow).apply()
+                    areaGroups.forEach { it.isEnabled = enabledNow }
+                    Toasts.info(
+                        requireContext(),
+                        if (enabledNow) "$t 已开启，重启 QQ 后生效" else "$t 已停用，重启 QQ 后生效"
+                    )
+                    true
                 }
-                screen.addPreference(masterGroup)
-                val masterSwitch = MaterialSwitchPreference(requireContext()).apply {
-                    key = GrabAreaConfig.MASTER_KEY
-                    title = "开启抓取区"
-                    summary = "关闭后抓取区 hooks 不会在 QQ 启动时加载；单项开关状态会保留"
-                    isChecked = grabAreaEnabled
-                    isPersistent = false
-                    setOnPreferenceClickListener {
-                        val enabledNow = isChecked
-                        config.edit().putBoolean(GrabAreaConfig.MASTER_KEY, enabledNow).apply()
-                        grabAreaGroups.forEach { it.isEnabled = enabledNow }
-                        Toasts.info(
-                            requireContext(),
-                            if (enabledNow) "抓取区已开启，重启 QQ 后生效" else "抓取区已停用，重启 QQ 后生效"
-                        )
-                        true
-                    }
-                }
-                masterGroup.addPreference(masterSwitch)
+            }
+            masterGroup.addPreference(masterSwitch)
 
+            if (t == GrabAreaConfig.CATEGORY) {
                 val controlGroup = PreferenceCategory(requireContext()).apply {
                     title = "控件探测与样式"
                     summary = "控件扫描、收集库、样式替换、悬浮窗外观和位置控制"
@@ -445,8 +446,8 @@ open class OUOSettingActivity : BaseActivity() {
                     summary = "当前 Activity、WebView、控件树与宿主环境信息"
                 }
                 listOf(controlGroup, messageGroup, linkGroup, diagnosticsGroup).forEach {
-                    it.isEnabled = grabAreaEnabled
-                    grabAreaGroups.add(it)
+                    it.isEnabled = areaEnabled
+                    areaGroups.add(it)
                     screen.addPreference(it)
                 }
 
@@ -459,8 +460,20 @@ open class OUOSettingActivity : BaseActivity() {
                 switches.forEach { addSwitch(it, groupFor(it.path)) }
                 actions.forEach { addAction(it, groupFor(it.path)) }
             } else {
-                switches.forEach { addSwitch(it) }
-                actions.forEach { addAction(it) }
+                val groupNames = (switches.map { it.group } + actions.map { it.group })
+                    .distinct()
+                    .sorted()
+                val categories = groupNames.associateWith { groupName ->
+                    PreferenceCategory(requireContext()).apply {
+                        title = groupName
+                        summary = "本分组功能"
+                        isEnabled = areaEnabled
+                        areaGroups.add(this)
+                        screen.addPreference(this)
+                    }
+                }
+                switches.forEach { addSwitch(it, categories[it.group]) }
+                actions.forEach { addAction(it, categories[it.group]) }
             }
 
             when (t) {
