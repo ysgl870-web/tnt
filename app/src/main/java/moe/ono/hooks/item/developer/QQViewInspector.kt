@@ -802,19 +802,14 @@ private object InspectorTree {
     private const val MAX_NODES = 1400
     private const val MAX_DEPTH = 42
 
-    fun collect(activity: Activity, capturedPageLinks: List<String>? = null): List<InspectorNode> {
+    fun collect(activity: Activity): List<InspectorNode> {
         val root = runCatching { activity.findViewById<ViewGroup>(android.R.id.content) }.getOrNull()
             ?: return emptyList()
         val result = ArrayList<InspectorNode>()
         val historyEntries = ArrayList<QQInspectorLinks.LinkEntry>(96)
-        // The caller may pass a separately captured Activity snapshot so links remain
-        // available even when a host page produces no measurable View nodes.
-        val pageLinks = capturedPageLinks ?: runCatching {
-            QQInspectorLinks.captureActivity(activity)
-        }.getOrDefault(emptyList())
+        // The current Activity URL and intent data are captured separately by the
+        // scan report. Do not re-walk the whole tree here; collect only per-control data.
         val pageUrl = QQInspectorLinks.currentPageUrl(activity)
-        val rootOnScreen = IntArray(2)
-        root.getLocationOnScreen(rootOnScreen)
 
         fun visit(view: View, depth: Int) {
             if (result.size >= MAX_NODES || depth > MAX_DEPTH) return
@@ -883,7 +878,7 @@ private object InspectorTree {
                         directLinks = directLinks,
                         imageLinks = imageLinks,
                         cardJsons = cardJsons,
-                        links = (directLinks + pageLinks + imageLinks + cardLinks).distinct()
+                        links = (directLinks + imageLinks + cardLinks).distinct()
                     )
                 )
             }
@@ -2280,7 +2275,7 @@ private class InspectorOverlay private constructor(
             Logger.w("TNT page scan Activity capture failed: ${it.javaClass.simpleName}")
         }.getOrDefault(emptyList())
 
-        val treeResult = runCatching { InspectorTree.collect(activity, activityLinks) }
+        val treeResult = runCatching { InspectorTree.collect(activity) }
         val scanned = treeResult.getOrElse { error ->
             Logger.e("TNT page scan View-tree collection failed", error)
             emptyList()
