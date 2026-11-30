@@ -40,15 +40,15 @@ class QQMessageTimeOverlay : BaseSwitchFunctionHookItem(),
                 tag = VIEW_TAG
                 textSize = 9f
                 setTextColor(Color.WHITE)
-                setPadding(dp(5), dp(2), dp(5), dp(2))
+                setPadding(dp(frame, 5), dp(frame, 2), dp(frame, 5), dp(frame, 2))
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(6).toFloat()
+                    cornerRadius = dp(frame, 6).toFloat()
                     setColor(0x66000000)
                 }
                 isClickable = false
                 isFocusable = false
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                elevation = dp(2).toFloat()
+                elevation = dp(frame, 2).toFloat()
                 frame.addView(
                     this,
                     FrameLayout.LayoutParams(
@@ -56,8 +56,8 @@ class QQMessageTimeOverlay : BaseSwitchFunctionHookItem(),
                         FrameLayout.LayoutParams.WRAP_CONTENT,
                         Gravity.END or Gravity.BOTTOM
                     ).apply {
-                        marginEnd = dp(5)
-                        bottomMargin = dp(3)
+                        marginEnd = dp(frame, 5)
+                        bottomMargin = dp(frame, 3)
                     }
                 )
             }
@@ -68,10 +68,8 @@ class QQMessageTimeOverlay : BaseSwitchFunctionHookItem(),
         }
     }
 
-    private fun dp(value: Int): Int =
-        (value * (frameDensity ?: 1f) + .5f).toInt()
-
-    private var frameDensity: Float? = null
+    private fun dp(view: View, value: Int): Int =
+        (value * view.resources.displayMetrics.density + .5f).toInt()
 
     companion object {
         private const val VIEW_TAG = "tnt.message.time.overlay"
