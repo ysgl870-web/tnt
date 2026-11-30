@@ -61,7 +61,9 @@ private object InterfaceStateRuntime {
         val navigationColor: Int,
         val uiFlags: Int,
         val windowFlags: Int,
-        val dividerColor: Int
+        val dividerColor: Int,
+        val statusContrastEnforced: Boolean,
+        val navigationContrastEnforced: Boolean
     )
     private val originals = WeakHashMap<Activity, Original>()
     @Volatile private var installed = false
@@ -70,13 +72,18 @@ private object InterfaceStateRuntime {
         if (installed) return
         synchronized(this) {
             if (installed) return
-            val app = runCatching { moe.ono.util.HostInfo.getApplication() }.getOrNull() as? Application
+            val app = (runCatching { moe.ono.util.HostInfo.getApplication() }.getOrNull() as? Application)
+                ?: runCatching { ContextUtils.getCurrentActivity()?.application }.getOrNull()
                 ?: return
             runCatching {
                 app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
                     override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
                     override fun onActivityStarted(activity: Activity) = Unit
-                    override fun onActivityResumed(activity: Activity) { apply(activity) }
+                    override fun onActivityResumed(activity: Activity) {
+                        activity.window.decorView.post {
+                            runCatching { apply(activity) }
+                        }
+                    }
                     override fun onActivityPaused(activity: Activity) = Unit
                     override fun onActivityStopped(activity: Activity) = Unit
                     override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
@@ -100,7 +107,7 @@ private object InterfaceStateRuntime {
     ) {
         val cfg = ConfigManager.getDefaultConfig()
         cfg.edit()
-            .putBoolean(ENABLED, true)
+            .putBoolean(ENABLED, topMode != 0 || bottomMode != 0)
             .putInt(TOP_MODE, topMode).putInt(BOTTOM_MODE, bottomMode)
             .putInt(TOP_COLOR, topColor).putInt(BOTTOM_COLOR, bottomColor)
             .putInt(TOP_ALPHA, topAlpha).putInt(BOTTOM_ALPHA, bottomAlpha)
@@ -109,6 +116,7 @@ private object InterfaceStateRuntime {
             .putInt("tnt_qq_inspector_panel_alpha", floatAlpha)
             .putInt("tnt_qq_inspector_panel_color", floatColor)
             .apply()
+        install()
         val activity = context as? Activity ?: ContextUtils.getCurrentActivity()
         if (activity != null) apply(activity)
     }
@@ -127,11 +135,17 @@ private object InterfaceStateRuntime {
             activity.window.decorView.systemUiVisibility = original.uiFlags
             activity.window.attributes = activity.window.attributes.apply { flags = original.windowFlags }
             if (Build.VERSION.SDK_INT >= 28) activity.window.navigationBarDividerColor = original.dividerColor
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                activity.window.isStatusBarContrastEnforced = original.statusContrastEnforced
+                activity.window.isNavigationBarContrastEnforced = original.navigationContrastEnforced
+            }
         }
     }
 
     fun apply(activity: Activity) {
         if (activity.isFinishing || activity.isDestroyed) return
+        if (activity.packageName !in setOf("com.tencent.mobileqq", "com.tencent.tim")) return
+        if (activity.javaClass.name.startsWith("moe.ono.")) return
         val cfg = ConfigManager.getDefaultConfig()
         if (!cfg.getBooleanOrFalse(ENABLED)) {
             restore(activity)
@@ -140,11 +154,23 @@ private object InterfaceStateRuntime {
         val window = activity.window ?: return
         val original = synchronized(originals) {
             originals.getOrPut(activity) {
-                Original(window.statusBarColor, window.navigationBarColor, window.decorView.systemUiVisibility, window.attributes.flags, if (Build.VERSION.SDK_INT >= 28) window.navigationBarDividerColor else Color.TRANSPARENT)
+                Original(
+                    statusColor = window.statusBarColor,
+                    navigationColor = window.navigationBarColor,
+                    uiFlags = window.decorView.systemUiVisibility,
+                    windowFlags = window.attributes.flags,
+                    dividerColor = if (Build.VERSION.SDK_INT >= 28) window.navigationBarDividerColor else Color.TRANSPARENT,
+                    statusContrastEnforced = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isStatusBarContrastEnforced else false,
+                    navigationContrastEnforced = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced else false
+                )
             }
         }
         val topMode = cfg.getIntOrDefault(TOP_MODE, 0)
         val bottomMode = cfg.getIntOrDefault(BOTTOM_MODE, 0)
+        if (topMode == 0 && bottomMode == 0) {
+            restore(activity)
+            return
+        }
         val flags = window.decorView.systemUiVisibility
         val fullScreen = View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
         val hideNavigation = View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
@@ -175,6 +201,44 @@ private object InterfaceStateRuntime {
         } else {
             nextFlags = nextFlags or (original.uiFlags and stable)
         }
+
+        // Window colors are ignored while the matching translucent window flag is set.
+        // Enable system-bar drawing and clear translucency only for bars controlled here.
+        val params = window.attributes
+        val drawSystemBars = WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+        val translucentStatus = WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
+        val translucentNavigation = WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
+        var windowFlags = params.flags or drawSystemBars
+        windowFlags = if (topMode == 0) {
+            (windowFlags and translucentStatus.inv()) or (original.windowFlags and translucentStatus)
+        } else {
+            windowFlags and translucentStatus.inv()
+        }
+        windowFlags = if (bottomMode == 0) {
+            (windowFlags and translucentNavigation.inv()) or (original.windowFlags and translucentNavigation)
+        } else {
+            windowFlags and translucentNavigation.inv()
+        }
+        if (params.flags != windowFlags) {
+            params.flags = windowFlags
+            window.attributes = params
+        }
+
+        // Pick readable system icon colors while leaving all unrelated QQ UI flags intact.
+        val lightStatus = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        val lightNavigation = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        nextFlags = if (topMode == 0) {
+            (nextFlags and lightStatus.inv()) or (original.uiFlags and lightStatus)
+        } else {
+            if (isLightColor(window.statusBarColor)) nextFlags or lightStatus else nextFlags and lightStatus.inv()
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            nextFlags = if (bottomMode == 0) {
+                (nextFlags and lightNavigation.inv()) or (original.uiFlags and lightNavigation)
+            } else {
+                if (isLightColor(window.navigationBarColor)) nextFlags or lightNavigation else nextFlags and lightNavigation.inv()
+            }
+        }
         // Preserve unrelated QQ flags and restore layout flags independently per system bar.
         window.decorView.systemUiVisibility = nextFlags
 
@@ -188,6 +252,9 @@ private object InterfaceStateRuntime {
 
     private fun withAlpha(rgb: Int, alpha: Int): Int =
         Color.argb((alpha * 255 / 100).coerceIn(0, 255), Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+
+    private fun isLightColor(color: Int): Boolean =
+        (Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) >= 150_000
 }
 
 internal object QQInterfaceStateDialog {
@@ -197,6 +264,7 @@ internal object QQInterfaceStateDialog {
     )
 
     fun show(context: Context) {
+        InterfaceStateRuntime.install()
         val cfg = ConfigManager.getDefaultConfig()
         var topMode = cfg.getIntOrDefault("tnt_interface_top_mode", 0).coerceIn(0, 2)
         var bottomMode = cfg.getIntOrDefault("tnt_interface_bottom_mode", 0).coerceIn(0, 2)
