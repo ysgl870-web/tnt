@@ -1,7 +1,7 @@
 package moe.ono.hooks._core
 
 import moe.ono.config.ConfigManager
-import moe.ono.config.GrabAreaConfig
+import moe.ono.config.FeatureAreaConfig
 import moe.ono.constants.Constants.PrekClickableXXX
 import moe.ono.constants.Constants.PrekXXX
 import moe.ono.hooks._base.ApiHookItem
@@ -16,15 +16,15 @@ class HookItemLoader {
      */
     fun loadHookItem(process: Int) {
         val allHookItems = HookItemFactory.getAllItemList()
-        val grabAreaEnabled = GrabAreaConfig.migrateLegacySettings(allHookItems)
+        FeatureAreaConfig.initialize(allHookItems)
         allHookItems.forEach { hookItem ->
             val path = hookItem.path
-            if (GrabAreaConfig.isGrabAreaPath(path) && !grabAreaEnabled) {
+            if (!FeatureAreaConfig.isPathEnabled(path)) {
                 when (hookItem) {
                     is BaseSwitchFunctionHookItem -> hookItem.isEnabled = false
                     is BaseClickableFunctionHookItem -> hookItem.isEnabled = false
                 }
-                Logger.i("[GrabArea] skipped disabled item: $path")
+                Logger.i("[FeatureArea] skipped disabled area item: $path")
                 return@forEach
             }
             if (hookItem is BaseSwitchFunctionHookItem) {
