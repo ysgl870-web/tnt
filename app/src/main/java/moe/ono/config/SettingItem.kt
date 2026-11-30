@@ -42,7 +42,8 @@ fun getDynamicClickableSettings(): List<SettingItem> {
             title = path[path.size - 1],
             summary = hookItem.desc,
             isSwitch = hookItem.isEnabled,
-            t = path[0],
+            t = FeatureAreaConfig.zoneForPath(hookItem.path),
+            group = FeatureAreaConfig.groupForPath(hookItem.path),
             path = hookItem.path,
             clazz =  hookItem
         )
