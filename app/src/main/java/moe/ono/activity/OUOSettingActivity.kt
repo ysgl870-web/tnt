@@ -354,13 +354,20 @@ open class OUOSettingActivity : BaseActivity() {
     class SettingsFragmentNextStep(private val t: String) : PreferenceFragmentCompat() {
 
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+            var loadStage = "初始化设置分区"
             try {
+            loadStage = "创建 PreferenceScreen"
             val screen = preferenceManager.createPreferenceScreen(requireContext())
             preferenceScreen = screen
 
             val config = ConfigManager.getDefaultConfig()
-            val allSwitchSettings = getDynamicSwitchSettings()
-            val allClickableSettings = getDynamicClickableSettings()
+            loadStage = "读取动态功能项"
+            val allSwitchSettings = runCatching { getDynamicSwitchSettings() }
+                .onFailure { android.util.Log.e("TNT-Settings", "Failed to enumerate switch settings", it) }
+                .getOrDefault(emptyList())
+            val allClickableSettings = runCatching { getDynamicClickableSettings() }
+                .onFailure { android.util.Log.e("TNT-Settings", "Failed to enumerate clickable settings", it) }
+                .getOrDefault(emptyList())
             GrabAreaConfig.migrateLegacySettings(
                 (allSwitchSettings + allClickableSettings).map { it.clazz }.distinctBy { it.path }
             )
@@ -369,35 +376,45 @@ open class OUOSettingActivity : BaseActivity() {
             val areaGroups = ArrayList<PreferenceCategory>()
 
             fun addSwitch(settingItem: SettingItem, target: PreferenceCategory? = null) {
-                val preference = MaterialSwitchPreference(requireContext()).apply {
-                    key = settingItem.key
-                    title = settingItem.title
-                    summary = settingItem.summary
-                    icon = settingItem.iconResId?.let { requireContext().getDrawable(it) }
-                    // Per-feature preferences survive an area master switch being turned off.
-                    isChecked = config.getBooleanOrFalse("$PrekXXX${settingItem.path}")
-                    isPersistent = false
-                    setOnPreferenceClickListener {
-                        handleItemClick(settingItem, isChecked)
-                        true
+                runCatching {
+                    val preference = MaterialSwitchPreference(requireContext()).apply {
+                        key = settingItem.key
+                        title = settingItem.title
+                        summary = settingItem.summary
+                        icon = settingItem.iconResId?.let { requireContext().getDrawable(it) }
+                        // Per-feature preferences survive an area master switch being turned off.
+                        isChecked = config.getBooleanOrFalse("$PrekXXX${settingItem.path}")
+                        isPersistent = false
+                        setOnPreferenceClickListener {
+                            runCatching { handleItemClick(settingItem, isChecked) }
+                                .onFailure { error -> android.util.Log.e("TNT-Settings", "Feature click failed: ${settingItem.path}", error) }
+                            true
+                        }
                     }
+                    (target ?: screen).addPreference(preference)
+                }.onFailure {
+                    android.util.Log.e("TNT-Settings", "Skip switch preference: ${settingItem.path}", it)
                 }
-                (target ?: screen).addPreference(preference)
             }
 
             fun addAction(settingItem: SettingItem, target: PreferenceCategory? = null) {
-                val preference = Preference(requireContext()).apply {
-                    key = settingItem.key
-                    title = settingItem.title
-                    summary = settingItem.summary
-                    icon = settingItem.iconResId?.let { requireContext().getDrawable(it) }
-                    isPersistent = false
-                    setOnPreferenceClickListener {
-                        handleItemClick(settingItem, false)
-                        true
+                runCatching {
+                    val preference = Preference(requireContext()).apply {
+                        key = settingItem.key
+                        title = settingItem.title
+                        summary = settingItem.summary
+                        icon = settingItem.iconResId?.let { requireContext().getDrawable(it) }
+                        isPersistent = false
+                        setOnPreferenceClickListener {
+                            runCatching { handleItemClick(settingItem, false) }
+                                .onFailure { error -> android.util.Log.e("TNT-Settings", "Action click failed: ${settingItem.path}", error) }
+                            true
+                        }
                     }
+                    (target ?: screen).addPreference(preference)
+                }.onFailure {
+                    android.util.Log.e("TNT-Settings", "Skip action preference: ${settingItem.path}", it)
                 }
-                (target ?: screen).addPreference(preference)
             }
 
             val switches = allSwitchSettings.filter { it.t == t }
@@ -405,7 +422,9 @@ open class OUOSettingActivity : BaseActivity() {
 
             // Version 3 layout: a compact, persistent master row followed by grouped
             // feature categories. Disabling a zone never clears individual choices.
+            loadStage = "创建分区总开关"
             val masterGroup = PreferenceCategory(requireContext()).apply {
+                key = "master-group:$t"
                 title = "$t · 总开关"
                 summary = "集中启用或停用本区功能；单项开关状态会保留，修改后重启 QQ 生效"
             }
@@ -499,11 +518,11 @@ open class OUOSettingActivity : BaseActivity() {
                 screen.addPreference(extraBaseGroup)
             }
             } catch (error: Throwable) {
-                android.util.Log.e("TNT-Settings", "Failed to build feature area: " + t, error)
+                android.util.Log.e("TNT-Settings", "Failed to build feature area: " + t + " at " + loadStage, error)
                 val fallback = preferenceManager.createPreferenceScreen(requireContext())
                 fallback.addPreference(Preference(requireContext()).apply {
-                    title = "分区暂时无法加载"
-                    summary = "已阻止设置页闪退。请查看日志中 TNT-Settings 的错误详情；通常是某个宿主版本的功能项异常。"
+                    title = "分区加载遇到问题"
+                    summary = "分区：$t\n阶段：$loadStage\n原因：${error.javaClass.simpleName}: ${error.message.orEmpty().take(160)}\n详细堆栈已写入 TNT-Settings 日志。"
                     isSelectable = false
                 })
                 preferenceScreen = fallback
