@@ -97,6 +97,10 @@ APK 输出名：`TNT-Module-<version>.apk`。如未提供发布签名密钥，�
 - JDK：17
 - Android SDK：Platform 35
 
+## 参考功能整合
+
+本分支对 QFun / QEdge 的本地功能和界面组织进行了兼容性筛选与 TNT 原生实现。功能分区、去重映射、许可证边界及暂不移植项目录见 [QFun / QEdge 功能整合说明](docs/QFUN-QEDGE-FEATURE-MERGE.md)。
+
 ## 版本适配
 
 你提供的截图对应 **QQ 9.3.80.42775（官版渠道）**。控件树探测使用 Android View API，不依赖某个特定 QQ 混淆类名；链接记录另外适配 Android WebView、腾讯 X5 与已知 QmX5Webview 入口。该版本号是本轮实机适配目标，不代表已经完成真实设备验收。
