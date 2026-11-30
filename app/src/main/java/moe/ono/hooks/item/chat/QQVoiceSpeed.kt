@@ -53,7 +53,7 @@ class QQVoiceSpeedSetting : BaseClickableFunctionHookItem() {
 
     override fun onClick(context: Context) {
         val choices = intArrayOf(100, 125, 150, 175, 200, 250, 300)
-        val labels = choices.map { it / 100f .toString() + "x" }.toTypedArray()
+        val labels = choices.map { (it / 100f).toString() + "x" }.toTypedArray()
         val config = ConfigManager.getDefaultConfig()
         val current = config.getIntOrDefault(VOICE_SPEED_KEY, 150).coerceIn(100, 300)
         val selected = choices.indexOf(current).takeIf { it >= 0 } ?: choices.indexOf(150)
