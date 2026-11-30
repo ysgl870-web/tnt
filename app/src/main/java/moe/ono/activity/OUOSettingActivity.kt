@@ -189,7 +189,6 @@ open class OUOSettingActivity : BaseActivity() {
 
     class SettingsFragment : PreferenceFragmentCompat() {
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-            try {
             setPreferencesFromResource(R.xml.root_preferences, rootKey)
             val version = findPreference<Preference>("version")
             val buildTime = findPreference<Preference>("build_time")
@@ -355,6 +354,7 @@ open class OUOSettingActivity : BaseActivity() {
     class SettingsFragmentNextStep(private val t: String) : PreferenceFragmentCompat() {
 
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+            try {
             val screen = preferenceManager.createPreferenceScreen(requireContext())
             preferenceScreen = screen
 
