@@ -67,13 +67,16 @@ public class QLauncher {
                 CacheConfig.setSplashActivity((Activity) param.thisObject);
 
                 String ver = PlatformUtils.INSTANCE.getQQVersion(context);
-                if (!Objects.equals(ver, TargetManager.getLastQQVersion())){
-                    TargetManager.setIsNeedFindTarget(true);
+                if (ver != null && !ver.trim().isEmpty()) {
+                    // Include versionCode because some QQ channels reuse versionName.
+                    String versionKey = ver.trim() + "#" + PlatformUtils.INSTANCE.getQQVersionCode(context);
+                    if (!Objects.equals(versionKey, TargetManager.getLastQQVersion())) {
+                        TargetManager.setIsNeedFindTarget(true);
+                    }
+                    TargetManager.setLastQQVersion(versionKey);
                 }
                 reportVisitor(AppRuntimeHelper.getAccount(), "QQVersion-"+ver);
                 Logger.i("QQVersion-"+ver);
-
-                TargetManager.setLastQQVersion(ver);
                 super.beforeHookedMethod(param);
             }
             @Override
