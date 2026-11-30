@@ -4,6 +4,7 @@ import de.robv.android.xposed.XC_MethodHook
 import moe.ono.hooks._base.ApiHookItem
 import moe.ono.hooks._core.annotation.HookItem
 import moe.ono.hooks.item.chat.MessageEncryptor
+import moe.ono.hooks.item.chat.QQMessageRepeat
 import moe.ono.hooks.item.chat.FakeFileRecall
 import moe.ono.hooks.item.chat.StickerPanelEntry
 import moe.ono.hooks.item.developer.QQMessageExtractor
@@ -25,6 +26,7 @@ class MenuBuilderHook : ApiHookItem() {
         RespondFace(),
         MessageEncryptor(),
         FakeFileRecall(),
+        QQMessageRepeat(),
     )
 
     override fun entry(classLoader: ClassLoader) {
