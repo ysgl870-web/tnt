@@ -476,21 +476,26 @@ open class OUOSettingActivity : BaseActivity() {
                 actions.forEach { addAction(it, categories[it.group]) }
             }
 
-            when (t) {
-                "娱乐功能" -> {
-                    val preference = MaterialSwitchPreference(requireContext()).apply {
-                        key = "发送假文件"
-                        title = "发送假文件"
-                        summary = "此选项需要配合“聊天与消息/快捷菜单”使用"
-                        isChecked = ConfigManager.getDefaultConfig().getBooleanOrFalse(PrekSendFakeFile)
-                        isPersistent = false
-                        setOnPreferenceClickListener {
-                            ConfigManager.getDefaultConfig().edit().putBoolean(PrekSendFakeFile, isChecked).apply()
-                            true
-                        }
-                    }
-                    screen.addPreference(preference)
+            if (t == FeatureAreaConfig.BASE_AREA) {
+                val extraBaseGroup = PreferenceCategory(requireContext()).apply {
+                    title = "其他基础设置"
+                    summary = "不属于单独 HookItem 的 TNT 兼容选项"
+                    isEnabled = areaEnabled
+                    areaGroups.add(this)
                 }
+                val preference = MaterialSwitchPreference(requireContext()).apply {
+                    key = "发送假文件"
+                    title = "发送假文件"
+                    summary = "此选项需要配合“聊天与消息/快捷菜单”使用"
+                    isChecked = ConfigManager.getDefaultConfig().getBooleanOrFalse(PrekSendFakeFile)
+                    isPersistent = false
+                    setOnPreferenceClickListener {
+                        ConfigManager.getDefaultConfig().edit().putBoolean(PrekSendFakeFile, isChecked).apply()
+                        true
+                    }
+                }
+                extraBaseGroup.addPreference(preference)
+                screen.addPreference(extraBaseGroup)
             }
         }
 
