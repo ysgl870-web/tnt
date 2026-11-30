@@ -652,7 +652,7 @@ internal object QQInspectorGeometry {
                 // its last user-edited profile and apply it to newly-created matching rows.
                 if (!root.isAttachedToWindow) return
                 val now = android.os.SystemClock.uptimeMillis()
-                if (now - rule.lastApplyAt < 280L) return
+                if (now - rule.lastApplyAt < 750L) return
                 rule.lastApplyAt = now
                 applyRule(rule)
             }
