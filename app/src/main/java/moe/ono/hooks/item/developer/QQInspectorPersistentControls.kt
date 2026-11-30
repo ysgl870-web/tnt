@@ -27,7 +27,8 @@ internal object QQInspectorPersistentControls {
     private const val MAX_RULES = 120
     private const val MAX_NODES_PER_SCAN = 2200
     private const val MAX_DEPTH = 40
-    private const val WATCH_THROTTLE_MS = 420L
+    private const val WATCH_THROTTLE_MS = 750L
+    private const val MAX_LAYOUT_PASSES = 4
 
     private data class Signature(
         val activity: String,
@@ -164,9 +165,9 @@ internal object QQInspectorPersistentControls {
         if (!hasRules) return
 
         ensureWatcher(activity, root)
-        // First pass plus bounded retries cover QQ pages whose views are inflated later.
+        // Apply immediately, then perform only two bounded retries for asynchronously inflated QQ rows.
         root.post { applyRulesToRoot(activity, root) }
-        listOf(160L, 520L, 1100L, 1800L).forEach { delay ->
+        listOf(320L, 900L).forEach { delay ->
             root.postDelayed({ applyRulesToRoot(activity, root) }, delay)
         }
     }
@@ -176,6 +177,7 @@ internal object QQInspectorPersistentControls {
         val activityRef = WeakReference(activity)
         val rootRef = WeakReference(root)
         var lastApplyAt = 0L
+        var remainingLayoutPasses = MAX_LAYOUT_PASSES
 
         fun applyIfAlive() {
             val currentActivity = activityRef.get() ?: return
@@ -186,15 +188,29 @@ internal object QQInspectorPersistentControls {
 
         val layoutListener = object : ViewTreeObserver.OnGlobalLayoutListener {
             override fun onGlobalLayout() {
+                if (remainingLayoutPasses <= 0) {
+                    val currentRoot = rootRef.get() ?: return
+                    currentRoot.viewTreeObserver.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(this)
+                    return
+                }
                 val now = SystemClock.uptimeMillis()
                 if (now - lastApplyAt < WATCH_THROTTLE_MS) return
                 lastApplyAt = now
+                remainingLayoutPasses--
                 applyIfAlive()
+                // A permanent global-layout listener repeatedly walked up to 2,200 QQ Views.
+                // Stop after a few startup/layout passes; re-attach will re-arm it when needed.
+                if (remainingLayoutPasses <= 0) {
+                    val currentRoot = rootRef.get() ?: return
+                    currentRoot.viewTreeObserver.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(this)
+                }
             }
         }
         val attachListener = object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) {
                 val currentRoot = rootRef.get() ?: return
+                remainingLayoutPasses = MAX_LAYOUT_PASSES
+                lastApplyAt = 0L
                 currentRoot.viewTreeObserver.takeIf { it.isAlive }?.addOnGlobalLayoutListener(layoutListener)
                 currentRoot.postDelayed({ applyIfAlive() }, 100L)
             }
