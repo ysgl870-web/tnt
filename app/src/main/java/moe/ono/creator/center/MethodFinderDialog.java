@@ -43,6 +43,10 @@ public class MethodFinderDialog extends CenterPopupView {
     protected void onCreate() {
         super.onCreate();
         findViewById(R.id.btn_close).setOnClickListener(v -> {
+            if (!flag) {
+                // Closing is an explicit "not now" choice; do not prompt on every QQ launch.
+                TargetManager.dismissFindTargetForCurrentVersion();
+            }
             dismiss();
             if (flag) {
                 activity.finish();
