@@ -15,30 +15,7 @@ import moe.ono.util.Logger
 class QQRemoveEmojiReplyMenu : BaseSwitchFunctionHookItem() {
 
     override fun entry(classLoader: ClassLoader) {
-        hookTailComponent(classLoader)
         hookMenuProvider(classLoader)
-    }
-
-    private fun hookTailComponent(classLoader: ClassLoader) {
-        val target = runCatching {
-            classLoader.loadClass("com.tencent.mobileqq.aio.msglist.holder.component.msgtail.AIOGeneralMsgTailContentComponent")
-        }.getOrNull() ?: return
-
-        val methods = target.declaredMethods.filter { method ->
-            method.returnType == Void.TYPE &&
-                method.parameterTypes.size == 3 &&
-                method.parameterTypes[0] == Int::class.javaPrimitiveType &&
-                method.parameterTypes[1].simpleName == "AIOMsgItem" &&
-                java.util.List::class.java.isAssignableFrom(method.parameterTypes[2])
-        }
-        methods.forEach { method ->
-            runCatching {
-                method.isAccessible = true
-                hookBefore(method) { param -> param.result = null }
-            }.onFailure {
-                Logger.w("TNT emoji reaction tail hook skipped: " + it.javaClass.simpleName)
-            }
-        }
     }
 
     private fun hookMenuProvider(classLoader: ClassLoader) {
