@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
  * It filters only one tab type, preserves every other row and caches the reflected
  * type field per runtime class to keep the adapter update path inexpensive.
  */
-private abstract class QQEmotionPanelTabFilter(
+abstract class QQEmotionPanelTabFilter(
     private val blockedTabType: Int,
     private val rebuildViewPager: Boolean
 ) : BaseSwitchFunctionHookItem() {
