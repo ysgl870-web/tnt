@@ -5,12 +5,12 @@ import moe.ono.hooks._core.annotation.HookItem
 import moe.ono.util.Logger
 
 /**
- * Removes the emoji-reaction affordance from the message tail and the related
- * long-press menu. It does not delete existing reaction messages or chat content.
+ * Removes the long-press emoji-reaction menu entry. It does not delete existing
+ * reaction messages, modify chat content, or suppress unrelated message-tail controls.
  */
 @HookItem(
     path = "界面净化/移除表情回应入口",
-    description = "隐藏消息下方的表情回应区域及长按菜单入口；不会删除已经发送的回应消息"
+    description = "隐藏长按菜单中的表情回应入口；不会删除已经发送的回应消息或其他消息尾部控件"
 )
 class QQRemoveEmojiReplyMenu : BaseSwitchFunctionHookItem() {
 
