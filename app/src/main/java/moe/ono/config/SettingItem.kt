@@ -22,7 +22,7 @@ fun getDynamicSwitchSettings(): List<SettingItem> {
     return HookItemFactory.getAllSwitchFunctionItemList().map { hookItem ->
         val path = hookItem.path.split("/")
         SettingItem(
-            key = "switch:" + hookItem.path,
+            key = "switch:" + hookItem.javaClass.name + ":" + hookItem.path,
             title = path[path.size - 1],
             summary = hookItem.desc,
             isSwitch = hookItem.isEnabled,
@@ -38,7 +38,7 @@ fun getDynamicClickableSettings(): List<SettingItem> {
     return HookItemFactory.getAllClickableFunctionItemList().map { hookItem ->
         val path = hookItem.path.split("/")
         SettingItem(
-            key = "action:" + hookItem.path,
+            key = "action:" + hookItem.javaClass.name + ":" + hookItem.path,
             title = path[path.size - 1],
             summary = hookItem.desc,
             isSwitch = hookItem.isEnabled,
