@@ -19,6 +19,7 @@ import android.view.WindowManager
 import androidx.annotation.CallSuper
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceCategory
 import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.color.DynamicColors
@@ -375,7 +376,7 @@ open class OUOSettingActivity : BaseActivity() {
             val areaEnabled = config.getBooleanOrDefault(areaKey, true)
             val areaGroups = ArrayList<PreferenceCategory>()
 
-            fun addSwitch(settingItem: SettingItem, target: PreferenceCategory? = null) {
+            fun addSwitch(settingItem: SettingItem, target: PreferenceGroup? = null) {
                 runCatching {
                     val preference = MaterialSwitchPreference(requireContext()).apply {
                         key = settingItem.key
@@ -397,7 +398,7 @@ open class OUOSettingActivity : BaseActivity() {
                 }
             }
 
-            fun addAction(settingItem: SettingItem, target: PreferenceCategory? = null) {
+            fun addAction(settingItem: SettingItem, target: PreferenceGroup? = null) {
                 runCatching {
                     val preference = Preference(requireContext()).apply {
                         key = settingItem.key
