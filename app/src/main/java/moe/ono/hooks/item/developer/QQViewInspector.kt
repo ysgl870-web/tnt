@@ -1610,6 +1610,23 @@ private class InspectorOverlay private constructor(
             "◉  悬浮窗外观" to { QQInspectorAppearanceDialog.show(activity) },
             colors = intArrayOf(0xFF087F9F.toInt(), 0xFF365FA8.toInt()))
 
+        addSection("RANDOM CONTROL  /  随机控件", "随机修改当前页面控件参数；使用同一份抓取区配置")
+        addRow("⚄  随机参数配置" to {
+            QQInspectorRandomizer.showDialog(activity) { count ->
+                if (count > 0) {
+                    nodes = runCatching { InspectorTree.collect(activity) }.getOrDefault(nodes)
+                    boxes.setNodes(nodes)
+                    buildToolbar()
+                }
+            }
+        }, "↶  还原上次随机" to {
+            val count = QQInspectorRandomizer.restoreLastRandomization()
+            nodes = runCatching { InspectorTree.collect(activity) }.getOrDefault(nodes)
+            boxes.setNodes(nodes)
+            buildToolbar()
+            showInspectorToast("已还原上次随机修改的 $count 个控件")
+        }, colors = intArrayOf(0xFF7357D8.toInt(), 0xFF2763A7.toInt()))
+
         if (positionEditTarget != null) {
             addSection("POSITION CONTROL  /  精细位置控制", "控件内部拖动移动；四角锚点拖动调整宽高")
             toolbar.addView(TextView(activity).apply {

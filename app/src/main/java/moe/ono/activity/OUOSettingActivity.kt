@@ -480,20 +480,29 @@ open class OUOSettingActivity : BaseActivity() {
                 switches.forEach { addSwitch(it, groupFor(it.path)) }
                 actions.forEach { addAction(it, groupFor(it.path)) }
             } else {
-                val groupNames = (switches.map { it.group } + actions.map { it.group })
-                    .distinct()
-                    .sorted()
+                // Build categories from the path itself rather than trusting a possibly
+                // stale group field. Every row receives a valid destination; an unknown
+                // group falls back to the root screen instead of disappearing.
+                fun stableGroup(item: SettingItem): String =
+                    item.path.substringBefore('/').trim().ifBlank { "其他功能" }
+                val groupedItems = switches + actions
+                val groupNames = groupedItems.map(::stableGroup).distinct().sorted()
                 val categories = groupNames.associateWith { groupName ->
-                    PreferenceCategory(requireContext()).apply {
-                        title = groupName
-                        summary = "本分组功能"
-                        isEnabled = areaEnabled
-                        areaGroups.add(this)
-                        screen.addPreference(this)
-                    }
+                    runCatching {
+                        PreferenceCategory(requireContext()).apply {
+                            key = "feature-group-" + groupName.hashCode()
+                            title = groupName
+                            summary = "本分组功能"
+                            isEnabled = areaEnabled
+                            areaGroups.add(this)
+                            screen.addPreference(this)
+                        }
+                    }.onFailure {
+                        android.util.Log.e("TNT-Settings", "Create feature group failed: " + groupName, it)
+                    }.getOrNull()
                 }
-                switches.forEach { addSwitch(it, categories[it.group]) }
-                actions.forEach { addAction(it, categories[it.group]) }
+                switches.forEach { item -> addSwitch(item, categories[stableGroup(item)] ?: screen) }
+                actions.forEach { item -> addAction(item, categories[stableGroup(item)] ?: screen) }
             }
 
             if (t == FeatureAreaConfig.BASE_AREA) {

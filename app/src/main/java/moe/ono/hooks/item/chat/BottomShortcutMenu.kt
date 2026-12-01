@@ -62,32 +62,35 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
 
     private fun hook() {
         try {
-            if (ConfigManager.dGetInt(Constants.PrekCfgXXX + "bottom_shortcut_menu_mode", 0) == 1) {
-                val method = XMethod.clz(Constants.CLAZZ_PANEL_ICON_LINEAR_LAYOUT).ret(
-                    ImageView::class.java
-                ).ignoreParam().get()
-
-                hookAfter(method) { param: MethodHookParam ->
-                    if (!isSupportedChat()) return@hookAfter
-                    val imageView = param.result as? ImageView ?: return@hookAfter
-                    if (!this.isEnabled) return@hookAfter
-                    if (containsLabel(imageView, "红包")) {
-                        imageView.setOnLongClickListener { view ->
-                            val fixContext = CommonContextWrapper.createAppCompatContext(imageView.context)
-                            popMenu(fixContext, view)
-                            true
+            if (this.isEnabled) {
+                val anchorMode = ConfigManager.getDefaultConfig()
+                    .getStringOrDefault(ANCHOR_KEY, "bubble")
+                if (anchorMode == "redpacket") {
+                    val method = XMethod.clz(Constants.CLAZZ_PANEL_ICON_LINEAR_LAYOUT)
+                        .ret(ImageView::class.java).ignoreParam().get()
+                    hookAfter(method) { param: MethodHookParam ->
+                        if (!isSupportedChat()) return@hookAfter
+                        val imageView = param.result as? ImageView ?: return@hookAfter
+                        if (this.isEnabled && containsLabel(imageView, "红包")) {
+                            imageView.setOnLongClickListener { view ->
+                                popMenu(CommonContextWrapper.createAppCompatContext(imageView.context), view)
+                                true
+                            }
+                        }
+                    }
+                } else {
+                    val method = TargetManager.requireMethod(Constants.MethodCacheKey_ChatPanelBtn)
+                    if (method == null) {
+                        Logger.w("BottomShortcutMenu: chat toolbar hook point unavailable")
+                    } else {
+                        hookAfter(method) { param: MethodHookParam? ->
+                            val layout = param?.thisObject as? LinearLayout ?: return@hookAfter
+                            if (!isSupportedChat() || !this.isEnabled) return@hookAfter
+                            installConfiguredAnchor(layout, anchorMode)
                         }
                     }
                 }
-            } else {
-                val method = TargetManager.requireMethod(Constants.MethodCacheKey_ChatPanelBtn)
-                hookAfter(method) { param: MethodHookParam? ->
-                    val layout = param?.thisObject as? LinearLayout ?: return@hookAfter
-                    if (!isSupportedChat() || !this.isEnabled) return@hookAfter
-                    installBubbleMenu(layout)
-                }
             }
-
             processForInstance()
         } catch (e: Throwable) {
             Logger.e(this.itemName, e)
@@ -98,6 +101,38 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
         val type = Session.getContact().chatType
         type == ChatTypeConstants.C2C || type == ChatTypeConstants.GROUP
     }.getOrDefault(false)
+
+    private fun installConfiguredAnchor(layout: LinearLayout, mode: String) {
+        val candidates = (0 until layout.childCount).mapNotNull { index ->
+            (layout.getChildAt(index) as? ImageView)?.let { index to it }
+        }
+        if (candidates.isEmpty()) return
+        val tokens = when (mode) {
+            "voice" -> listOf("语音", "voice", "audio", "ptt", "microphone", "mic")
+            "image" -> listOf("图片", "image", "photo", "picture", "gallery", "album")
+            "camera" -> listOf("相机", "camera", "拍摄", "capture")
+            "file" -> listOf("文件", "file", "document", "attachment")
+            "more" -> listOf("更多", "more", "menu")
+            else -> listOf("泡泡", "bubble", "filtervideo", "bubblevideo", "livevideo")
+        }
+        val matched = candidates.filter { (_, view) ->
+            val label = viewSemanticLabel(view)
+            tokens.any { label.contains(it, ignoreCase = true) }
+        }
+        val chosen = matched.lastOrNull()?.second ?: if (mode == "bubble") {
+            val excluded = listOf("红包", "redpacket", "语音", "voice", "图片", "image",
+                "相机", "camera", "文件", "file", "更多", "more", "表情", "emoji")
+            candidates.lastOrNull { (_, view) ->
+                val label = viewSemanticLabel(view)
+                label.isNotBlank() && excluded.none { label.contains(it, ignoreCase = true) }
+            }?.second
+        } else null
+        if (chosen == null) {
+            Logger.w("BottomShortcutMenu: no safe toolbar anchor for mode=" + mode)
+            return
+        }
+        attachBubbleMenuAnchor(chosen)
+    }
 
     /**
      * QQ 9.8.5+ may expose "泡泡消息", English labels, or no useful contentDescription.
@@ -504,81 +539,71 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
 
         fun showCFGDialog(context: Context) {
             val fixContext = CommonContextWrapper.createAppCompatContext(context)
-
-            val builder = MaterialAlertDialogBuilder(fixContext)
-            builder.setTitle("快捷菜单")
-
+            val config = ConfigManager.getDefaultConfig()
+            val options = listOf(
+                "泡泡消息旁边" to "bubble",
+                "语音按钮旁边" to "voice",
+                "图片按钮旁边" to "image",
+                "相机按钮旁边" to "camera",
+                "文件按钮旁边" to "file",
+                "更多按钮旁边" to "more",
+                "红包按钮长按" to "redpacket"
+            )
+            val selectedMode = config.getStringOrDefault(ANCHOR_KEY, "bubble")
+            val selectedIndex = options.indexOfFirst { it.second == selectedMode }.coerceAtLeast(0)
             val layout = LinearLayout(fixContext).apply {
                 orientation = LinearLayout.VERTICAL
-                val pad = 32
-                setPadding(pad, pad, pad, pad)
+                setPadding(24, 12, 24, 8)
             }
-
-            val checkBox = MaterialCheckBox(fixContext).apply {
-                text = "启用"
+            val enabled = MaterialCheckBox(fixContext).apply {
+                text = "启用聊天底栏快捷菜单"
                 isChecked = ConfigManager.dGetBoolean(
                     Constants.PrekClickableXXX + getItem(BottomShortcutMenu::class.java).path
                 )
-                setOnCheckedChangeListener { _, p1 ->
+                setOnCheckedChangeListener { _, checked ->
                     ConfigManager.dPutBoolean(
                         Constants.PrekClickableXXX + getItem(BottomShortcutMenu::class.java).path,
-                        p1
+                        checked
                     )
-                    getItem(BottomShortcutMenu::class.java).isEnabled = p1
-                    Toasts.success(fixContext, "重启生效")
+                    getItem(BottomShortcutMenu::class.java).isEnabled = checked
+                    Toasts.info(fixContext, "设置已保存，重启 QQ 后生效")
                 }
             }
-            layout.addView(checkBox)
-
-            val tips = listOf(
-                "点击聊天界面下方泡泡消息按钮调出菜单",
-                "长按聊天界面下方红包按钮调出菜单"
-            )
-            val currentIndex = ConfigManager.dGetInt(Constants.PrekCfgXXX + "bottom_shortcut_menu_mode", 0)
-
-            val tipsText = TextView(fixContext).apply {
-                text = tips[currentIndex]
-                textSize = 14f
-                setPadding(0, 16, 0, 0)
-            }
+            layout.addView(enabled)
+            layout.addView(TextView(fixContext).apply {
+                text = "选择 TNT 快捷菜单按钮插入位置。不会覆盖原按钮的点击事件。"
+                textSize = 13f
+                setPadding(0, 12, 0, 8)
+            })
             val dropdown = AutoCompleteTextView(fixContext).apply {
-                val options = listOf("泡泡消息", "红包")
                 isFocusable = false
                 isCursorVisible = false
-                isLongClickable = false
                 keyListener = null
                 inputType = 0
-                setTextIsSelectable(false)
-                setCompoundDrawablesWithIntrinsicBounds(
-                    0, 0,
-                    com.google.android.material.R.drawable.mtrl_dropdown_arrow, 0
-                )
-                compoundDrawablePadding = 16
-                val adapter = ArrayAdapter(fixContext, android.R.layout.simple_list_item_1, options)
-                setAdapter(adapter)
-                setText(options[currentIndex], false)
+                setAdapter(ArrayAdapter(
+                    fixContext, android.R.layout.simple_list_item_1, options.map { it.first }
+                ))
+                setText(options[selectedIndex].first, false)
                 setOnClickListener { showDropDown() }
                 setOnItemClickListener { _, _, position, _ ->
-                    ConfigManager.dPutInt(
-                        Constants.PrekCfgXXX + "bottom_shortcut_menu_mode",
-                        position
-                    )
-                    tipsText.text = tips[position]
+                    config.edit().putString(ANCHOR_KEY, options[position].second).apply()
                 }
             }
-            val title = TextView(fixContext).apply {
-                text = "选择 Hook 模式"
-                textSize = 15f
-                setPadding(0, 24, 0, 8)
-            }
-            layout.addView(title)
             layout.addView(dropdown)
-            layout.addView(tipsText)
-
-            builder.setView(layout)
-            builder.setPositiveButton("确定") { dialog, _ -> dialog.dismiss() }
-            builder.show()
+            layout.addView(TextView(fixContext).apply {
+                text = "如果当前 QQ 版本无法识别所选按钮，快捷菜单会跳过插入并记录日志，避免误占用其他按钮。"
+                textSize = 11f
+                setPadding(0, 10, 0, 0)
+            })
+            MaterialAlertDialogBuilder(fixContext)
+                .setTitle("聊天底栏快捷菜单")
+                .setView(layout)
+                .setPositiveButton("确定", null)
+                .setNegativeButton("关闭", null)
+                .show()
         }
+
+        private const val ANCHOR_KEY = "tnt_bottom_shortcut_menu_anchor"
         val menus = arrayListOf<IShortcutMenu>()
     }
 }
