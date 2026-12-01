@@ -122,11 +122,11 @@ internal object QQInspectorRandomizer {
             }
 
         val position = check(KEY_POSITION, "随机位置（水平 / 垂直偏移）", true)
-        val size = check(KEY_SIZE, "随机大小（宽度 / 高度）", true)
+        val sizeOption = check(KEY_SIZE, "随机大小（宽度 / 高度）", true)
         val alpha = check(KEY_ALPHA, "随机透明度", false)
         val background = check(KEY_BACKGROUND, "随机背景颜色", false)
         val textColor = check(KEY_TEXT_COLOR, "随机文字颜色", false)
-        val textSize = check(KEY_TEXT_SIZE, "随机文字大小", false)
+        val textSizeOption = check(KEY_TEXT_SIZE, "随机文字大小", false)
         val includeNonClickable = check(
             KEY_INCLUDE_NON_CLICKABLE,
             "同时包含非点击的文字 / 图片控件",
@@ -181,11 +181,11 @@ internal object QQInspectorRandomizer {
         fun saveOptions() {
             cfg.edit()
                 .putBoolean(KEY_POSITION, position.isChecked)
-                .putBoolean(KEY_SIZE, size.isChecked)
+                .putBoolean(KEY_SIZE, sizeOption.isChecked)
                 .putBoolean(KEY_ALPHA, alpha.isChecked)
                 .putBoolean(KEY_BACKGROUND, background.isChecked)
                 .putBoolean(KEY_TEXT_COLOR, textColor.isChecked)
-                .putBoolean(KEY_TEXT_SIZE, textSize.isChecked)
+                .putBoolean(KEY_TEXT_SIZE, textSizeOption.isChecked)
                 .putBoolean(KEY_INCLUDE_NON_CLICKABLE, includeNonClickable.isChecked)
                 .putInt(KEY_COEFFICIENT, coefficient.progress + 5)
                 .apply()
@@ -424,7 +424,7 @@ internal object QQInspectorRandomizer {
                 view.tag == "tnt_bubble_menu_marker_v2" ||
                 view.tag == "tnt_bottom_shortcut_menu_marker_v3" ||
                 view is WebView || view is android.widget.EditText ||
-                view.transformationMethod is PasswordTransformationMethod
+                (view as? TextView)?.transformationMethod is PasswordTransformationMethod
             ) return
 
             if (view !== root) {
