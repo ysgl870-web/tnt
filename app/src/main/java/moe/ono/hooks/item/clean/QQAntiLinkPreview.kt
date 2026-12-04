@@ -18,10 +18,16 @@ class QQAntiLinkPreview : BaseSwitchFunctionHookItem() {
             classLoader.loadClass("com.tencent.mobileqq.aio.msg.TextMsgContent")
         }.getOrNull() ?: return
 
+        val linkInfoClass = runCatching {
+            classLoader.loadClass("com.tencent.qqnt.kernel.nativeinterface.LinkInfo")
+        }.getOrNull() ?: run {
+            Logger.w("TNT link preview hook skipped: QQ LinkInfo class not found")
+            return
+        }
         val candidates = targetClass.declaredMethods.filter { method ->
             method.returnType == Void.TYPE &&
                 method.parameterTypes.size == 2 &&
-                method.parameterTypes[1].simpleName.endsWith("LinkInfo")
+                method.parameterTypes[1] == linkInfoClass
         }
         if (candidates.isEmpty()) {
             Logger.w("TNT link preview hook skipped: TextMsgContent.addPreview not found")

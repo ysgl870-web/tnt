@@ -21,7 +21,7 @@ class QQDisableHomePullDownMiniApp : BaseSwitchFunctionHookItem() {
             val booleanType = Boolean::class.javaPrimitiveType
             val floatType = Float::class.javaPrimitiveType
             val intType = Int::class.javaPrimitiveType
-            val method = header.declaredMethods.singleOrNull { candidate ->
+            val method = header.declaredMethods.firstOrNull { candidate ->
                 candidate.returnType == Void.TYPE &&
                     candidate.parameterTypes.size == 5 &&
                     candidate.parameterTypes[0] == booleanType &&

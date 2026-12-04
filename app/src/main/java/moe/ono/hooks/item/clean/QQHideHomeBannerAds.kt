@@ -32,25 +32,20 @@ class QQHideHomeBannerAds : BaseSwitchFunctionHookItem() {
                 method.parameterTypes.size == 1 &&
                 List::class.java.isAssignableFrom(method.parameterTypes[0])
         }
-        if (methods.size != 1) {
-            Logger.w(
-                "TNT home banner filter skipped: expected one setData(List) method, found " +
-                    methods.size
-            )
+        if (methods.isEmpty()) {
+            Logger.w("TNT home banner filter skipped: setData(List) method not found")
             return
         }
-
-        val method: Method = methods.single()
-        runCatching {
-            method.isAccessible = true
-            hookBefore(method) { param ->
-                if (param.args.isEmpty()) return@hookBefore
-                if (param.args[0] !is List<*>) return@hookBefore
-                // Let the host's own empty-data branch hide the banner and update layout.
-                param.args[0] = ArrayList<Any>()
+        methods.forEach { method ->
+            runCatching {
+                method.isAccessible = true
+                hookBefore(method) { param ->
+                    if (param.args.isEmpty() || param.args[0] !is List<*>) return@hookBefore
+                    param.args[0] = ArrayList<Any>()
+                }
+            }.onFailure {
+                Logger.w("TNT home banner filter installation skipped: " + it.javaClass.simpleName)
             }
-        }.onFailure {
-            Logger.w("TNT home banner filter installation skipped: " + it.javaClass.simpleName)
         }
     }
 
