@@ -107,6 +107,7 @@ internal object QQInspectorRandomizer {
     private var continuousSession: ContinuousSession? = null
     private var lastFrameAt = 0L
     private val colorEvaluator = ArgbEvaluator()
+    private val colorEvaluator = ArgbEvaluator()
 
     private data class Options(
         val position: Boolean,
