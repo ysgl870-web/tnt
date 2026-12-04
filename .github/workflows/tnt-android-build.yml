@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feat/qfun-qedge-local-merge
+      - fix/qfun-qedge-qcircle-randomizer-20261205
     paths:
       - "app/**"
       - "libs/**"

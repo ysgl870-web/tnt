@@ -3,6 +3,7 @@ package moe.ono.hooks.item.chat
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
@@ -30,6 +31,7 @@ import moe.ono.creator.QQMessageTrackerDialog
 import moe.ono.dexkit.TargetManager
 import moe.ono.hooks.XHook
 import moe.ono.hooks._base.BaseClickableFunctionHookItem
+import moe.ono.hooks._base.BaseHookItem
 import moe.ono.hooks._core.annotation.HookItem
 import moe.ono.hooks._core.factory.HookItemFactory.getItem
 import moe.ono.hooks.base.util.Toasts
@@ -80,15 +82,18 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
                     }
                 } else {
                     val method = TargetManager.requireMethod(Constants.MethodCacheKey_ChatPanelBtn)
-                    if (method == null) {
-                        Logger.w("BottomShortcutMenu: chat toolbar hook point unavailable")
+                    if (method != null) {
+                        runCatching {
+                            hookAfter(method) { param: MethodHookParam? ->
+                                val layout = param?.thisObject as? LinearLayout ?: return@hookAfter
+                                if (!isSupportedChat() || !this.isEnabled) return@hookAfter
+                                installConfiguredAnchor(layout, anchorMode)
+                            }
+                        }.onFailure { Logger.w("BottomShortcutMenu: cached toolbar hook failed: " + it.javaClass.simpleName) }
                     } else {
-                        hookAfter(method) { param: MethodHookParam? ->
-                            val layout = param?.thisObject as? LinearLayout ?: return@hookAfter
-                            if (!isSupportedChat() || !this.isEnabled) return@hookAfter
-                            installConfiguredAnchor(layout, anchorMode)
-                        }
+                        Logger.w("BottomShortcutMenu: cached toolbar method missing; using layout fallback")
                     }
+                    hookToolbarLayoutFallback(anchorMode)
                 }
             }
             processForInstance()
@@ -101,6 +106,46 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
         val type = Session.getContact().chatType
         type == ChatTypeConstants.C2C || type == ChatTypeConstants.GROUP
     }.getOrDefault(false)
+
+    private fun hookToolbarLayoutFallback(anchorMode: String) {
+        val method = runCatching {
+            LinearLayout::class.java.getDeclaredMethod(
+                "onLayout",
+                Boolean::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!
+            )
+        }.getOrNull() ?: return
+        runCatching {
+            method.isAccessible = true
+            hookAfter(method) { param ->
+                val layout = param.thisObject as? LinearLayout ?: return@hookAfter
+                if (!this.isEnabled || !isSupportedChat() || layout.childCount !in 2..12) return@hookAfter
+                val location = IntArray(2)
+                runCatching { layout.getLocationOnScreen(location) }
+                if (location[1] + layout.height < layout.resources.displayMetrics.heightPixels * .58f) return@hookAfter
+                val iconCount = (0 until layout.childCount).count { layout.getChildAt(it) is ImageView }
+                if (iconCount < 2) return@hookAfter
+                val now = SystemClock.uptimeMillis()
+                synchronized(scannedToolbars) {
+                    val last = scannedToolbars[layout] ?: 0L
+                    if (now - last < 500L) return@hookAfter
+                    scannedToolbars[layout] = now
+                }
+                installConfiguredAnchor(layout, anchorMode)
+            }
+        }.onFailure {
+            Logger.w("BottomShortcutMenu: layout fallback hook failed: " + it.javaClass.simpleName)
+        }
+    }
+
+    private inline fun <reified T : BaseHookItem> itemPath(): String? =
+        runCatching { getItem(T::class.java)?.path }.getOrNull()
+
+    private fun isItemConfigured(prefix: String, path: String?): Boolean =
+        path?.let { ConfigManager.getDefaultConfig().getBooleanOrFalse(prefix + it) } ?: false
 
     private fun installConfiguredAnchor(layout: LinearLayout, mode: String) {
         val candidates = (0 until layout.childCount).mapNotNull { index ->
@@ -243,34 +288,13 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
     private fun popMenu(fixCtx: Context, view: View) {
         val sendFakeFile =
             ConfigManager.getDefaultConfig().getBooleanOrFalse(Constants.PrekSendFakeFile)
-        val qqPacketHelper = ConfigManager.getDefaultConfig().getBooleanOrFalse(
-            Constants.PrekClickableXXX + getItem(
-                QQPacketHelperEntry::class.java
-            ).path
-        )
-        val qqMessageTracker = ConfigManager.getDefaultConfig().getBooleanOrFalse(
-            Constants.PrekClickableXXX + getItem(
-                QQMessageTracker::class.java
-            ).path
-        )
-
-        val messageEncryptor = ConfigManager.getDefaultConfig().getBooleanOrFalse(
-            Constants.PrekClickableXXX + getItem(
-                MessageEncryptor::class.java
-            ).path
-        )
-
-        val getCookie = ConfigManager.getDefaultConfig().getBooleanOrFalse(Constants.PrekXXX + getItem(
-            GetCookie::class.java).path)
-
-        val getBknByCookie = ConfigManager.getDefaultConfig().getBooleanOrFalse(Constants.PrekXXX + getItem(
-            GetBknByCookie::class.java).path)
-
-        val getChannelArk = ConfigManager.getDefaultConfig().getBooleanOrFalse(Constants.PrekXXX + getItem(
-            GetChannelArk::class.java).path)
-
-        val jumpSchemeUri = ConfigManager.getDefaultConfig().getBooleanOrFalse(Constants.PrekXXX + getItem(
-            JumpSchemeUri::class.java).path)
+        val qqPacketHelper = isItemConfigured(Constants.PrekClickableXXX, itemPath<QQPacketHelperEntry>())
+        val qqMessageTracker = isItemConfigured(Constants.PrekClickableXXX, itemPath<QQMessageTracker>())
+        val messageEncryptor = isItemConfigured(Constants.PrekClickableXXX, itemPath<MessageEncryptor>())
+        val getCookie = isItemConfigured(Constants.PrekXXX, itemPath<GetCookie>())
+        val getBknByCookie = isItemConfigured(Constants.PrekXXX, itemPath<GetBknByCookie>())
+        val getChannelArk = isItemConfigured(Constants.PrekXXX, itemPath<GetChannelArk>())
+        val jumpSchemeUri = isItemConfigured(Constants.PrekXXX, itemPath<JumpSchemeUri>())
 
         val items = ArrayList<String>()
         if (qqPacketHelper) {
@@ -301,7 +325,7 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
             }
         }
 
-        if (getItem(QQHookCodec::class.java).isEnabled) {
+        if (getItem(QQHookCodec::class.java)?.isEnabled == true) {
             if (!messageEncryptor) {
                 items.add("开启加密抄送")
             } else {
@@ -348,16 +372,12 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
                     }
                     "开启加密抄送" -> {
                         ConfigManager.dPutBoolean(
-                            Constants.PrekClickableXXX + getItem(
-                                MessageEncryptor::class.java
-                            ).path, true
+                            Constants.PrekClickableXXX + (itemPath<MessageEncryptor>() ?: return@asAttachList), true
                         )
                     }
                     "关闭加密抄送" -> {
                         ConfigManager.dPutBoolean(
-                            Constants.PrekClickableXXX + getItem(
-                                MessageEncryptor::class.java
-                            ).path, false
+                            Constants.PrekClickableXXX + (itemPath<MessageEncryptor>() ?: return@asAttachList), false
                         )
                     }
                     "获取 Cookie" -> {
@@ -531,6 +551,7 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
         private const val BUBBLE_MENU_MARKER_TAG = "tnt_bubble_menu_marker_v2"
         private val trackedBubbleAnchors: MutableSet<View> =
             Collections.newSetFromMap(WeakHashMap<View, Boolean>())
+        private val scannedToolbars: MutableMap<ViewGroup, Long> = WeakHashMap()
         private val instanceForComponent = ArrayList<Any>()
         private val instancesForMainNickNameBlock = ArrayList<Any>()
         private var componentMethodName: String? = null
@@ -558,14 +579,14 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
             val enabled = MaterialCheckBox(fixContext).apply {
                 text = "启用聊天底栏快捷菜单"
                 isChecked = ConfigManager.dGetBoolean(
-                    Constants.PrekClickableXXX + getItem(BottomShortcutMenu::class.java).path
+                    Constants.PrekClickableXXX + (itemPath<BottomShortcutMenu>() ?: "聊天与消息/快捷菜单")
                 )
                 setOnCheckedChangeListener { _, checked ->
                     ConfigManager.dPutBoolean(
                         Constants.PrekClickableXXX + getItem(BottomShortcutMenu::class.java).path,
                         checked
                     )
-                    getItem(BottomShortcutMenu::class.java).isEnabled = checked
+                    getItem(BottomShortcutMenu::class.java)?.isEnabled = checked
                     Toasts.info(fixContext, "设置已保存，重启 QQ 后生效")
                 }
             }
