@@ -36,6 +36,7 @@ import moe.ono.constants.Constants.PrekCfgXXX
 import moe.ono.constants.Constants.PrekEnableLog
 import moe.ono.constants.Constants.PrekSendFakeFile
 import moe.ono.constants.Constants.PrekXXX
+import moe.ono.constants.Constants.PrekClickableXXX
 import moe.ono.creator.center.ClickableFunctionDialog.showCFGDialogQQMessageTracker
 import moe.ono.creator.center.ClickableFunctionDialog.showCFGDialogStickerPanelEntry
 import moe.ono.creator.center.ClickableFunctionDialog.showCFGDialogSurnamePredictor
@@ -540,15 +541,22 @@ open class OUOSettingActivity : BaseActivity() {
         }
 
         private fun handleItemClick(settingItem: SettingItem, isChecked: Boolean) {
-            ConfigManager.getDefaultConfig().edit().putBoolean("$PrekXXX${settingItem.path}", isChecked).apply()
             val item = getItem(settingItem.clazz::class.java)
             if (item is BaseSwitchFunctionHookItem) {
+                ConfigManager.getDefaultConfig().edit()
+                    .putBoolean("$PrekXXX${settingItem.path}", isChecked).apply()
                 item.isEnabled = isChecked
                 if (isChecked) item.startLoad()
                 return
             }
 
             if (item is BaseClickableFunctionHookItem) {
+                // Clickable entries have a separate persisted key. The old code wrote
+                // PrekXXX, while HookItemLoader reads PrekClickableXXX, so every new
+                // entry was disabled again on the next process start.
+                ConfigManager.getDefaultConfig().edit()
+                    .putBoolean("$PrekClickableXXX${settingItem.path}", true).apply()
+                item.isEnabled = true
                 when (item.path) {
                     getItem(QQSurnamePredictor::class.java).path -> showCFGDialogSurnamePredictor(item, requireContext())
                     getItem(StickerPanelEntry::class.java).path -> showCFGDialogStickerPanelEntry(item, requireContext())

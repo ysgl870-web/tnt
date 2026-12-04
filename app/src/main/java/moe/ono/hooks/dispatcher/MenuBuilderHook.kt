@@ -2,6 +2,7 @@ package moe.ono.hooks.dispatcher
 
 import de.robv.android.xposed.XC_MethodHook
 import moe.ono.hooks._base.ApiHookItem
+import moe.ono.hooks._core.factory.HookItemFactory
 import moe.ono.hooks._core.annotation.HookItem
 import moe.ono.hooks.item.chat.MessageEncryptor
 import moe.ono.hooks.item.chat.QQMessageRepeat
@@ -17,17 +18,14 @@ import java.lang.reflect.Modifier
 
 @HookItem(path = "API/对应类型消息菜单构建时回调接口")
 class MenuBuilderHook : ApiHookItem() {
-    private val decorators: Array<OnMenuBuilder> = arrayOf(
-        StickerPanelEntry(),
-        QQMessageTracker(),
-        QQMessageFetcher(),
-        QQMessageExtractor(),
-        ModifyTextMessage(),
-        RespondFace(),
-        MessageEncryptor(),
-        FakeFileRecall(),
-        QQMessageRepeat(),
-    )
+    /**
+     * Reuse registered instances: HookItemLoader toggles these exact objects.
+     * Duplicate decorator instances remain disabled forever.
+     */
+    private val decorators: Array<OnMenuBuilder>
+        get() = HookItemFactory.getAllItemList()
+            .filterIsInstance<OnMenuBuilder>()
+            .toTypedArray()
 
     override fun entry(classLoader: ClassLoader) {
         // QQ 9.8.5+ changes component implementations across gray releases. Resolve
@@ -40,10 +38,11 @@ class MenuBuilderHook : ApiHookItem() {
             classLoader.loadClass("com.tencent.mobileqq.aio.msg.AIOMsgItem")
         }.getOrNull()
 
+        val activeDecorators = decorators
         val baseGetMsg = baseClass?.let { findMessageItemGetter(it, msgItemClass) }
         val baseGetList = baseClass?.let { findNoArgListMethod(it, abstractOnly = true) }
         val preferredListName = baseGetList?.name
-        val targets = decorators.flatMap { it.targetTypes.asIterable() }.toSet()
+        val targets = activeDecorators.flatMap { it.targetTypes.asIterable() }.toSet()
         var hooked = 0
         var skipped = 0
 
@@ -66,7 +65,7 @@ class MenuBuilderHook : ApiHookItem() {
                 hookAfter(listMethod) { param ->
                     try {
                         val item = messageGetter.invoke(param.thisObject) ?: return@hookAfter
-                        decorators.forEach { decorator ->
+                        activeDecorators.forEach { decorator ->
                             if (targetName in decorator.targetTypes) {
                                 runCatching {
                                     decorator.onGetMenu(item, targetName, param)
@@ -137,10 +136,20 @@ class MenuBuilderHook : ApiHookItem() {
         if (preferredName != null) {
             methods.firstOrNull { it.name == preferredName }?.let { return it }
         }
-        // Fallback only when unambiguous: guessing among multiple zero-arg List
-        // getters can hook an unrelated collection and break QQ's message menu.
         val distinct = methods.distinctBy { it.name + "#" + it.returnType.name }
-        return distinct.singleOrNull()
+        if (distinct.size == 1) return distinct.single()
+        val menuTyped = distinct.filter { method ->
+            val generic = runCatching { method.genericReturnType.typeName }.getOrDefault("")
+            generic.contains("QQCustomMenuItem", ignoreCase = true) ||
+                generic.contains("MenuItem", ignoreCase = true)
+        }
+        if (menuTyped.size == 1) return menuTyped.single()
+        val named = distinct.filter { method ->
+            method.name.contains("menu", ignoreCase = true) ||
+                method.name.contains("action", ignoreCase = true) ||
+                method.name.contains("operate", ignoreCase = true)
+        }
+        return named.singleOrNull()
     }
 
     private fun findMessageItemGetter(

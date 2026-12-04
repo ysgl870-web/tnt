@@ -24,11 +24,16 @@ class QQVoiceSpeed : BaseSwitchFunctionHookItem() {
         playerClasses.forEach { className ->
             val hostClass = runCatching { classLoader.loadClass(className) }.getOrNull()
                 ?: return@forEach
-            val method = hostClass.declaredMethods.firstOrNull {
-                it.name == "setPlaySpeed" &&
-                    it.parameterTypes.size == 1 &&
-                    it.parameterTypes[0] == Float::class.javaPrimitiveType
-            } ?: return@forEach
+            val method = generateSequence(hostClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull {
+                    it.name == "setPlaySpeed" &&
+                        it.parameterTypes.size == 1 &&
+                        it.parameterTypes[0] == Float::class.javaPrimitiveType
+                } ?: run {
+                    Logger.w("TNT voice speed hook skipped " + className + ": setPlaySpeed(float) not found")
+                    return@forEach
+                }
             runCatching {
                 method.isAccessible = true
                 hookBefore(method) { param ->

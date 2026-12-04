@@ -1,5 +1,6 @@
 package moe.ono.hooks.item.clean
 
+import android.widget.ImageView
 import moe.ono.hooks._base.BaseSwitchFunctionHookItem
 import moe.ono.hooks._core.annotation.HookItem
 import moe.ono.util.Logger
@@ -22,23 +23,26 @@ class QQHideQmateEntry : BaseSwitchFunctionHookItem() {
             return
         }
 
-        val methods = target.declaredMethods.filter {
-            it.name == "showQmateIcon" &&
-                it.returnType == Void.TYPE &&
-                it.parameterTypes.size == 1 &&
-                it.parameterTypes[0] == Boolean::class.javaPrimitiveType
+        val methods = target.declaredMethods.filter { method ->
+            method.returnType == Void.TYPE &&
+                ((method.name == "showQmateIcon" &&
+                    method.parameterTypes.size == 1 &&
+                    method.parameterTypes[0] == Boolean::class.javaPrimitiveType) ||
+                    (method.parameterTypes.size == 2 &&
+                        method.parameterTypes[0] == ImageView::class.java))
         }
-        if (methods.size != 1) {
-            Logger.w("TNT Qmate entry filter skipped: showQmateIcon(boolean) not unique")
+        if (methods.isEmpty()) {
+            Logger.w("TNT Qmate entry filter skipped: no compatible manager callbacks found")
             return
         }
-
-        runCatching {
-            val method = methods.single()
-            method.isAccessible = true
-            hookBefore(method) { param -> param.result = null }
-        }.onFailure {
-            Logger.w("TNT Qmate entry filter skipped: " + it.javaClass.simpleName)
+        methods.forEach { method ->
+            runCatching {
+                method.isAccessible = true
+                hookBefore(method) { param -> param.result = null }
+            }.onFailure {
+                Logger.w("TNT Qmate entry filter skipped: " + it.javaClass.simpleName)
+            }
         }
+        Logger.i("TNT Qmate entry filter installed on ${methods.size} callback(s)")
     }
 }
