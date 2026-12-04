@@ -1,14 +1,20 @@
 package moe.ono.hooks.item.developer
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ArgbEvaluator
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Rect
+import android.os.SystemClock
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.text.method.PasswordTransformationMethod
 import android.view.View
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.CheckBox
@@ -24,6 +30,7 @@ import moe.ono.util.Logger
 import kotlin.math.roundToInt
 import kotlin.random.Random
 import java.util.WeakHashMap
+import java.lang.ref.WeakReference
 
 @HookItem(
     path = "抓取区/随机控件参数",
@@ -37,7 +44,7 @@ class QQInspectorRandomControlSettings : BaseClickableFunctionHookItem() {
 }
 
 /**
- * One-shot local view randomizer for the current Activity only.
+ * Continuous, bounded and eased local view randomizer for the current Activity only.
  *
  * It excludes input fields, password views, WebViews and TNT's own overlay. A small
  * independent snapshot map is used for the "restore last randomization" action, so
@@ -75,6 +82,31 @@ internal object QQInspectorRandomizer {
     )
 
     private val lastChanges = WeakHashMap<View, Snapshot>()
+
+    private data class MotionState(
+        val view: View,
+        var x0: Float = 0f, var x1: Float = 0f,
+        var y0: Float = 0f, var y1: Float = 0f,
+        var w0: Int = 0, var w1: Int = 0,
+        var h0: Int = 0, var h1: Int = 0,
+        var a0: Float = 1f, var a1: Float = 1f,
+        var bg0: Int = 0, var bg1: Int = 0,
+        var tc0: Int = 0, var tc1: Int = 0,
+        var ts0: Float = 0f, var ts1: Float = 0f
+    )
+
+    private data class ContinuousSession(
+        val activity: WeakReference<Activity>,
+        val root: ViewGroup,
+        val options: Options,
+        val factor: Float,
+        val states: List<MotionState>
+    )
+
+    private var continuousAnimator: ValueAnimator? = null
+    private var continuousSession: ContinuousSession? = null
+    private var lastFrameAt = 0L
+    private val colorEvaluator = ArgbEvaluator()
 
     private data class Options(
         val position: Boolean,
@@ -173,9 +205,9 @@ internal object QQInspectorRandomizer {
         val dialog = AlertDialog.Builder(activity)
             .setTitle("抓取区 · 随机控件参数")
             .setView(scroll)
-            .setPositiveButton("保存并随机一次", null)
+            .setPositiveButton("开始持续随机", null)
             .setNeutralButton("仅保存", null)
-            .setNegativeButton("关闭", null)
+            .setNegativeButton("停止并恢复", null)
             .create()
 
         fun saveOptions() {
@@ -199,13 +231,20 @@ internal object QQInspectorRandomizer {
             }
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 saveOptions()
-                val count = randomize(activity)
+                val count = startContinuous(activity)
                 onApplied(count)
                 Toast.makeText(
                     activity,
-                    if (count > 0) "已随机调整 $count 个控件" else "当前页面没有符合条件的控件，或没有勾选随机项目",
+                    if (count > 0) "已启动持续缓动随机：$count 个控件；可再次打开此页停止并恢复"
+                    else "当前页面没有符合条件的控件，或没有勾选随机项目",
                     Toast.LENGTH_LONG
                 ).show()
+                dialog.dismiss()
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                val count = stopContinuous(restore = true)
+                onApplied(0)
+                Toast.makeText(activity, "已停止持续随机并恢复 $count 个控件", Toast.LENGTH_SHORT).show()
                 dialog.dismiss()
             }
         }
@@ -222,6 +261,168 @@ internal object QQInspectorRandomizer {
                 (metrics.heightPixels * .78f).toInt().coerceAtMost(dp(680))
             )
             window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+    }
+
+    /** Start continuous smooth random transitions using the configured coefficient. */
+    fun startContinuous(activity: Activity): Int {
+        if (activity.isFinishing || activity.isDestroyed) return 0
+        restoreLastRandomization()
+        val config = ConfigManager.getDefaultConfig()
+        val options = Options(
+            position = config.getBooleanOrDefault(KEY_POSITION, true),
+            size = config.getBooleanOrDefault(KEY_SIZE, true),
+            alpha = config.getBooleanOrDefault(KEY_ALPHA, false),
+            background = config.getBooleanOrDefault(KEY_BACKGROUND, false),
+            textColor = config.getBooleanOrDefault(KEY_TEXT_COLOR, false),
+            textSize = config.getBooleanOrDefault(KEY_TEXT_SIZE, false),
+            includeNonClickable = config.getBooleanOrDefault(KEY_INCLUDE_NON_CLICKABLE, true),
+            coefficient = config.getIntOrDefault(KEY_COEFFICIENT, 15).coerceIn(5, 40)
+        )
+        if (!(options.position || options.size || options.alpha || options.background ||
+                options.textColor || options.textSize)) return 0
+        val root = runCatching { activity.findViewById<ViewGroup>(android.R.id.content) }.getOrNull() ?: return 0
+        if (root.width <= 0 || root.height <= 0 || !root.isAttachedToWindow) return 0
+        val factor = options.coefficient / 100f
+        val states = collectTargets(root, options.includeNonClickable)
+            .asSequence()
+            .filter { it.isAttachedToWindow && it.width > 0 && it.height > 0 && it.parent != null }
+            .take(40)
+            .map { view ->
+                synchronized(lastChanges) { lastChanges[view] = capture(view) }
+                MotionState(view).also { state ->
+                    state.x0 = view.translationX; state.x1 = state.x0
+                    state.y0 = view.translationY; state.y1 = state.y0
+                    state.w0 = view.width; state.w1 = state.w0
+                    state.h0 = view.height; state.h1 = state.h0
+                    state.a0 = view.alpha; state.a1 = state.a0
+                    state.bg0 = (view.background as? ColorDrawable)?.color ?: 0
+                    state.bg1 = state.bg0
+                    (view as? TextView)?.let {
+                        state.tc0 = it.currentTextColor; state.tc1 = state.tc0
+                        state.ts0 = it.textSize; state.ts1 = state.ts0
+                    }
+                }
+            }.toList()
+        if (states.isEmpty()) return 0
+        val session = ContinuousSession(WeakReference(activity), root, options, factor, states)
+        continuousSession = session
+        states.forEach { retarget(it, session) }
+        continuousAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1500L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener { animation ->
+                val active = continuousSession ?: return@addUpdateListener
+                val owner = active.activity.get()
+                if (owner == null || owner.isFinishing || owner.isDestroyed || !active.root.isAttachedToWindow) {
+                    stopAnimatorOnly()
+                    return@addUpdateListener
+                }
+                val now = SystemClock.uptimeMillis()
+                if (now - lastFrameAt < 32L) return@addUpdateListener
+                lastFrameAt = now
+                val fraction = animation.animatedValue as Float
+                active.states.forEach { applyFrame(it, fraction, active.options) }
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationRepeat(animation: Animator) {
+                    continuousSession?.let { active -> active.states.forEach { retarget(it, active) } }
+                }
+            })
+            start()
+        }
+        Logger.i("TNT continuous randomizer started for ${states.size} controls")
+        return states.size
+    }
+
+    fun stopContinuous(restore: Boolean = true): Int {
+        stopAnimatorOnly()
+        return if (restore) restoreLastRandomization() else 0
+    }
+
+    private fun stopAnimatorOnly() {
+        continuousAnimator?.removeAllUpdateListeners()
+        continuousAnimator?.removeAllListeners()
+        runCatching { continuousAnimator?.cancel() }
+        continuousAnimator = null
+        continuousSession = null
+        lastFrameAt = 0L
+    }
+
+    private fun retarget(state: MotionState, session: ContinuousSession) {
+        val view = state.view
+        if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0) return
+        val o = session.options
+        val f = session.factor
+        state.x0 = view.translationX; state.x1 = state.x0
+        state.y0 = view.translationY; state.y1 = state.y0
+        state.w0 = view.width; state.w1 = state.w0
+        state.h0 = view.height; state.h1 = state.h0
+        state.a0 = view.alpha; state.a1 = state.a0
+        state.bg0 = (view.background as? ColorDrawable)?.color ?: state.bg0
+        state.bg1 = state.bg0
+        (view as? TextView)?.let {
+            state.tc0 = it.currentTextColor; state.tc1 = state.tc0
+            state.ts0 = it.textSize; state.ts1 = state.ts0
+        }
+        if (o.position) {
+            val bounds = currentBounds(view)
+            if (bounds != null) {
+                val rootLoc = IntArray(2).also(session.root::getLocationOnScreen)
+                val minDx = rootLoc[0] - bounds.left
+                val maxDx = rootLoc[0] + session.root.width - bounds.right
+                val minDy = rootLoc[1] - bounds.top
+                val maxDy = rootLoc[1] + session.root.height - bounds.bottom
+                if (minDx <= maxDx && minDy <= maxDy) {
+                    val dx = Random.nextInt(-(session.root.width * f).roundToInt().coerceAtLeast(1),
+                        (session.root.width * f).roundToInt().coerceAtLeast(1) + 1).coerceIn(minDx, maxDx)
+                    val dy = Random.nextInt(-(session.root.height * f).roundToInt().coerceAtLeast(1),
+                        (session.root.height * f).roundToInt().coerceAtLeast(1) + 1).coerceIn(minDy, maxDy)
+                    state.x1 = state.x0 + dx
+                    state.y1 = state.y0 + dy
+                }
+            }
+        }
+        if (o.size) {
+            state.w1 = (state.w0 * randomScale(f)).roundToInt().coerceIn(20, (session.root.width * .88f).roundToInt().coerceAtLeast(20))
+            state.h1 = (state.h0 * randomScale(f)).roundToInt().coerceIn(20, (session.root.height * .55f).roundToInt().coerceAtLeast(20))
+        }
+        if (o.alpha) {
+            val low = (state.a0 * (1f - f)).coerceAtLeast(.5f)
+            val high = (state.a0 * (1f + f)).coerceAtMost(1f).coerceAtLeast(low)
+            state.a1 = Random.nextFloat() * (high - low) + low
+        }
+        if (o.background) state.bg1 = colorPaletteRandom()
+        (view as? TextView)?.let {
+            if (o.textColor) state.tc1 = colorPaletteRandom()
+            if (o.textSize) state.ts1 = (state.ts0 * randomScale(f)).coerceIn(6f, 48f)
+        }
+    }
+
+    private fun applyFrame(state: MotionState, fraction: Float, options: Options) {
+        val view = state.view
+        if (!view.isAttachedToWindow) return
+        fun lerp(a: Float, b: Float) = a + (b - a) * fraction
+        if (options.position) {
+            view.translationX = lerp(state.x0, state.x1)
+            view.translationY = lerp(state.y0, state.y1)
+        }
+        if (options.size) {
+            val params = view.layoutParams
+            if (params != null) {
+                params.width = lerp(state.w0.toFloat(), state.w1.toFloat()).roundToInt().coerceAtLeast(1)
+                params.height = lerp(state.h0.toFloat(), state.h1.toFloat()).roundToInt().coerceAtLeast(1)
+                view.layoutParams = params
+            }
+        }
+        if (options.alpha) view.alpha = lerp(state.a0, state.a1).coerceIn(.5f, 1f)
+        if (options.background) {
+            view.background = ColorDrawable(colorEvaluator.evaluate(fraction, state.bg0, state.bg1) as Int)
+        }
+        (view as? TextView)?.let {
+            if (options.textColor) it.setTextColor(colorEvaluator.evaluate(fraction, state.tc0, state.tc1) as Int)
+            if (options.textSize) it.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, lerp(state.ts0, state.ts1).coerceIn(6f, 48f))
         }
     }
 
@@ -334,6 +535,7 @@ internal object QQInspectorRandomizer {
     }
 
     fun restoreLastRandomization(): Int {
+        stopAnimatorOnly()
         val entries = synchronized(lastChanges) {
             val result = lastChanges.entries.map { it.key to it.value }
             lastChanges.clear()
