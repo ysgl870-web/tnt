@@ -364,8 +364,7 @@ open class OUOSettingActivity : BaseActivity() {
             // some host AndroidX/Preference implementations.
             val manager = preferenceManager
             val screen = manager.createPreferenceScreen(requireContext())
-            screen.onAttachedToHierarchy(manager)
-            preferenceScreen = screen
+            // Publish the preference tree only after all child rows have been added.
 
             val config = ConfigManager.getDefaultConfig()
             loadStage = "读取动态功能项"
@@ -436,7 +435,6 @@ open class OUOSettingActivity : BaseActivity() {
                 summary = "集中启用或停用本区功能；单项开关状态会保留，修改后重启 QQ 生效"
             }
             // Attach the category to the fragment's manager before exposing it to the adapter.
-            masterGroup.onAttachedToHierarchy(manager)
             screen.addPreference(masterGroup)
             val masterSwitch = MaterialSwitchPreference(requireContext()).apply {
                 key = areaKey
@@ -455,7 +453,6 @@ open class OUOSettingActivity : BaseActivity() {
                     true
                 }
             }
-            masterSwitch.onAttachedToHierarchy(manager)
             masterGroup.addPreference(masterSwitch)
 
             if (t == GrabAreaConfig.CATEGORY) {
@@ -578,6 +575,7 @@ open class OUOSettingActivity : BaseActivity() {
                     else -> item.onClick(requireContext())
                 }
             }
+            preferenceScreen = screen
         }
     }
 
