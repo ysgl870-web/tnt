@@ -579,7 +579,7 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
             val enabled = MaterialCheckBox(fixContext).apply {
                 text = "启用聊天底栏快捷菜单"
                 isChecked = ConfigManager.dGetBoolean(
-                    Constants.PrekClickableXXX + (itemPath<BottomShortcutMenu>() ?: "聊天与消息/快捷菜单")
+                    Constants.PrekClickableXXX + ("聊天与消息/快捷菜单")
                 )
                 setOnCheckedChangeListener { _, checked ->
                     ConfigManager.dPutBoolean(
