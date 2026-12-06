@@ -364,7 +364,9 @@ open class OUOSettingActivity : BaseActivity() {
             // some host AndroidX/Preference implementations.
             val manager = preferenceManager
             val screen = manager.createPreferenceScreen(requireContext())
-            // Publish the preference tree only after all child rows have been added.
+            // Attach the root screen to the Fragment before adding dynamic groups.
+            // Child PreferenceGroups then inherit the same manager via addPreference().
+            preferenceScreen = screen
 
             val config = ConfigManager.getDefaultConfig()
             loadStage = "读取动态功能项"
@@ -575,7 +577,6 @@ open class OUOSettingActivity : BaseActivity() {
                     else -> item.onClick(requireContext())
                 }
             }
-            preferenceScreen = screen
         }
     }
 
