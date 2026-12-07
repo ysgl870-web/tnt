@@ -192,7 +192,33 @@ open class OUOSettingActivity : BaseActivity() {
 
     class SettingsFragment : PreferenceFragmentCompat() {
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-            setPreferencesFromResource(R.xml.root_preferences, rootKey)
+            val inflateResult = runCatching {
+                setPreferencesFromResource(R.xml.root_preferences, rootKey)
+            }
+            if (inflateResult.isFailure) {
+                val error = inflateResult.exceptionOrNull()
+                android.util.Log.e("TNT-Settings", "Failed to inflate root preferences", error)
+                val context = requireContext()
+                val fallback = preferenceManager.createPreferenceScreen(context)
+                // Publish the root before adding child rows so IDs are stable.
+                preferenceScreen = fallback
+                fallback.addPreference(Preference(context).apply {
+                    title = "设置首页加载异常"
+                    summary = "基础功能列表初始化失败：" +
+                        (error?.javaClass?.simpleName ?: "Unknown") + " · " +
+                        (error?.message ?: "无详细错误信息").take(220)
+                    isSelectable = false
+                })
+                fallback.addPreference(Preference(context).apply {
+                    title = "返回 TNT 主界面"
+                    summary = "关闭设置页面后可重新打开 TNT 设置中心"
+                    setOnPreferenceClickListener {
+                        requireActivity().finish()
+                        true
+                    }
+                })
+                return
+            }
             val version = findPreference<Preference>("version")
             val buildTime = findPreference<Preference>("build_time")
             val buildUUID = findPreference<Preference>("build_uuid")
@@ -237,12 +263,18 @@ open class OUOSettingActivity : BaseActivity() {
             }
 
             if (key != null) {
-                startActivity(Intent(requireContext(), OUOSettingActivity::class.java).apply {
-                    putExtra("title", key)
-                    if (key == "Sigma") {
-                        putExtra("subtitle", "此窗口内的功能存在一定风险和争议，请谨慎使用")
-                    }
-                })
+                val opened = runCatching {
+                    startActivity(Intent(requireContext(), OUOSettingActivity::class.java).apply {
+                        putExtra("title", key)
+                        if (key == "Sigma") {
+                            putExtra("subtitle", "此窗口内的功能存在一定风险和争议，请谨慎使用")
+                        }
+                    })
+                }
+                opened.onFailure { error ->
+                    android.util.Log.e("TNT-Settings", "Failed to open feature area: " + key, error)
+                    Toasts.info(requireContext(), "无法打开 " + key + "：" + (error.message ?: error.javaClass.simpleName))
+                }
                 return true
             }
             return super.onPreferenceTreeClick(preference)
