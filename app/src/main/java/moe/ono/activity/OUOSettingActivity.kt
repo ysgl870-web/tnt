@@ -537,7 +537,7 @@ open class OUOSettingActivity : BaseActivity() {
                     }
                 }
                 extraBaseGroup.addPreference(preference)
-                extraBaseGroup.addPreference(Preference(ctx).apply {
+                extraBaseGroup.addPreference(Preference(requireContext()).apply {
                     key = "tnt.cloud.notice.presence"
                     title = "云端公告与用户统计"
                     summary = if (TNTCloudPresence.isEnabled()) {
@@ -546,7 +546,7 @@ open class OUOSettingActivity : BaseActivity() {
                         "公告自动弹窗；用户统计默认关闭，需手动授权"
                     }
                     setOnPreferenceClickListener {
-                        TNTCloudPresence.showSettingsDialog(ctx)
+                        TNTCloudPresence.showSettingsDialog(requireContext())
                         true
                     }
                 })
