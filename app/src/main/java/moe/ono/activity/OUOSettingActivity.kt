@@ -678,7 +678,7 @@ open class OUOSettingActivity : BaseActivity() {
                     else -> item.onClick(context)
                 }
             } else {
-                item.onClick(context)
+                Toasts.info(context, setting.title + " 不是可直接执行的功能入口")
             }
         }
     }
