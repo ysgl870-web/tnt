@@ -219,29 +219,31 @@ open class OUOSettingActivity : BaseActivity() {
         }
 
         override fun onPreferenceTreeClick(preference: Preference): Boolean {
-            val key = preference.key
+            // Prefer the real key, but fall back to the visible title so all areas remain navigable.
+            val key = preference.key?.takeIf { it.isNotBlank() }
+                ?: preference.title?.toString()?.trim()?.takeIf { it.isNotBlank() }
             when (key) {
                 "telegram" -> {
                     jump(requireContext(), "https://t.me/ouom_pub")
-                    return super.onPreferenceTreeClick(preference)
+                    return true
                 }
                 "github" -> {
                     jump(requireContext(), "https://github.com/ysgl870-web/tnt/tree/main")
-                    return super.onPreferenceTreeClick(preference)
+                    return true
                 }
-                "build_time", "build_uuid", "version","prek_enable_log", "hook_priority" -> {
+                "build_time", "build_uuid", "version", "prek_enable_log", "hook_priority" -> {
                     return super.onPreferenceTreeClick(preference)
                 }
             }
 
-            key?.let {
-                val intent = Intent(requireContext(), OUOSettingActivity::class.java).apply {
-                    putExtra("title", it)
-                    if (it == "Sigma") {
+            if (key != null) {
+                startActivity(Intent(requireContext(), OUOSettingActivity::class.java).apply {
+                    putExtra("title", key)
+                    if (key == "Sigma") {
                         putExtra("subtitle", "此窗口内的功能存在一定风险和争议，请谨慎使用")
                     }
-                }
-                startActivity(intent)
+                })
+                return true
             }
             return super.onPreferenceTreeClick(preference)
         }
@@ -354,245 +356,329 @@ open class OUOSettingActivity : BaseActivity() {
 
     }
 
-    class SettingsFragmentNextStep(private val t: String) : PreferenceFragmentCompat() {
+    class SettingsFragmentNextStep(private val requestedZone: String) : PreferenceFragmentCompat() {
 
+        /**
+         * Build each row/group independently. One incompatible TNT hook must never
+         * prevent 基础区 from opening or hide every other valid feature row.
+         */
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-            var loadStage = "初始化设置分区"
-            try {
-            loadStage = "创建 PreferenceScreen"
-            // Bind PreferenceManager before the adapter can request stable IDs.
-            // This prevents Preference.getId() from dereferencing a null manager on
-            // some host AndroidX/Preference implementations.
-            val manager = preferenceManager
-            val screen = manager.createPreferenceScreen(requireContext())
-            // Attach the root screen to the Fragment before adding dynamic groups.
-            // Child PreferenceGroups then inherit the same manager via addPreference().
+            val ctx = requireContext()
+            val screen = preferenceManager.createPreferenceScreen(ctx)
+            // Attach before adding children: AndroidX Preference needs a live manager
+            // to assign stable IDs. Delaying this caused a crash on populated zones.
             preferenceScreen = screen
+            val problems = ArrayList<String>()
+            fun note(message: String, error: Throwable? = null) {
+                problems += message + (error?.let { " · " + it.javaClass.simpleName + ": " + it.message.orEmpty() } ?: "")
+                android.util.Log.e("TNT-Settings", "[" + requestedZone + "] " + message, error)
+            }
 
-            val config = ConfigManager.getDefaultConfig()
-            loadStage = "读取动态功能项"
+            val zone = requestedZone.trim().ifBlank { FeatureAreaConfig.BASE_AREA }
+            val config = runCatching { ConfigManager.getDefaultConfig() }.getOrElse {
+                note("读取配置存储失败", it)
+                screen.addPreference(Preference(ctx).apply {
+                    title = "配置存储不可用"
+                    summary = "模块配置初始化失败，本页暂时无法读取或保存开关。请重启 QQ 后重试。"
+                    isSelectable = false
+                })
+                addDiagnostics(screen, ctx, zone, problems, 0, 0)
+                return
+            }
+
             val allSwitchSettings = runCatching { getDynamicSwitchSettings() }
-                .onFailure { android.util.Log.e("TNT-Settings", "Failed to enumerate switch settings", it) }
+                .onFailure { note("读取功能开关列表失败", it) }
                 .getOrDefault(emptyList())
             val allClickableSettings = runCatching { getDynamicClickableSettings() }
-                .onFailure { android.util.Log.e("TNT-Settings", "Failed to enumerate clickable settings", it) }
+                .onFailure { note("读取功能入口列表失败", it) }
                 .getOrDefault(emptyList())
-            GrabAreaConfig.migrateLegacySettings(
-                (allSwitchSettings + allClickableSettings).map { it.clazz }.distinctBy { it.path }
-            )
-            val areaKey = FeatureAreaConfig.masterKeyForZone(t)
-            val areaEnabled = config.getBooleanOrDefault(areaKey, true)
+
+            runCatching {
+                GrabAreaConfig.migrateLegacySettings(
+                    (allSwitchSettings + allClickableSettings).map { it.clazz }.distinctBy { it.path }
+                )
+            }.onFailure { note("迁移旧版抓取区配置失败", it) }
+
+            val areaKey = runCatching { FeatureAreaConfig.masterKeyForZone(zone) }
+                .getOrElse {
+                    note("无法识别分区开关键，已使用基础区默认开关", it)
+                    FeatureAreaConfig.BASE_MASTER_KEY
+                }
+            val areaEnabled = runCatching { config.getBooleanOrDefault(areaKey, true) }
+                .onFailure { note("读取分区总开关失败", it) }
+                .getOrDefault(true)
             val areaGroups = ArrayList<PreferenceCategory>()
 
-            fun addSwitch(settingItem: SettingItem, target: PreferenceGroup? = null) {
+            fun addSwitch(setting: SettingItem, target: PreferenceGroup?) {
                 runCatching {
-                    val preference = MaterialSwitchPreference(requireContext()).apply {
-                        key = settingItem.key
-                        title = settingItem.title
-                        summary = settingItem.summary
-                        icon = settingItem.iconResId?.let { requireContext().getDrawable(it) }
-                        // Per-feature preferences survive an area master switch being turned off.
-                        isChecked = config.getBooleanOrFalse("$PrekXXX${settingItem.path}")
+                    val key = "$PrekXXX" + setting.path
+                    val current = runCatching { config.getBooleanOrFalse(key) }.getOrDefault(false)
+                    val row = MaterialSwitchPreference(ctx).apply {
+                        this.key = setting.key
+                        title = setting.title
+                        summary = setting.summary
+                        icon = setting.iconResId?.let { resId -> runCatching { ctx.getDrawable(resId) }.getOrNull() }
+                        isChecked = current
                         isPersistent = false
                         setOnPreferenceChangeListener { _, newValue ->
                             val enabled = newValue as? Boolean ?: false
-                            runCatching { handleItemClick(settingItem, enabled) }
-                                .onFailure { error -> android.util.Log.e("TNT-Settings", "Feature toggle failed: ${settingItem.path}", error) }
+                            runCatching { applySwitch(setting, enabled) }
+                                .onFailure { note("应用开关失败：" + setting.path, it) }
                             true
                         }
                     }
-                    (target ?: screen).addPreference(preference)
-                }.onFailure {
-                    android.util.Log.e("TNT-Settings", "Skip switch preference: ${settingItem.path}", it)
-                }
+                    (target ?: screen).addPreference(row)
+                }.onFailure { note("创建开关条目失败：" + setting.path, it) }
             }
 
-            fun addAction(settingItem: SettingItem, target: PreferenceGroup? = null) {
+            fun addAction(setting: SettingItem, target: PreferenceGroup?) {
                 runCatching {
-                    val preference = Preference(requireContext()).apply {
-                        key = settingItem.key
-                        title = settingItem.title
-                        summary = settingItem.summary
-                        icon = settingItem.iconResId?.let { requireContext().getDrawable(it) }
+                    val row = Preference(ctx).apply {
+                        this.key = "action:" + setting.key
+                        title = setting.title
+                        summary = setting.summary
+                        icon = setting.iconResId?.let { resId -> runCatching { ctx.getDrawable(resId) }.getOrNull() }
                         isPersistent = false
                         setOnPreferenceClickListener {
-                            runCatching { handleItemClick(settingItem, false) }
-                                .onFailure { error -> android.util.Log.e("TNT-Settings", "Action click failed: ${settingItem.path}", error) }
+                            runCatching { dispatchAction(setting) }
+                                .onFailure {
+                                    note("执行入口失败：" + setting.path, it)
+                                    Toasts.info(ctx, "执行失败：" + (it.message ?: it.javaClass.simpleName))
+                                }
                             true
                         }
                     }
-                    (target ?: screen).addPreference(preference)
-                }.onFailure {
-                    android.util.Log.e("TNT-Settings", "Skip action preference: ${settingItem.path}", it)
-                }
+                    (target ?: screen).addPreference(row)
+                }.onFailure { note("创建功能入口失败：" + setting.path, it) }
             }
 
-            val switches = allSwitchSettings.filter { it.t == t }
-            val actions = allClickableSettings.filter { it.t == t }
+            // Rebuild area membership from HookItem path. Legacy/unknown paths stay in 基础区.
+            val switches = allSwitchSettings.filter { it.t == zone }
+            val actions = allClickableSettings.filter { it.t == zone }
 
-            // Version 3 layout: a compact, persistent master row followed by grouped
-            // feature categories. Disabling a zone never clears individual choices.
-            loadStage = "创建分区总开关"
-            val masterGroup = PreferenceCategory(requireContext()).apply {
-                key = "master-group:$t"
-                title = "$t · 总开关"
-                summary = "集中启用或停用本区功能；单项开关状态会保留，修改后重启 QQ 生效"
-            }
-            // Attach the category to the fragment's manager before exposing it to the adapter.
-            screen.addPreference(masterGroup)
-            val masterSwitch = MaterialSwitchPreference(requireContext()).apply {
-                key = areaKey
-                title = "开启$t"
-                summary = "关闭后本区功能不会在 QQ 启动时加载"
-                isChecked = areaEnabled
-                isPersistent = false
-                setOnPreferenceChangeListener { _, newValue ->
-                    val enabledNow = newValue as? Boolean ?: false
-                    runCatching { config.edit().putBoolean(areaKey, enabledNow).apply() }
-                        .onFailure { error -> android.util.Log.e("TNT-Settings", "Persist area switch failed: " + t, error) }
-                    areaGroups.forEach { it.isEnabled = enabledNow }
-                    Toasts.info(
-                        requireContext(),
-                        if (enabledNow) "$t 已开启，重启 QQ 后生效" else "$t 已停用，重启 QQ 后生效"
-                    )
-                    true
+            runCatching {
+                val masterGroup = PreferenceCategory(ctx).apply {
+                    key = "master-group:" + zone
+                    title = zone + " · 总开关"
+                    summary = "关闭后本分区功能不会加载；每个功能自己的开关状态会保留"
                 }
-            }
-            masterGroup.addPreference(masterSwitch)
+                screen.addPreference(masterGroup)
+                val master = MaterialSwitchPreference(ctx).apply {
+                    key = areaKey
+                    title = "开启" + zone
+                    summary = "停用只影响本分区，不会清除其他区域的设置"
+                    isChecked = areaEnabled
+                    isPersistent = false
+                    setOnPreferenceChangeListener { _, newValue ->
+                        val enabled = newValue as? Boolean ?: false
+                        runCatching { config.edit().putBoolean(areaKey, enabled).apply() }
+                            .onFailure { note("保存分区总开关失败", it) }
+                        areaGroups.forEach { it.isEnabled = enabled }
+                        Toasts.info(ctx, if (enabled) zone + " 已开启，重启 QQ 后完全生效" else zone + " 已停用，重启 QQ 后生效")
+                        true
+                    }
+                }
+                masterGroup.addPreference(master)
+            }.onFailure { note("创建分区总开关失败", it) }
 
-            if (t == GrabAreaConfig.CATEGORY) {
-                val controlGroup = PreferenceCategory(requireContext()).apply {
-                    title = "控件探测与样式"
-                    summary = "控件扫描、收集库、样式替换、悬浮窗外观和位置控制"
-                }
-                val messageGroup = PreferenceCategory(requireContext()).apply {
-                    title = "消息与卡片抓取"
-                    summary = "QQ 消息内容、图片、Ark JSON 与提取记录"
-                }
-                val linkGroup = PreferenceCategory(requireContext()).apply {
-                    title = "链接与协议工具"
-                    summary = "图片直链、链接分类记录、Scheme / URL 跳板转换"
-                }
-                val diagnosticsGroup = PreferenceCategory(requireContext()).apply {
-                    title = "页面诊断"
-                    summary = "当前 Activity、WebView、控件树与宿主环境信息"
-                }
-                listOf(controlGroup, messageGroup, linkGroup, diagnosticsGroup).forEach {
-                    it.isEnabled = areaEnabled
-                    areaGroups.add(it)
-                    screen.addPreference(it)
-                }
-
-                fun groupFor(path: String): PreferenceCategory = when {
-                    path.contains("页面诊断") -> diagnosticsGroup
-                    path.contains("记录") || path.contains("链接") || path.contains("跳板") -> linkGroup
-                    path.contains("消息") || path.contains("卡片") || path.contains("提取") -> messageGroup
-                    else -> controlGroup
-                }
-                switches.forEach { addSwitch(it, groupFor(it.path)) }
-                actions.forEach { addAction(it, groupFor(it.path)) }
+            if (zone == GrabAreaConfig.CATEGORY) {
+                runCatching {
+                    val control = PreferenceCategory(ctx).apply {
+                        title = "控件探测与样式"
+                        summary = "控件扫描、收集库、样式替换、悬浮窗外观和位置控制"
+                    }
+                    val messages = PreferenceCategory(ctx).apply {
+                        title = "消息与卡片抓取"
+                        summary = "消息、图片、Ark JSON 与提取记录"
+                    }
+                    val links = PreferenceCategory(ctx).apply {
+                        title = "链接与协议工具"
+                        summary = "图片直链、链接记录、Scheme / URL 跳板"
+                    }
+                    val diagnostics = PreferenceCategory(ctx).apply {
+                        title = "页面诊断"
+                        summary = "Activity、WebView、控件树与宿主环境"
+                    }
+                    listOf(control, messages, links, diagnostics).forEach {
+                        it.isEnabled = areaEnabled
+                        areaGroups.add(it)
+                        screen.addPreference(it)
+                    }
+                    fun destination(path: String): PreferenceCategory = when {
+                        path.contains("页面诊断") -> diagnostics
+                        path.contains("记录") || path.contains("链接") || path.contains("跳板") -> links
+                        path.contains("消息") || path.contains("卡片") || path.contains("提取") -> messages
+                        else -> control
+                    }
+                    switches.forEach { addSwitch(it, destination(it.path)) }
+                    actions.forEach { addAction(it, destination(it.path)) }
+                }.onFailure { note("创建抓取区分组失败", it) }
             } else {
-                // Build categories from the path itself rather than trusting a possibly
-                // stale group field. Every row receives a valid destination; an unknown
-                // group falls back to the root screen instead of disappearing.
-                fun stableGroup(item: SettingItem): String =
-                    item.path.substringBefore('/').trim().ifBlank { "其他功能" }
-                val groupedItems = switches + actions
-                val groupNames = groupedItems.map(::stableGroup).distinct().sorted()
-                val categories = groupNames.associateWith { groupName ->
-                    runCatching {
-                        PreferenceCategory(requireContext()).apply {
-                            key = "feature-group-" + groupName.hashCode()
-                            title = groupName
+                val entries = switches.map { it.path } + actions.map { it.path }
+                val groupNames = entries.map { it.substringBefore('/').trim().ifBlank { "其他功能" } }
+                    .distinct().sorted()
+                val categories = HashMap<String, PreferenceCategory?>()
+                groupNames.forEach { name ->
+                    categories[name] = runCatching {
+                        PreferenceCategory(ctx).apply {
+                            key = "feature-group:" + zone + ":" + name
+                            title = name
                             summary = "本分组功能"
                             isEnabled = areaEnabled
                             areaGroups.add(this)
                             screen.addPreference(this)
                         }
-                    }.onFailure {
-                        android.util.Log.e("TNT-Settings", "Create feature group failed: " + groupName, it)
-                    }.getOrNull()
+                    }.onFailure { note("创建功能分组失败：" + name, it) }.getOrNull()
                 }
-                switches.forEach { item -> addSwitch(item, categories[stableGroup(item)] ?: screen) }
-                actions.forEach { item -> addAction(item, categories[stableGroup(item)] ?: screen) }
+                fun groupName(path: String) = path.substringBefore('/').trim().ifBlank { "其他功能" }
+                switches.forEach { addSwitch(it, categories[groupName(it.path)] ?: screen) }
+                actions.forEach { addAction(it, categories[groupName(it.path)] ?: screen) }
             }
 
-            if (t == FeatureAreaConfig.BASE_AREA) {
-                val extraBaseGroup = PreferenceCategory(requireContext()).apply {
-                    title = "其他基础设置"
-                    summary = "不属于单独 HookItem 的 TNT 兼容选项"
-                    isEnabled = areaEnabled
-                    areaGroups.add(this)
-                }
-                val preference = MaterialSwitchPreference(requireContext()).apply {
-                    key = "发送假文件"
-                    title = "发送假文件"
-                    summary = "此选项需要配合“聊天与消息/快捷菜单”使用"
-                    isChecked = ConfigManager.getDefaultConfig().getBooleanOrFalse(PrekSendFakeFile)
-                    isPersistent = false
-                    setOnPreferenceChangeListener { _, newValue ->
-                        ConfigManager.getDefaultConfig().edit()
-                            .putBoolean(PrekSendFakeFile, newValue as? Boolean ?: false).apply()
-                        true
+            if (zone == FeatureAreaConfig.BASE_AREA) {
+                runCatching {
+                    val extra = PreferenceCategory(ctx).apply {
+                        title = "其他基础设置"
+                        summary = "TNT 的常用兼容选项与云端服务"
+                        isEnabled = areaEnabled
+                        areaGroups.add(this)
                     }
-                }
-                extraBaseGroup.addPreference(preference)
-                extraBaseGroup.addPreference(Preference(requireContext()).apply {
-                    key = "tnt.cloud.notice.presence"
-                    title = "云端公告与用户统计"
-                    summary = if (TNTCloudPresence.isEnabled()) {
-                        "统计已授权：QQ 前台运行时上报心跳；可随时撤回"
-                    } else {
-                        "公告自动弹窗；用户统计默认关闭，需手动授权"
-                    }
-                    setOnPreferenceClickListener {
-                        TNTCloudPresence.showSettingsDialog(requireContext())
-                        true
-                    }
-                })
-                screen.addPreference(extraBaseGroup)
+                    extra.addPreference(MaterialSwitchPreference(ctx).apply {
+                        key = "tnt.extra.fake_file"
+                        title = "发送假文件"
+                        summary = "配合聊天与消息中的快捷菜单使用"
+                        isChecked = config.getBooleanOrFalse(PrekSendFakeFile)
+                        isPersistent = false
+                        setOnPreferenceChangeListener { _, newValue ->
+                            runCatching {
+                                config.edit().putBoolean(PrekSendFakeFile, newValue as? Boolean ?: false).apply()
+                            }.onFailure { note("保存发送假文件设置失败", it) }
+                            true
+                        }
+                    })
+                    extra.addPreference(Preference(ctx).apply {
+                        key = "tnt.cloud.notice.presence"
+                        title = "云端公告与用户统计"
+                        summary = if (TNTCloudPresence.isEnabled()) {
+                            "已授权：QQ 前台运行时发送心跳，可随时撤回"
+                        } else {
+                            "查看公告、用户统计、绑定审核状态与模块版本更新"
+                        }
+                        setOnPreferenceClickListener {
+                            runCatching { TNTCloudPresence.showSettingsDialog(ctx) }
+                                .onFailure { note("打开云端设置失败", it) }
+                            true
+                        }
+                    })
+                    screen.addPreference(extra)
+                }.onFailure { note("创建基础附加设置失败", it) }
             }
-            } catch (error: Throwable) {
-                android.util.Log.e("TNT-Settings", "Failed to build feature area: " + t + " at " + loadStage, error)
-                val fallback = preferenceManager.createPreferenceScreen(requireContext())
-                fallback.addPreference(Preference(requireContext()).apply {
-                    title = "分区加载遇到问题"
-                    summary = "分区：$t\n阶段：$loadStage\n原因：${error.javaClass.simpleName}: ${error.message.orEmpty().take(160)}\n详细堆栈已写入 TNT-Settings 日志。"
-                    isSelectable = false
-                })
-                preferenceScreen = fallback
+
+            if (switches.isEmpty() && actions.isEmpty()) {
+                screen.addPreference(infoPreference(
+                    ctx,
+                    "本分区暂时没有可显示的功能项",
+                    "分区：" + zone + "。请打开下方「运行诊断」查看功能注册情况。"
+                ))
             }
+
+            addDiagnostics(screen, ctx, zone, problems, switches.size, actions.size)
         }
 
-        private fun handleItemClick(settingItem: SettingItem, isChecked: Boolean) {
-            val item = getItem(settingItem.clazz::class.java)
-            if (item is BaseSwitchFunctionHookItem) {
-                ConfigManager.getDefaultConfig().edit()
-                    .putBoolean("$PrekXXX${settingItem.path}", isChecked).apply()
-                item.isEnabled = isChecked
-                if (isChecked) item.startLoad()
-                return
+        private fun infoPreference(context: Context, titleText: String, summaryText: String) =
+            Preference(context).apply {
+                title = titleText
+                summary = summaryText
+                isSelectable = false
             }
 
-            if (item is BaseClickableFunctionHookItem) {
-                // Clickable entries have a separate persisted key. The old code wrote
-                // PrekXXX, while HookItemLoader reads PrekClickableXXX, so every new
-                // entry was disabled again on the next process start.
-                ConfigManager.getDefaultConfig().edit()
-                    .putBoolean("$PrekClickableXXX${settingItem.path}", true).apply()
-                item.isEnabled = true
-                when (item.path) {
-                    getItem(QQSurnamePredictor::class.java).path -> showCFGDialogSurnamePredictor(item, requireContext())
-                    getItem(StickerPanelEntry::class.java).path -> showCFGDialogStickerPanelEntry(item, requireContext())
-                    getItem(QQMessageTracker::class.java).path -> showCFGDialogQQMessageTracker(item, requireContext())
-                    getItem(SelfMessageReactor::class.java).path -> showCFGDialogSelfMessageReactor(item, requireContext())
-                    getItem(MessageEncryptor::class.java).path -> showCFGDialogMessageEncryptor(item, requireContext())
-                    getItem(QQBubbleRedirect::class.java).path -> showCFGDialogQQBubbleRedirect(item, requireContext())
-                    getItem(QQPacketHelperEntry::class.java).path -> showCFGDialogQQPacketHelperEntry(item, requireContext())
-                    getItem(FuckSport::class.java).path -> FuckSport.showDialog(requireContext())
-                    getItem(BottomShortcutMenu::class.java).path -> BottomShortcutMenu.showCFGDialog(requireContext())
-                    else -> item.onClick(requireContext())
+        private fun addDiagnostics(
+            screen: androidx.preference.PreferenceScreen,
+            context: Context,
+            zone: String,
+            problems: List<String>,
+            switchCount: Int,
+            actionCount: Int
+        ) {
+            runCatching {
+                val category = PreferenceCategory(context).apply { title = "诊断与修复" }
+                val message = buildString {
+                    append("分区：").append(zone)
+                    append("\n开关功能：").append(switchCount)
+                    append("\n入口功能：").append(actionCount)
+                    append("\n异常数量：").append(problems.size)
+                    if (problems.isNotEmpty()) {
+                        append("\n\n最近异常：\n")
+                        append(problems.takeLast(12).joinToString("\n"))
+                    } else {
+                        append("\n\n当前未发现设置页面构建异常。")
+                    }
                 }
+                category.addPreference(Preference(context).apply {
+                    key = "tnt.zone.diagnostics:" + zone
+                    title = if (problems.isEmpty()) "运行诊断" else "检测到 " + problems.size + " 项异常"
+                    summary = "查看本分区功能注册、页面构建与配置保存情况"
+                    setOnPreferenceClickListener {
+                        MaterialAlertDialogBuilder(context)
+                            .setTitle(zone + " · 运行诊断")
+                            .setMessage(message)
+                            .setPositiveButton("知道了", null)
+                            .setNeutralButton("复制诊断") { _, _ ->
+                                runCatching {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("TNT diagnostics", message))
+                                    Toasts.info(context, "诊断信息已复制")
+                                }
+                            }
+                            .show()
+                        true
+                    }
+                })
+                screen.addPreference(category)
+            }.onFailure { android.util.Log.e("TNT-Settings", "Cannot add diagnostics row for " + zone, it) }
+        }
+
+        private fun applySwitch(setting: SettingItem, enabled: Boolean) {
+            val context = requireContext()
+            val config = ConfigManager.getDefaultConfig()
+            config.edit().putBoolean("$PrekXXX" + setting.path, enabled).apply()
+            val item = setting.clazz
+            if (item !is BaseSwitchFunctionHookItem) return
+            item.isEnabled = enabled
+            if (!enabled) {
+                Toasts.info(context, setting.title + " 已关闭，重启 QQ 后完全停用")
+                return
+            }
+            if (!isInHostProcess) {
+                Toasts.info(context, "已保存 " + setting.title + "；请在 QQ 里打开 TNT 设置后加载")
+                return
+            }
+            runCatching { item.startLoad() }
+                .onFailure { Toasts.info(context, "加载失败：" + (it.message ?: it.javaClass.simpleName)) }
+            Toasts.info(context, setting.title + " 已开启；若未生效，请查看本分区诊断")
+        }
+
+        private fun dispatchAction(setting: SettingItem) {
+            val context = requireContext()
+            val item = setting.clazz
+            if (item is BaseClickableFunctionHookItem) {
+                ConfigManager.getDefaultConfig().edit()
+                    .putBoolean("$PrekClickableXXX" + setting.path, true).apply()
+                item.isEnabled = true
+                when (item) {
+                    is QQSurnamePredictor -> showCFGDialogSurnamePredictor(item, context)
+                    is StickerPanelEntry -> showCFGDialogStickerPanelEntry(item, context)
+                    is QQMessageTracker -> showCFGDialogQQMessageTracker(item, context)
+                    is SelfMessageReactor -> showCFGDialogSelfMessageReactor(item, context)
+                    is MessageEncryptor -> showCFGDialogMessageEncryptor(item, context)
+                    is QQBubbleRedirect -> showCFGDialogQQBubbleRedirect(item, context)
+                    is QQPacketHelperEntry -> showCFGDialogQQPacketHelperEntry(item, context)
+                    is BottomShortcutMenu -> BottomShortcutMenu.showCFGDialog(context)
+                    is FuckSport -> FuckSport.showDialog(context)
+                    else -> item.onClick(context)
+                }
+            } else {
+                item.onClick(context)
             }
         }
     }
