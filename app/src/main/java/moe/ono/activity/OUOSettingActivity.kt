@@ -19,6 +19,7 @@ import android.view.WindowManager
 import androidx.annotation.CallSuper
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceCategory
 import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.color.DynamicColors
@@ -27,6 +28,7 @@ import moe.ono.BuildConfig
 import moe.ono.R
 import moe.ono.config.ConfigManager
 import moe.ono.config.GrabAreaConfig
+import moe.ono.config.FeatureAreaConfig
 import moe.ono.config.SettingItem
 import moe.ono.config.getDynamicClickableSettings
 import moe.ono.config.getDynamicSwitchSettings
@@ -34,6 +36,7 @@ import moe.ono.constants.Constants.PrekCfgXXX
 import moe.ono.constants.Constants.PrekEnableLog
 import moe.ono.constants.Constants.PrekSendFakeFile
 import moe.ono.constants.Constants.PrekXXX
+import moe.ono.constants.Constants.PrekClickableXXX
 import moe.ono.creator.center.ClickableFunctionDialog.showCFGDialogQQMessageTracker
 import moe.ono.creator.center.ClickableFunctionDialog.showCFGDialogStickerPanelEntry
 import moe.ono.creator.center.ClickableFunctionDialog.showCFGDialogSurnamePredictor
@@ -353,81 +356,108 @@ open class OUOSettingActivity : BaseActivity() {
     class SettingsFragmentNextStep(private val t: String) : PreferenceFragmentCompat() {
 
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-            val screen = preferenceManager.createPreferenceScreen(requireContext())
+            var loadStage = "初始化设置分区"
+            try {
+            loadStage = "创建 PreferenceScreen"
+            // Bind PreferenceManager before the adapter can request stable IDs.
+            // This prevents Preference.getId() from dereferencing a null manager on
+            // some host AndroidX/Preference implementations.
+            val manager = preferenceManager
+            val screen = manager.createPreferenceScreen(requireContext())
+            // Attach the root screen to the Fragment before adding dynamic groups.
+            // Child PreferenceGroups then inherit the same manager via addPreference().
             preferenceScreen = screen
 
             val config = ConfigManager.getDefaultConfig()
-            val allSwitchSettings = getDynamicSwitchSettings()
-            val allClickableSettings = getDynamicClickableSettings()
+            loadStage = "读取动态功能项"
+            val allSwitchSettings = runCatching { getDynamicSwitchSettings() }
+                .onFailure { android.util.Log.e("TNT-Settings", "Failed to enumerate switch settings", it) }
+                .getOrDefault(emptyList())
+            val allClickableSettings = runCatching { getDynamicClickableSettings() }
+                .onFailure { android.util.Log.e("TNT-Settings", "Failed to enumerate clickable settings", it) }
+                .getOrDefault(emptyList())
             GrabAreaConfig.migrateLegacySettings(
                 (allSwitchSettings + allClickableSettings).map { it.clazz }.distinctBy { it.path }
             )
-            val grabAreaEnabled = config.getBooleanOrFalse(GrabAreaConfig.MASTER_KEY)
-            val grabAreaGroups = ArrayList<PreferenceCategory>()
+            val areaKey = FeatureAreaConfig.masterKeyForZone(t)
+            val areaEnabled = config.getBooleanOrDefault(areaKey, true)
+            val areaGroups = ArrayList<PreferenceCategory>()
 
-            fun addSwitch(settingItem: SettingItem, target: PreferenceCategory? = null) {
-                val preference = MaterialSwitchPreference(requireContext()).apply {
-                    key = settingItem.key
-                    title = settingItem.title
-                    summary = settingItem.summary
-                    icon = settingItem.iconResId?.let { requireContext().getDrawable(it) }
-                    // Read the persisted value so temporarily disabling the master switch
-                    // never erases or visually loses each feature's own preference.
-                    isChecked = if (settingItem.t == GrabAreaConfig.CATEGORY) {
-                        config.getBooleanOrFalse("$PrekXXX${settingItem.path}")
-                    } else settingItem.isSwitch
-                    isPersistent = false
-                    setOnPreferenceClickListener {
-                        handleItemClick(settingItem, isChecked)
-                        true
+            fun addSwitch(settingItem: SettingItem, target: PreferenceGroup? = null) {
+                runCatching {
+                    val preference = MaterialSwitchPreference(requireContext()).apply {
+                        key = settingItem.key
+                        title = settingItem.title
+                        summary = settingItem.summary
+                        icon = settingItem.iconResId?.let { requireContext().getDrawable(it) }
+                        // Per-feature preferences survive an area master switch being turned off.
+                        isChecked = config.getBooleanOrFalse("$PrekXXX${settingItem.path}")
+                        isPersistent = false
+                        setOnPreferenceClickListener {
+                            runCatching { handleItemClick(settingItem, isChecked) }
+                                .onFailure { error -> android.util.Log.e("TNT-Settings", "Feature click failed: ${settingItem.path}", error) }
+                            true
+                        }
                     }
+                    (target ?: screen).addPreference(preference)
+                }.onFailure {
+                    android.util.Log.e("TNT-Settings", "Skip switch preference: ${settingItem.path}", it)
                 }
-                (target ?: screen).addPreference(preference)
             }
 
-            fun addAction(settingItem: SettingItem, target: PreferenceCategory? = null) {
-                val preference = Preference(requireContext()).apply {
-                    key = settingItem.key
-                    title = settingItem.title
-                    summary = settingItem.summary
-                    icon = settingItem.iconResId?.let { requireContext().getDrawable(it) }
-                    isPersistent = false
-                    setOnPreferenceClickListener {
-                        handleItemClick(settingItem, false)
-                        true
+            fun addAction(settingItem: SettingItem, target: PreferenceGroup? = null) {
+                runCatching {
+                    val preference = Preference(requireContext()).apply {
+                        key = settingItem.key
+                        title = settingItem.title
+                        summary = settingItem.summary
+                        icon = settingItem.iconResId?.let { requireContext().getDrawable(it) }
+                        isPersistent = false
+                        setOnPreferenceClickListener {
+                            runCatching { handleItemClick(settingItem, false) }
+                                .onFailure { error -> android.util.Log.e("TNT-Settings", "Action click failed: ${settingItem.path}", error) }
+                            true
+                        }
                     }
+                    (target ?: screen).addPreference(preference)
+                }.onFailure {
+                    android.util.Log.e("TNT-Settings", "Skip action preference: ${settingItem.path}", it)
                 }
-                (target ?: screen).addPreference(preference)
             }
 
             val switches = allSwitchSettings.filter { it.t == t }
             val actions = allClickableSettings.filter { it.t == t }
 
-            if (t == GrabAreaConfig.CATEGORY) {
-                val masterGroup = PreferenceCategory(requireContext()).apply {
-                    title = "抓取区总开关"
-                    summary = "集中启用或停用本区功能；修改后重启 QQ 生效"
+            // Version 3 layout: a compact, persistent master row followed by grouped
+            // feature categories. Disabling a zone never clears individual choices.
+            loadStage = "创建分区总开关"
+            val masterGroup = PreferenceCategory(requireContext()).apply {
+                key = "master-group:$t"
+                title = "$t · 总开关"
+                summary = "集中启用或停用本区功能；单项开关状态会保留，修改后重启 QQ 生效"
+            }
+            // Attach the category to the fragment's manager before exposing it to the adapter.
+            screen.addPreference(masterGroup)
+            val masterSwitch = MaterialSwitchPreference(requireContext()).apply {
+                key = areaKey
+                title = "开启$t"
+                summary = "关闭后本区功能不会在 QQ 启动时加载"
+                isChecked = areaEnabled
+                isPersistent = false
+                setOnPreferenceClickListener {
+                    val enabledNow = isChecked
+                    config.edit().putBoolean(areaKey, enabledNow).apply()
+                    areaGroups.forEach { it.isEnabled = enabledNow }
+                    Toasts.info(
+                        requireContext(),
+                        if (enabledNow) "$t 已开启，重启 QQ 后生效" else "$t 已停用，重启 QQ 后生效"
+                    )
+                    true
                 }
-                screen.addPreference(masterGroup)
-                val masterSwitch = MaterialSwitchPreference(requireContext()).apply {
-                    key = GrabAreaConfig.MASTER_KEY
-                    title = "开启抓取区"
-                    summary = "关闭后抓取区 hooks 不会在 QQ 启动时加载；单项开关状态会保留"
-                    isChecked = grabAreaEnabled
-                    isPersistent = false
-                    setOnPreferenceClickListener {
-                        val enabledNow = isChecked
-                        config.edit().putBoolean(GrabAreaConfig.MASTER_KEY, enabledNow).apply()
-                        grabAreaGroups.forEach { it.isEnabled = enabledNow }
-                        Toasts.info(
-                            requireContext(),
-                            if (enabledNow) "抓取区已开启，重启 QQ 后生效" else "抓取区已停用，重启 QQ 后生效"
-                        )
-                        true
-                    }
-                }
-                masterGroup.addPreference(masterSwitch)
+            }
+            masterGroup.addPreference(masterSwitch)
 
+            if (t == GrabAreaConfig.CATEGORY) {
                 val controlGroup = PreferenceCategory(requireContext()).apply {
                     title = "控件探测与样式"
                     summary = "控件扫描、收集库、样式替换、悬浮窗外观和位置控制"
@@ -445,8 +475,8 @@ open class OUOSettingActivity : BaseActivity() {
                     summary = "当前 Activity、WebView、控件树与宿主环境信息"
                 }
                 listOf(controlGroup, messageGroup, linkGroup, diagnosticsGroup).forEach {
-                    it.isEnabled = grabAreaEnabled
-                    grabAreaGroups.add(it)
+                    it.isEnabled = areaEnabled
+                    areaGroups.add(it)
                     screen.addPreference(it)
                 }
 
@@ -459,38 +489,81 @@ open class OUOSettingActivity : BaseActivity() {
                 switches.forEach { addSwitch(it, groupFor(it.path)) }
                 actions.forEach { addAction(it, groupFor(it.path)) }
             } else {
-                switches.forEach { addSwitch(it) }
-                actions.forEach { addAction(it) }
+                // Build categories from the path itself rather than trusting a possibly
+                // stale group field. Every row receives a valid destination; an unknown
+                // group falls back to the root screen instead of disappearing.
+                fun stableGroup(item: SettingItem): String =
+                    item.path.substringBefore('/').trim().ifBlank { "其他功能" }
+                val groupedItems = switches + actions
+                val groupNames = groupedItems.map(::stableGroup).distinct().sorted()
+                val categories = groupNames.associateWith { groupName ->
+                    runCatching {
+                        PreferenceCategory(requireContext()).apply {
+                            key = "feature-group-" + groupName.hashCode()
+                            title = groupName
+                            summary = "本分组功能"
+                            isEnabled = areaEnabled
+                            areaGroups.add(this)
+                            screen.addPreference(this)
+                        }
+                    }.onFailure {
+                        android.util.Log.e("TNT-Settings", "Create feature group failed: " + groupName, it)
+                    }.getOrNull()
+                }
+                switches.forEach { item -> addSwitch(item, categories[stableGroup(item)] ?: screen) }
+                actions.forEach { item -> addAction(item, categories[stableGroup(item)] ?: screen) }
             }
 
-            when (t) {
-                "娱乐功能" -> {
-                    val preference = MaterialSwitchPreference(requireContext()).apply {
-                        key = "发送假文件"
-                        title = "发送假文件"
-                        summary = "此选项需要配合“聊天与消息/快捷菜单”使用"
-                        isChecked = ConfigManager.getDefaultConfig().getBooleanOrFalse(PrekSendFakeFile)
-                        isPersistent = false
-                        setOnPreferenceClickListener {
-                            ConfigManager.getDefaultConfig().edit().putBoolean(PrekSendFakeFile, isChecked).apply()
-                            true
-                        }
-                    }
-                    screen.addPreference(preference)
+            if (t == FeatureAreaConfig.BASE_AREA) {
+                val extraBaseGroup = PreferenceCategory(requireContext()).apply {
+                    title = "其他基础设置"
+                    summary = "不属于单独 HookItem 的 TNT 兼容选项"
+                    isEnabled = areaEnabled
+                    areaGroups.add(this)
                 }
+                val preference = MaterialSwitchPreference(requireContext()).apply {
+                    key = "发送假文件"
+                    title = "发送假文件"
+                    summary = "此选项需要配合“聊天与消息/快捷菜单”使用"
+                    isChecked = ConfigManager.getDefaultConfig().getBooleanOrFalse(PrekSendFakeFile)
+                    isPersistent = false
+                    setOnPreferenceClickListener {
+                        ConfigManager.getDefaultConfig().edit().putBoolean(PrekSendFakeFile, isChecked).apply()
+                        true
+                    }
+                }
+                extraBaseGroup.addPreference(preference)
+                screen.addPreference(extraBaseGroup)
+            }
+            } catch (error: Throwable) {
+                android.util.Log.e("TNT-Settings", "Failed to build feature area: " + t + " at " + loadStage, error)
+                val fallback = preferenceManager.createPreferenceScreen(requireContext())
+                fallback.addPreference(Preference(requireContext()).apply {
+                    title = "分区加载遇到问题"
+                    summary = "分区：$t\n阶段：$loadStage\n原因：${error.javaClass.simpleName}: ${error.message.orEmpty().take(160)}\n详细堆栈已写入 TNT-Settings 日志。"
+                    isSelectable = false
+                })
+                preferenceScreen = fallback
             }
         }
 
         private fun handleItemClick(settingItem: SettingItem, isChecked: Boolean) {
-            ConfigManager.getDefaultConfig().edit().putBoolean("$PrekXXX${settingItem.path}", isChecked).apply()
             val item = getItem(settingItem.clazz::class.java)
             if (item is BaseSwitchFunctionHookItem) {
+                ConfigManager.getDefaultConfig().edit()
+                    .putBoolean("$PrekXXX${settingItem.path}", isChecked).apply()
                 item.isEnabled = isChecked
                 if (isChecked) item.startLoad()
                 return
             }
 
             if (item is BaseClickableFunctionHookItem) {
+                // Clickable entries have a separate persisted key. The old code wrote
+                // PrekXXX, while HookItemLoader reads PrekClickableXXX, so every new
+                // entry was disabled again on the next process start.
+                ConfigManager.getDefaultConfig().edit()
+                    .putBoolean("$PrekClickableXXX${settingItem.path}", true).apply()
+                item.isEnabled = true
                 when (item.path) {
                     getItem(QQSurnamePredictor::class.java).path -> showCFGDialogSurnamePredictor(item, requireContext())
                     getItem(StickerPanelEntry::class.java).path -> showCFGDialogStickerPanelEntry(item, requireContext())

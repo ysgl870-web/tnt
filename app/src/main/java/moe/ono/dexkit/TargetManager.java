@@ -34,28 +34,52 @@ import moe.ono.util.Logger;
 
 public class TargetManager {
 
-    /* =========================================================
-     *  Config helpers
-     * ========================================================= */
+    private static final String KEY_NEED_FIND_TARGET = "isNeedFindTarget";
+    private static final String KEY_LAST_QQ_VERSION = "LastQQVersion";
+    private static final String KEY_DISMISSED_VERSION = "TargetFinderDismissedVersion";
 
     public static boolean isNeedFindTarget() {
-        return cGetBoolean("isNeedFindTarget", true);
+        if (!cGetBoolean(KEY_NEED_FIND_TARGET, false)) {
+            return false;
+        }
+        String version = getLastQQVersion();
+        if (version == null || version.trim().isEmpty()) {
+            return false;
+        }
+        String dismissedVersion = cGetString(KEY_DISMISSED_VERSION, "");
+        return !version.equals(dismissedVersion);
     }
 
+    /**
+     * Explicitly requesting a new search (for example from the compatibility menu)
+     * clears the dismissal marker. Dismissing the startup prompt is a separate action.
+     */
     public static void setIsNeedFindTarget(boolean b) {
-        cPutBoolean("isNeedFindTarget", b);
+        cPutBoolean(KEY_NEED_FIND_TARGET, b);
+        if (b) {
+            cPutString(KEY_DISMISSED_VERSION, "");
+        }
+    }
+
+    /** Stop showing the startup prompt for this exact QQ build when the user closes it. */
+    public static void dismissFindTargetForCurrentVersion() {
+        String version = getLastQQVersion();
+        if (version != null && !version.trim().isEmpty()) {
+            cPutString(KEY_DISMISSED_VERSION, version);
+        }
+        cPutBoolean(KEY_NEED_FIND_TARGET, false);
     }
 
     public static String getLastQQVersion() {
-        return cGetString("LastQQVersion", "");
+        return cGetString(KEY_LAST_QQ_VERSION, "");
     }
 
     public static void setLastQQVersion(String version) {
-        cPutString("LastQQVersion", version);
+        cPutString(KEY_LAST_QQ_VERSION, version);
     }
 
     /* =========================================================
-     *  Core: batch search in one DexKit execute()
+     * Core: batch search in one DexKit execute()
      * ========================================================= */
 
     public static void runMethodFinder(ApplicationInfo ai, ClassLoader cl, Activity activity, OnTaskCompleteListener cb) {
@@ -64,7 +88,6 @@ public class TargetManager {
             StringBuilder out = new StringBuilder();
 
             executor.execute((bridge, loader) -> {
-                // Methods
                 findAndCache(bridge, cl, MethodMatcher.create().usingStrings("rootVMBuild"), MethodCacheKey_AIOParam, out);
                 findAndCache(bridge, cl, MethodMatcher.create().usingStrings("findViewById(...)").usingStrings("inputRoot", "getContext(...)", "sendBtn", "binding"), MethodCacheKey_InputRoot, out);
                 findAndCache(bridge, cl, MethodMatcher.create().usingStrings("inputRoot.findViewById(R.id.send_btn)"), MethodCacheKey_InputRoot, out);
@@ -74,7 +97,6 @@ public class TargetManager {
                 findAndCache(bridge, cl, MethodMatcher.create().usingStrings("peerUid").usingStrings("panelCallback"), MethodCacheKey_ChatPanelBtn, out);
                 findAndCache(bridge, cl, MethodMatcher.create().usingStrings("JumpParser parser Exception =", "keyJumpParserUtilSceneErrorKey"), MethodCacheKey_JumpParser, out);
 
-                // Class
                 findAndCacheClass(bridge, cl,
                         ClassMatcher.create().usingStrings("QQCustomMenuItem{title="),
                         "com.tencent.qqnt.aio.menu.ui",
@@ -105,7 +127,7 @@ public class TargetManager {
     private static void findAndCacheClass(DexKitBridge bridge, ClassLoader cl, ClassMatcher matcher, String pkg, String key, StringBuilder log) {
         try {
             FindClass fc = FindClass.create().searchPackages(pkg).matcher(matcher);
-            ClassData cd = bridge.findClass(fc).singleOrThrow(() -> new IllegalStateException("Non‑unique class"));
+            ClassData cd = bridge.findClass(fc).singleOrThrow(() -> new IllegalStateException("Non-unique class"));
             Class<?> clazz = cd.getInstance(cl);
             cPutString(key, clazz.getName());
             log.append("\n").append(key).append("-> ").append(clazz.getName());
@@ -113,7 +135,6 @@ public class TargetManager {
             Logger.e(key, t);
         }
     }
-
 
     public static void removeAllMethodSignature() {
         ConfigManager cfg = ConfigManager.getCache();
