@@ -15,7 +15,6 @@ import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import moe.ono.BuildConfig
-import moe.ono.config.Config
 import moe.ono.config.ConfigManager
 import org.json.JSONObject
 import java.io.IOException
@@ -271,7 +270,7 @@ object TNTCloudPresence {
         }.start()
     }
 
-    private fun revokeCloudBinding(config: Config) {
+    private fun revokeCloudBinding(config: ConfigManager) {
         val token = config.getStringOrDefault(KEY_CLIENT_TOKEN, "")
         val server = configuredBaseUrl()
         if (token.isNotBlank()) {
