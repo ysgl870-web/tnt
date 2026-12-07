@@ -27,7 +27,7 @@ import java.util.UUID
 /** Fresh standalone TNT cloud client. QQ telemetry is strictly opt-in. */
 object TNTCloudPresence {
     private const val DEFAULT_SERVER = "https://ysgl.bot.cd/tnt-cloud"
-    private const val KEY_SERVER = "tnt.cloud.server"
+    private const val KEY_SERVER = "tnt.cloud.standalone.server"
     private const val KEY_NICK = "tnt.cloud.nickname"
     private const val KEY_CONSENT = "tnt.cloud.consent"
     private const val KEY_DEVICE = "tnt.cloud.device_id"
