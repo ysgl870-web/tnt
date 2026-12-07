@@ -26,6 +26,7 @@ import moe.ono.util.CheckAbiVariantModel
 import moe.ono.util.HostInfo
 import moe.ono.util.Logger
 import moe.ono.util.SyncUtils
+import moe.ono.util.TNTUpdateManager
 import moe.ono.util.Utils.convertTimestampToDate
 import moe.ono.util.Utils.jump
 import moe.ono.util.analytics.ActionReporter.reportVisitor
@@ -64,6 +65,7 @@ class MainActivity : AppCompatTransferActivity() {
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        mHandler.postDelayed({ TNTUpdateManager.check(this, true) }, 2500L)
         setSupportActionBar(binding.topAppBar)
 
         binding.topAppBar.subtitle = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
@@ -215,6 +217,9 @@ class MainActivity : AppCompatTransferActivity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         val id = item.itemId
         when (id){
+            TNTUpdateManager.MENU_ID -> {
+                TNTUpdateManager.check(this, false)
+            }
             R.id.main_activity_menuItem_toggleDesktopIcon -> {
                 if (isLauncherIconEnabled){
                     MaterialAlertDialogBuilder(this)
@@ -270,6 +275,7 @@ class MainActivity : AppCompatTransferActivity() {
         super.onCreateOptionsMenu(menu)
         if (HostInfo.isInModuleProcess()) {
             menuInflater.inflate(R.menu.ouo_main_activity_menu, menu)
+            menu.add(Menu.NONE, TNTUpdateManager.MENU_ID, 10, "检查更新")
             updateMenuItems()
         }
         return true

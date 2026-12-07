@@ -1,0 +1,133 @@
+name: TNT Formal Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: '正式版本号，例如 1.0.0'
+        required: true
+        type: string
+        default: '1.0.0'
+      version_code:
+        description: '必须大于已发布版本的整数 versionCode'
+        required: true
+        type: string
+        default: '26120723'
+      release_notes:
+        description: '正式版更新说明'
+        required: true
+        type: string
+        default: 'TNT 正式版发布'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tnt-formal-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish signed TNT release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TNT_VERSION_NAME: '${{ inputs.version_name }}'
+      TNT_VERSION_CODE: '${{ inputs.version_code }}'
+    steps:
+      - name: Checkout source and submodules
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK components
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+
+      - name: Validate release version inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TNT_VERSION_NAME" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]{0,39}$ ]]
+          [[ "$TNT_VERSION_CODE" =~ ^[1-9][0-9]{5,9}$ ]]
+
+      - name: Decode and validate permanent release keystore
+        shell: bash
+        env:
+          KEYSTORE_B64: '${{ secrets.KEYSTORE_B64 }}'
+          KEYSTORE_PASSWORD: '${{ secrets.KEYSTORE_PASSWORD }}'
+          KEY_PASSWORD: '${{ secrets.KEY_PASSWORD }}'
+          KEY_ALIAS: key0
+        run: |
+          set -euo pipefail
+          if [[ -z "${KEYSTORE_B64:-}" || -z "${KEYSTORE_PASSWORD:-}" || -z "${KEY_PASSWORD:-}" ]]; then
+            echo '::error::正式版必须配置 KEYSTORE_B64、KEYSTORE_PASSWORD、KEY_PASSWORD；禁止使用 debug 签名。'
+            exit 1
+          fi
+          mkdir -p app
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > app/ono.jks
+          test -s app/ono.jks
+          keytool -list -keystore app/ono.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+
+      - name: Build signed Release APK
+        env:
+          KEYSTORE_PASSWORD: '${{ secrets.KEYSTORE_PASSWORD }}'
+          KEY_PASSWORD: '${{ secrets.KEY_PASSWORD }}'
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon clean assembleRelease \
+            -PKEYSTORE_FILE=ono.jks \
+            -PKEYSTORE_PASSWORD="$KEYSTORE_PASSWORD" \
+            -PKEY_ALIAS=key0 \
+            -PKEY_PASSWORD="$KEY_PASSWORD"
+
+      - name: Verify APK output
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          if [[ ${#apks[@]} -ne 1 ]]; then
+            echo "::error::预期生成一个正式 APK，实际数量：${#apks[@]}"
+            exit 1
+          fi
+          apksigner verify --verbose "${apks[0]}"
+          sha256sum "${apks[0]}" | tee TNT-APK-SHA256.txt
+
+      - name: Upload formal APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TNT-Formal-${{ inputs.version_name }}-${{ inputs.version_code }}
+          path: |
+            app/build/outputs/apk/release/*.apk
+            TNT-APK-SHA256.txt
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.version_name }}
+          name: TNT v${{ inputs.version_name }}
+          body: |
+            ${{ inputs.release_notes }}
+
+            - versionCode: ${{ inputs.version_code }}
+            - 签名：永久 Release keystore
+            - APK SHA-256：见附件 TNT-APK-SHA256.txt
+          files: |
+            app/build/outputs/apk/release/*.apk
+            TNT-APK-SHA256.txt
+          draft: false
+          prerelease: false

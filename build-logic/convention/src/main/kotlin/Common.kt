@@ -4,12 +4,11 @@ import java.util.Locale
 
 object Common {
     fun getBuildVersionCode(): Int {
-        val appVerCode: Int by lazy {
-            val versionCode = SimpleDateFormat("yyMMddHH", Locale.ENGLISH).format(Date())
-            println("versionCode: $versionCode")
-            versionCode.toInt()
-        }
-        return appVerCode
+        val officialCode = System.getenv("TNT_VERSION_CODE")?.toIntOrNull()
+        if (officialCode != null && officialCode > 0) return officialCode
+        val versionCode = SimpleDateFormat("yyMMddHH", Locale.ENGLISH).format(Date())
+        println("versionCode: $versionCode")
+        return versionCode.toInt()
     }
 
     private fun getCurrentDate(): String {
@@ -34,6 +33,8 @@ object Common {
     }
 
     fun getBuildVersionName(): String {
+        val officialName = System.getenv("TNT_VERSION_NAME")?.trim().orEmpty()
+        if (officialName.isNotBlank()) return officialName
         return "${getShortGitRevision()}.${getCurrentDate()}"
     }
 }
