@@ -235,8 +235,28 @@ class MainActivity : AppCompatTransferActivity() {
             }
             R.id.menu_main_about -> {
                 MaterialAlertDialogBuilder(this)
-                    .setTitle("TNT · 光流")
-                    .setMessage("TNT · QQNT Android 模块\n二次开发：亦是光流\n基于 ONO 开源项目（GPL-3.0）\n源码：https://github.com/ysgl870-web/tnt/tree/main")
+                    .setTitle("TNT · 作者与交流群")
+                    .setMessage(
+                        "TNT · QQNT Android 模块\n" +
+                        "作者：光流依在\n" +
+                        "QQ：2156820647\n\n" +
+                        "QQ 主页与交流群入口如下。\n" +
+                        "基于 ONO 开源项目（GPL-3.0）\n" +
+                        "源码：https://github.com/ysgl870-web/tnt"
+                    )
+                    .setNegativeButton("关闭", null)
+                    .setNeutralButton("QQ 主页") { _, _ ->
+                        startActivity(android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://qm.qq.com/q/wTSXnjfkDC")
+                        ))
+                    }
+                    .setPositiveButton("加入交流群") { _, _ ->
+                        startActivity(android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://qun.qq.com/universal-share/share?ac=1&authKey=S%2FRszQSZcpS3yR%2BsEpj2DP5KmFNwZdca4hzK%2FBQb3Pwrgcv4Xf%2FoyWY8T5JYLC%2FG&busi_data=eyJncm91cENvZGUiOiI5NzI0MzU2NzQiLCJ0b2tlbiI6Ik1TUlBFUkZ6aG8ra0hRRFphZW9ueEdxbmJpQ1JSSDBVc2l2T3VZbG9hd3U5eWRhTEorRzk5d2FSMUdFVFRMOWsiLCJ1aW4iOiIyMTU2ODIwNjQ3In0%3D&data=pTakrGWnqGCdqjWvjxKVAVy11BImCoR3p7DFaKxwBZ3L44vBCrquH5jv2RxQtRs6na4CKwe8Knv9zV-FwbM5nw&svctype=4&tempid=h5_group_info")
+                        ))
+                    }
                     .show()
             }
             else -> {

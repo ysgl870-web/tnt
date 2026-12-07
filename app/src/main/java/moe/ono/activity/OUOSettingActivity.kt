@@ -56,6 +56,7 @@ import moe.ono.isInHostProcess
 import moe.ono.ui.ThemeAttrUtils
 import moe.ono.ui.view.BgEffectPainter
 import moe.ono.util.Utils.convertTimestampToDate
+import moe.ono.util.TNTCloudPresence
 import moe.ono.util.Utils.jump
 import rikka.material.preference.MaterialSwitchPreference
 import rikka.preference.SimpleMenuPreference
@@ -393,9 +394,10 @@ open class OUOSettingActivity : BaseActivity() {
                         // Per-feature preferences survive an area master switch being turned off.
                         isChecked = config.getBooleanOrFalse("$PrekXXX${settingItem.path}")
                         isPersistent = false
-                        setOnPreferenceClickListener {
-                            runCatching { handleItemClick(settingItem, isChecked) }
-                                .onFailure { error -> android.util.Log.e("TNT-Settings", "Feature click failed: ${settingItem.path}", error) }
+                        setOnPreferenceChangeListener { _, newValue ->
+                            val enabled = newValue as? Boolean ?: false
+                            runCatching { handleItemClick(settingItem, enabled) }
+                                .onFailure { error -> android.util.Log.e("TNT-Settings", "Feature toggle failed: ${settingItem.path}", error) }
                             true
                         }
                     }
@@ -444,9 +446,10 @@ open class OUOSettingActivity : BaseActivity() {
                 summary = "关闭后本区功能不会在 QQ 启动时加载"
                 isChecked = areaEnabled
                 isPersistent = false
-                setOnPreferenceClickListener {
-                    val enabledNow = isChecked
-                    config.edit().putBoolean(areaKey, enabledNow).apply()
+                setOnPreferenceChangeListener { _, newValue ->
+                    val enabledNow = newValue as? Boolean ?: false
+                    runCatching { config.edit().putBoolean(areaKey, enabledNow).apply() }
+                        .onFailure { error -> android.util.Log.e("TNT-Settings", "Persist area switch failed: " + t, error) }
                     areaGroups.forEach { it.isEnabled = enabledNow }
                     Toasts.info(
                         requireContext(),
@@ -527,12 +530,26 @@ open class OUOSettingActivity : BaseActivity() {
                     summary = "此选项需要配合“聊天与消息/快捷菜单”使用"
                     isChecked = ConfigManager.getDefaultConfig().getBooleanOrFalse(PrekSendFakeFile)
                     isPersistent = false
-                    setOnPreferenceClickListener {
-                        ConfigManager.getDefaultConfig().edit().putBoolean(PrekSendFakeFile, isChecked).apply()
+                    setOnPreferenceChangeListener { _, newValue ->
+                        ConfigManager.getDefaultConfig().edit()
+                            .putBoolean(PrekSendFakeFile, newValue as? Boolean ?: false).apply()
                         true
                     }
                 }
                 extraBaseGroup.addPreference(preference)
+                extraBaseGroup.addPreference(Preference(ctx).apply {
+                    key = "tnt.cloud.notice.presence"
+                    title = "云端公告与用户统计"
+                    summary = if (TNTCloudPresence.isEnabled()) {
+                        "统计已授权：QQ 前台运行时上报心跳；可随时撤回"
+                    } else {
+                        "公告自动弹窗；用户统计默认关闭，需手动授权"
+                    }
+                    setOnPreferenceClickListener {
+                        TNTCloudPresence.showSettingsDialog(ctx)
+                        true
+                    }
+                })
                 screen.addPreference(extraBaseGroup)
             }
             } catch (error: Throwable) {

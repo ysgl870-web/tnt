@@ -39,6 +39,7 @@ import moe.ono.util.AppRuntimeHelper;
 import moe.ono.util.Initiator;
 import moe.ono.util.Logger;
 import moe.ono.util.SyncUtils;
+import moe.ono.util.TNTCloudPresence;
 
 public class QLauncher {
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
@@ -106,6 +107,16 @@ public class QLauncher {
                 StartupInfo.setSplashActivity(activity);
                 addRecreateCount();
 
+                if (SyncUtils.isMainProcess()) {
+                    postDelayed(3500, () -> {
+                        try {
+                            TNTCloudPresence.INSTANCE.checkAnnouncement(activity);
+                        } catch (Throwable noticeError) {
+                            Logger.e(noticeError);
+                        }
+                    });
+                }
+
                 if (TargetManager.isNeedFindTarget()){
                     activity.setTheme(R.style.Theme_Ono);
                     if (getRecreateCount() == 1){
@@ -138,6 +149,7 @@ public class QLauncher {
 
     public static void injectLifecycleForProcess(Context ctx) {
         if (SyncUtils.isMainProcess()) {
+            TNTCloudPresence.INSTANCE.install(ctx.getApplicationContext());
             post(() -> {
                 Logger.i("Inject Lifecycle For Process....");
                 Parasitics.injectModuleResources(ctx.getResources());
