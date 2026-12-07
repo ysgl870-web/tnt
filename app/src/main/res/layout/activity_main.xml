@@ -395,7 +395,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
                 android:gravity="center"
-                android:text="TNT · 二次开发：亦是光流"
+                android:text="TNT · 光流依在©著\n作者：光流依在  ·  QQ：2156820647"
                 android:textColor="@color/secondTextColor"
                 android:textSize="11sp" />
         </LinearLayout>

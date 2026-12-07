@@ -45,6 +45,8 @@ object TNTUpdateManager {
                 require(data.optBoolean("ok", false)) { "版本接口返回无效数据" }
                 val latestCode = data.optInt("version_code", 0)
                 val latestName = data.optString("version_name", "")
+                val minVersionCode = data.optInt("min_version_code", 0)
+                val forceUpdate = data.optBoolean("force_update", false)
                 val currentCode = BuildConfig.VERSION_CODE
                 if (latestCode <= currentCode) {
                     if (!quiet) main.post {
@@ -54,20 +56,22 @@ object TNTUpdateManager {
                 }
                 val notes = data.optString("release_notes").ifBlank { "暂无更新说明" }
                 val apkUrl = data.optString("apk_url")
+                val mandatory = apkUrl.isNotBlank() && (forceUpdate ||
+                    (minVersionCode > 0 && currentCode < minVersionCode))
                 main.post {
                     if (context is android.app.Activity && (context.isFinishing || context.isDestroyed)) return@post
                     val message = "当前版本：" + BuildConfig.VERSION_NAME + "（" + currentCode + "）\n" +
                         "最新版本：" + latestName + "（" + latestCode + "）\n\n更新内容：\n" + notes
                     val builder = MaterialAlertDialogBuilder(context)
-                        .setTitle(if (data.optBoolean("force_update", false)) "TNT 正式版更新" else "发现 TNT 新版本")
+                        .setTitle(if (mandatory) "TNT 必须更新" else "发现 TNT 新版本")
                         .setMessage(message)
                     if (apkUrl.isNotBlank()) {
                         builder.setPositiveButton("下载更新") { _, _ -> download(context, base, apkUrl, latestName) }
                     } else {
                         builder.setPositiveButton("知道了", null)
                     }
-                    builder.setNegativeButton("稍后", null)
-                    builder.setCancelable(!data.optBoolean("force_update", false))
+                    if (!mandatory) builder.setNegativeButton("稍后", null)
+                    builder.setCancelable(!mandatory)
                     builder.show()
                 }
             } catch (failure: Throwable) {

@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.widget.CheckBox
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -26,6 +27,7 @@ import java.util.UUID
 
 /** Fresh standalone TNT cloud client. QQ telemetry is strictly opt-in. */
 object TNTCloudPresence {
+    const val MENU_ID: Int = 0x5454434C
     private const val DEFAULT_SERVER = "https://ysgl.bot.cd/tnt-cloud"
     private const val KEY_SERVER = "tnt.cloud.standalone.server"
     private const val KEY_NICK = "tnt.cloud.nickname"
@@ -38,6 +40,7 @@ object TNTCloudPresence {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var installed = false
     @Volatile private var startedActivities = 0
+    @Volatile private var sendingPresence = false
 
     private val heartbeat = object : Runnable {
         override fun run() {
@@ -158,6 +161,13 @@ object TNTCloudPresence {
             isChecked = oldConsent
         }
         val bindCode = config.getStringOrDefault(KEY_BIND_CODE, "")
+        val testConnectionButton = Button(context).apply {
+            text = "测试云端连接 / 查看在线人数"
+            isAllCaps = false
+            setOnClickListener {
+                testConnection(context, serverInput.text.toString().trim().trimEnd('/'))
+            }
+        }
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(context, 20), dp(context, 8), dp(context, 20), dp(context, 4))
@@ -170,6 +180,7 @@ object TNTCloudPresence {
             addView(label(context, "展示昵称"))
             addView(nicknameInput)
             addView(consent)
+            addView(testConnectionButton)
             addView(TextView(context).apply {
                 text = "首次授权后，QQ 进程会申请绑定并获得审核码。请将审核码发送给 TNT 管理员核验；审核通过后才计入在线人数。QQ 前台每 60 秒发送一次心跳，超过 3 分钟无心跳视为离线。不会上传聊天、好友、Cookie 或定位。"
                 textSize = 12f
@@ -203,7 +214,8 @@ object TNTCloudPresence {
                     Toast.makeText(context, "请输入有效的 HTTPS 云端地址", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
-                if (oldConsent && !allow) revokeCloudBinding(config)
+                val previousServer = configuredBaseUrl()
+                if (oldConsent && (!allow || !server.equals(previousServer, true))) revokeCloudBinding(config)
                 config.edit()
                     .putString(KEY_SERVER, server)
                     .putString(KEY_NICK, nickname)
@@ -236,6 +248,11 @@ object TNTCloudPresence {
         val deviceId = config.getStringOrDefault(KEY_DEVICE, "")
         val nickname = config.getStringOrDefault(KEY_NICK, "")
         if (deviceId.isBlank()) return
+        if (status == "offline" && config.getStringOrDefault(KEY_CLIENT_TOKEN, "").isBlank()) return
+        synchronized(this) {
+            if (sendingPresence) return
+            sendingPresence = true
+        }
         Thread {
             try {
                 var token = config.getStringOrDefault(KEY_CLIENT_TOKEN, "")
@@ -264,8 +281,40 @@ object TNTCloudPresence {
                 } else if (response.optString("verification_code").isNotBlank()) {
                     config.edit().putString(KEY_BIND_CODE, response.optString("verification_code")).apply()
                 }
-            } catch (_: Throwable) {
-                // Network failures never interrupt QQ lifecycle.
+            } catch (failure: Throwable) {
+                android.util.Log.w("TNT-Cloud", "Presence request failed", failure)
+                // Network failures never interrupt QQ lifecycle; details remain in TNT logs.
+            } finally {
+                sendingPresence = false
+            }
+        }.start()
+    }
+
+    @JvmStatic
+    fun testConnection(context: Context, baseUrl: String = configuredBaseUrl()) {
+        val server = baseUrl.trim().trimEnd('/')
+        Thread {
+            try {
+                val data = getJson("$server/api.php?action=public")
+                if (!data.optBoolean("ok", false)) throw IOException("版本接口返回无效数据")
+                val online = data.optInt("online_users", 0)
+                val total = data.optInt("total_users", 0)
+                val version = data.optString("version_name").ifBlank { "尚未发布" }
+                main.post {
+                    Toast.makeText(
+                        context.applicationContext,
+                        "云端连接成功\\n在线 QQ：$online / 已审核：$total\\n最新版本：$version",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            } catch (failure: Throwable) {
+                main.post {
+                    Toast.makeText(
+                        context.applicationContext,
+                        "云端连接失败：" + (failure.message ?: "网络错误"),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
         }.start()
     }

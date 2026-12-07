@@ -27,6 +27,7 @@ import moe.ono.util.HostInfo
 import moe.ono.util.Logger
 import moe.ono.util.SyncUtils
 import moe.ono.util.TNTUpdateManager
+import moe.ono.util.TNTCloudPresence
 import moe.ono.util.Utils.convertTimestampToDate
 import moe.ono.util.Utils.jump
 import moe.ono.util.analytics.ActionReporter.reportVisitor
@@ -217,6 +218,9 @@ class MainActivity : AppCompatTransferActivity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         val id = item.itemId
         when (id){
+            TNTCloudPresence.MENU_ID -> {
+                TNTCloudPresence.showSettingsDialog(this)
+            }
             TNTUpdateManager.MENU_ID -> {
                 TNTUpdateManager.check(this, false)
             }
@@ -243,6 +247,7 @@ class MainActivity : AppCompatTransferActivity() {
                     .setTitle("TNT · 作者与交流群")
                     .setMessage(
                         "TNT · QQNT Android 模块\n" +
+                        "作者标识：光流依在©著\n" +
                         "作者：光流依在\n" +
                         "QQ：2156820647\n\n" +
                         "QQ 主页与交流群入口如下。\n" +
@@ -275,7 +280,8 @@ class MainActivity : AppCompatTransferActivity() {
         super.onCreateOptionsMenu(menu)
         if (HostInfo.isInModuleProcess()) {
             menuInflater.inflate(R.menu.ouo_main_activity_menu, menu)
-            menu.add(Menu.NONE, TNTUpdateManager.MENU_ID, 10, "检查更新")
+            menu.add(Menu.NONE, TNTCloudPresence.MENU_ID, 8, "云端与用户统计")
+            menu.add(Menu.NONE, TNTUpdateManager.MENU_ID, 9, "检查更新")
             updateMenuItems()
         }
         return true

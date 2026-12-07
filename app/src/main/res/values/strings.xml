@@ -4,12 +4,12 @@
     <string name="packethelper">PacketHelper</string>
     <string name="title_activity_stub">StubActivity</string>
     <string name="ouom_pub">\@ouom_pub</string>
-    <string name="xposeddescription">TNT · QQNT Android 增强与开发者工具\n二次开发：亦是光流\n基于 ONO 开源项目</string>
+    <string name="xposeddescription">TNT · QQNT Android 增强与开发者工具\n作者标识：光流依在©著\n作者 QQ：2156820647\n基于 ONO 开源项目</string>
     <string name="fake_file">Fake File</string>
     <string name="ono_need_find_method">ONO需要寻找被混淆的方法</string>
     <string name="click_to_find_method">查找</string>
     <string name="github">GitHub</string>
-    <string name="cwuom_ono">TNT · 亦是光流</string>
+    <string name="cwuom_ono">TNT · 光流依在©著</string>
     <string name="title_activity_ouosetting_step2">OUOSettingActivityStep2</string>
     <string name="qq_message_tracker">Message Tracker</string>
     <string name="get_channel_ark">Get Channel Ark</string>
