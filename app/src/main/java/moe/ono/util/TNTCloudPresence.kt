@@ -36,6 +36,9 @@ object TNTCloudPresence {
     private const val KEY_DEVICE = "tnt.cloud.device_id"
     private const val KEY_CLIENT_TOKEN = "tnt.cloud.client_token"
     private const val KEY_BIND_CODE = "tnt.cloud.bind_code"
+    private const val KEY_SYNC_STATUS = "tnt.cloud.sync_status"
+    private const val KEY_SYNC_TIME = "tnt.cloud.sync_time"
+    private const val KEY_SYNC_ERROR = "tnt.cloud.sync_error"
     private const val PREF_NOTICE = "tnt_cloud_notices"
     private const val HEARTBEAT_MS = 60_000L
     private val main = Handler(Looper.getMainLooper())
@@ -194,6 +197,28 @@ object TNTCloudPresence {
             isChecked = oldConsent
         }
         val bindCode = config.getStringOrDefault(KEY_BIND_CODE, "")
+        val syncState = TextView(context).apply {
+            val state = config.getStringOrDefault(KEY_SYNC_STATUS, "尚未同步")
+            val last = config.getStringOrDefault(KEY_SYNC_TIME, "")
+            val error = config.getStringOrDefault(KEY_SYNC_ERROR, "")
+            text = "数据同步状态：$state" +
+                (if (last.isNotBlank()) "\\n最近同步：$last" else "") +
+                (if (error.isNotBlank()) "\\n最近错误：$error" else "")
+            textSize = 12f
+            setPadding(0, dp(context, 8), 0, dp(context, 4))
+        }
+        val syncNowButton = Button(context).apply {
+            text = "立即同步 QQ 账号数据"
+            isAllCaps = false
+            setOnClickListener {
+                if (!isEnabled()) {
+                    Toast.makeText(context, "请先勾选并保存数据同步授权", Toast.LENGTH_SHORT).show()
+                } else {
+                    refresh()
+                    Toast.makeText(context, "已触发同步；稍后重新打开此页面查看结果", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         val testConnectionButton = Button(context).apply {
             text = "测试云端连接 / 查看在线人数"
             isAllCaps = false
@@ -213,6 +238,8 @@ object TNTCloudPresence {
             addView(label(context, "展示昵称"))
             addView(nicknameInput)
             addView(consent)
+            addView(syncState)
+            addView(syncNowButton)
             addView(testConnectionButton)
             addView(TextView(context).apply {
                 text = "首次授权后，QQ 进程会申请绑定并获得审核码。请将审核码发送给 TNT 管理员核验；审核通过后才计入在线人数。QQ 前台每 60 秒发送一次心跳，超过 3 分钟无心跳视为离线。不会上传聊天、好友、Cookie 或定位。"
@@ -315,12 +342,22 @@ object TNTCloudPresence {
                     .put("status", status)
                     .put("module_version", BuildConfig.VERSION_NAME)
                 val response = postJson("$server/api.php?action=heartbeat", token, heartbeatPayload)
-                if (response.optBoolean("approved", false)) {
+                val approved = response.optBoolean("approved", false)
+                config.edit()
+                    .putString(KEY_SYNC_STATUS, if (approved) "已审核并同步" else "已提交，等待管理员审核")
+                    .putString(KEY_SYNC_TIME, java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date()))
+                    .remove(KEY_SYNC_ERROR)
+                    .apply()
+                if (approved) {
                     config.edit().remove(KEY_BIND_CODE).apply()
                 } else if (response.optString("verification_code").isNotBlank()) {
                     config.edit().putString(KEY_BIND_CODE, response.optString("verification_code")).apply()
                 }
             } catch (failure: Throwable) {
+                config.edit()
+                    .putString(KEY_SYNC_STATUS, "同步失败")
+                    .putString(KEY_SYNC_ERROR, (failure.message ?: failure.javaClass.simpleName).take(120))
+                    .apply()
                 android.util.Log.w("TNT-Cloud", "Presence request failed", failure)
                 // Network failures never interrupt QQ lifecycle; details remain in TNT logs.
             } finally {
