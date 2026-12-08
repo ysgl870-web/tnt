@@ -24,6 +24,7 @@ import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
 import java.util.UUID
+import java.lang.ref.WeakReference
 
 /** Fresh standalone TNT cloud client. QQ telemetry is strictly opt-in. */
 object TNTCloudPresence {
@@ -41,6 +42,9 @@ object TNTCloudPresence {
     @Volatile private var installed = false
     @Volatile private var startedActivities = 0
     @Volatile private var sendingPresence = false
+    @Volatile private var checkingAnnouncement = false
+    @Volatile private var lastAnnouncementCheckAt = 0L
+    @Volatile private var foregroundActivity = WeakReference<Activity>(null)
 
     private val heartbeat = object : Runnable {
         override fun run() {
@@ -77,8 +81,13 @@ object TNTCloudPresence {
                         main.postDelayed(heartbeat, HEARTBEAT_MS)
                     }
                 }
-                override fun onActivityResumed(activity: Activity) = Unit
-                override fun onActivityPaused(activity: Activity) = Unit
+                override fun onActivityResumed(activity: Activity) {
+                    foregroundActivity = WeakReference(activity)
+                    main.postDelayed({ checkAnnouncement(activity) }, 1800L)
+                }
+                override fun onActivityPaused(activity: Activity) {
+                    if (foregroundActivity.get() === activity) foregroundActivity = WeakReference(null)
+                }
                 override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
                 override fun onActivityStopped(activity: Activity) {
                     startedActivities = (startedActivities - 1).coerceAtLeast(0)
@@ -109,37 +118,61 @@ object TNTCloudPresence {
 
     @JvmStatic
     fun checkAnnouncement(activity: Activity) {
+        val now = System.currentTimeMillis()
+        if (checkingAnnouncement || now - lastAnnouncementCheckAt < 60_000L) return
         if (activity.isFinishing || activity.isDestroyed) return
+        synchronized(this) {
+            if (checkingAnnouncement || now - lastAnnouncementCheckAt < 60_000L) return
+            checkingAnnouncement = true
+            lastAnnouncementCheckAt = now
+        }
         Thread {
             try {
-                val data = getJson(configuredBaseUrl() + "/api.php?action=public")
-                if (!data.optBoolean("announcement_enabled", false)) return@Thread
-                val body = data.optString("announcement_body").trim()
-                if (body.isBlank()) return@Thread
-                val revision = data.optString("announcement_revision").ifBlank {
-                    sha256(data.optString("announcement_title") + "\n" + body)
+                var data: JSONObject? = null
+                var lastError: Throwable? = null
+                for (attempt in 0..2) {
+                    try {
+                        data = getJson(configuredBaseUrl() + "/api.php?action=public")
+                        if (data?.optBoolean("ok", false) != true) throw IOException("公告接口返回无效数据")
+                        break
+                    } catch (error: Throwable) {
+                        lastError = error
+                        if (attempt < 2) Thread.sleep(1200L * (attempt + 1))
+                    }
                 }
-                val prefs = activity.getSharedPreferences(PREF_NOTICE, Context.MODE_PRIVATE)
+                val payload = data ?: throw (lastError ?: IOException("无法读取云端公告"))
+                if (!payload.optBoolean("announcement_enabled", false)) return@Thread
+                val body = payload.optString("announcement_body").trim()
+                if (body.isBlank()) return@Thread
+                val revision = payload.optString("announcement_revision").ifBlank {
+                    sha256(payload.optString("announcement_title") + "\n" + body)
+                }
+                val prefs = activity.applicationContext.getSharedPreferences(PREF_NOTICE, Context.MODE_PRIVATE)
                 if (prefs.getString("seen_revision", "") == revision) return@Thread
                 main.post {
-                    if (activity.isFinishing || activity.isDestroyed) return@post
-                    val dialog = MaterialAlertDialogBuilder(activity)
-                        .setTitle(data.optString("announcement_title").ifBlank { "TNT 官方公告" })
+                    val target = foregroundActivity.get()?.takeUnless { it.isFinishing || it.isDestroyed }
+                        ?: activity.takeUnless { it.isFinishing || it.isDestroyed }
+                    if (target == null) return@post
+                    val dialog = MaterialAlertDialogBuilder(target)
+                        .setTitle(payload.optString("announcement_title").ifBlank { "TNT 官方公告" })
                         .setMessage(body)
-                        .setPositiveButton("我知道了", null)
+                        .setPositiveButton("我知道了") { _, _ ->
+                            prefs.edit().putString("seen_revision", revision).apply()
+                        }
                         .setCancelable(true)
                         .create()
-                    dialog.setOnDismissListener {
-                        prefs.edit().putString("seen_revision", revision).apply()
+                    runCatching { dialog.show() }.onFailure {
+                        android.util.Log.w("TNT-Cloud", "Cannot show announcement dialog", it)
                     }
-                    runCatching { dialog.show() }
                 }
-            } catch (_: Throwable) {
-                // Cloud outages must not block QQ startup.
+            } catch (failure: Throwable) {
+                android.util.Log.w("TNT-Cloud", "Announcement fetch failed; will retry on next QQ resume", failure)
+                lastAnnouncementCheckAt = 0L
+            } finally {
+                checkingAnnouncement = false
             }
         }.start()
     }
-
     @JvmStatic
     fun showSettingsDialog(context: Context) {
         val config = ConfigManager.getDefaultConfig()
@@ -241,8 +274,14 @@ object TNTCloudPresence {
 
     private fun sendPresence(status: String) {
         if (!isEnabled()) return
-        val account = runCatching { AppRuntimeHelper.getLongAccountUin() }.getOrDefault(-1L)
-        if (account < 1000L) return
+        val account = runCatching {
+            val longUin = AppRuntimeHelper.getLongAccountUin()
+            if (longUin >= 1000L) longUin else AppRuntimeHelper.getAccount()?.trim()?.toLongOrNull() ?: -1L
+        }.getOrDefault(-1L)
+        if (account < 1000L) {
+            android.util.Log.d("TNT-Cloud", "QQ account runtime is not ready; next heartbeat will retry")
+            return
+        }
         val config = runCatching { ConfigManager.getDefaultConfig() }.getOrNull() ?: return
         val server = configuredBaseUrl()
         val deviceId = config.getStringOrDefault(KEY_DEVICE, "")
