@@ -211,7 +211,7 @@ object TNTCloudPresence {
             text = "立即同步 QQ 账号数据"
             isAllCaps = false
             setOnClickListener {
-                if (!isEnabled()) {
+                if (!TNTCloudPresence.isEnabled()) {
                     Toast.makeText(context, "请先勾选并保存数据同步授权", Toast.LENGTH_SHORT).show()
                 } else {
                     refresh()
