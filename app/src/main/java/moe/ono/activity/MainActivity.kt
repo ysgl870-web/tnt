@@ -67,6 +67,8 @@ class MainActivity : AppCompatTransferActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         mHandler.postDelayed({ TNTUpdateManager.check(this, true) }, 2500L)
+        // Announcements are checked in the standalone TNT app as well as inside QQ.
+        mHandler.postDelayed({ TNTCloudPresence.checkAnnouncement(this) }, 3200L)
         setSupportActionBar(binding.topAppBar)
 
         binding.topAppBar.subtitle = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"

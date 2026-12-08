@@ -267,7 +267,8 @@ open class OUOSettingActivity : BaseActivity() {
                     moe.ono.util.TNTUpdateManager.check(requireContext(), false)
                     true
                 }
-            })        }
+            })
+        }
 
         override fun onPreferenceTreeClick(preference: Preference): Boolean {
             // Prefer the real key, but fall back to the visible title so all areas remain navigable.
