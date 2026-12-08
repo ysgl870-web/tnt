@@ -242,7 +242,32 @@ open class OUOSettingActivity : BaseActivity() {
                 ).apply()
                 true
             }
-        }
+
+            // First-class cloud center entry on the feature-center home page.
+            val cloudCategory = PreferenceCategory(requireContext()).apply {
+                key = "tnt.cloud.category"
+                title = "TNT 云端服务"
+                summary = "公告推送 · QQ 绑定与用户统计 · 模块更新"
+            }
+            preferenceScreen.addPreference(cloudCategory)
+            cloudCategory.addPreference(Preference(requireContext()).apply {
+                key = "tnt.cloud.center"
+                title = "云端公告与用户中心"
+                summary = if (TNTCloudPresence.isEnabled()) "已授权同步 · 查看审核码、在线统计和公告设置" else "连接 TNT 云端，查看公告并按需授权 QQ 账号数据同步"
+                setOnPreferenceClickListener {
+                    TNTCloudPresence.showSettingsDialog(requireContext())
+                    true
+                }
+            })
+            cloudCategory.addPreference(Preference(requireContext()).apply {
+                key = "tnt.cloud.update"
+                title = "检查 TNT 模块更新"
+                summary = "查询云端正式版本与更新说明"
+                setOnPreferenceClickListener {
+                    moe.ono.util.TNTUpdateManager.check(requireContext(), false)
+                    true
+                }
+            })        }
 
         override fun onPreferenceTreeClick(preference: Preference): Boolean {
             // Prefer the real key, but fall back to the visible title so all areas remain navigable.
