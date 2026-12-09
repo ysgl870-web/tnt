@@ -1600,6 +1600,11 @@ private class InspectorOverlay private constructor(
         addRow("⌕  快速查找控件" to { searchControls() }, "◎  页面诊断" to { QQInspectorDiagnostics.show(activity) },
             colors = intArrayOf(0xFF188F9F.toInt(), 0xFF2763A7.toInt()))
 
+        addSection("TRANSLATION & BUBBLES  /  翻译与气泡", "本地 AI 识别翻译 · 重定向气泡收藏")
+        addRow("文/A  自动翻译设置" to { TNTAutoTranslate.showSettings(activity) },
+            "◉  已收藏气泡 · " + TNTBubbleLibrary.count() to { TNTBubbleLibrary.show(activity) },
+            colors = intArrayOf(0xFF168EBC.toInt(), 0xFF7656C9.toInt()))
+
         addSection("LINK LAB  /  链接工具", "捕获记录、协议解析与跳转")
         addRow("◈  链接分类记录" to { showLinkHistory() },
             "⇄  Scheme / URL 跳板" to { QQInspectorBridgeDialog.show(activity) },
