@@ -98,6 +98,63 @@ class TNTBubbleSaver : BaseSwitchFunctionHookItem(), OnMenuBuilder {
 }
 
 object TNTBubbleLibrary {
+    /** Save the bubble associated with the currently selected message control in the inspector. */
+    fun saveFromMessageView(context: Context, selected: View) {
+        var current: View? = selected
+        var record: Any? = null
+        var depth = 0
+        while (current != null && depth++ < 12 && record == null) {
+            record = runCatching {
+                current!!.javaClass.methods.firstOrNull {
+                    it.parameterTypes.isEmpty() && it.name == "getMsgRecord"
+                }?.invoke(current)
+            }.getOrNull()
+            current = current?.parent as? View
+        }
+        val id = record?.let { extractBubbleId(it) }.orEmpty()
+            .takeIf { it.isNotBlank() && it != "0" }
+            ?: runCatching { QQBubbleRedirect.getItemId() }.getOrDefault("")
+        if (id.isBlank() || id == "0") {
+            Toast.makeText(context, "没有读取到当前消息的气泡 ID。请在聊天消息气泡内部点选控件，并确认已启用气泡重定向。", Toast.LENGTH_LONG).show()
+            return
+        }
+        val name = EditText(context).apply {
+            hint = "给这个气泡起个名字"; setSingleLine(true); setText("气泡 $id")
+        }
+        AlertDialog.Builder(context)
+            .setTitle("保存本消息气泡")
+            .setMessage("识别到当前消息使用的气泡 ID：$id")
+            .setView(name)
+            .setPositiveButton("保存到气泡库") { _, _ ->
+                add(context, id, name.text.toString().trim().ifBlank { "气泡 $id" }.take(40))
+                Toast.makeText(context, "已保存，可在悬浮窗「气泡重定向」中查看和使用", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("取消", null).show()
+    }
+
+    private fun extractBubbleId(record: Any): String {
+        val fields = generateSequence(record.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredFields.asSequence() }
+            .filter { it.name.contains("bubble", true) || it.name.contains("vas", true) }
+        for (field in fields) {
+            val value = runCatching { field.isAccessible = true; field.get(record) }.getOrNull() ?: continue
+            val id = when (value) {
+                is Number -> value.toLong().toString()
+                is String -> value
+                else -> runCatching {
+                    value.javaClass.methods.firstOrNull {
+                        it.parameterTypes.isEmpty() && (it.name.contains("id", true) || it.name.contains("item", true))
+                    }?.invoke(value)?.toString()
+                }.getOrNull().orEmpty()
+            }
+            if (id.matches(Regex("[0-9]{1,12}"))) return id
+        }
+        return record.javaClass.methods
+            .filter { it.parameterTypes.isEmpty() && it.name.contains("bubble", true) }
+            .asSequence().mapNotNull { method -> runCatching { method.invoke(record)?.toString() }.getOrNull() }
+            .firstOrNull { it.matches(Regex("[0-9]{1,12}")) }.orEmpty()
+    }
+
     private const val KEY = "tnt.bubble.library"
     fun count(): Int = read().length()
 
