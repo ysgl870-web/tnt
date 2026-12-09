@@ -62,7 +62,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
 
         }
         val label = TextView(frame.context).apply {
-            text = "✦ TNT 翻译 · 识别中"
+            this.text = "✦ TNT 翻译 · 识别中"
             textSize = 10f
             setTextColor(0xFF438FD8.toInt())
             setPadding(0, 0, 0, dp(frame, 3))
@@ -73,15 +73,15 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
             setTextIsSelectable(true)
         }
         val cancel = Button(frame.context).apply {
-            text = "取消本条翻译"
+            this.text = "取消本条翻译"
             visibility = View.GONE
             textSize = 10f
             minHeight = dp(frame, 30)
             minimumHeight = dp(frame, 30)
             setPadding(dp(frame, 8), 0, dp(frame, 8), 0)
             setOnClickListener {
+                cancelledKeys.add(seq)
                 parent.removeView(row)
-                sourceView.tag = "tnt.translate.cancelled:$seq"
             }
         }
         row.addView(label)
