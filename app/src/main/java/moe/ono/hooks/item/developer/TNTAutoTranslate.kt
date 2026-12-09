@@ -46,13 +46,15 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
         val parent = findMessageTextView(frame)?.parent as? ViewGroup ?: return
         val seq = record.msgSeq.toString()
         val sourceView = findMessageTextView(frame) ?: return
-        if (sourceView.tag == "tnt.translate.original") return
-        val existing = parent.findViewWithTag<View>("tnt.translate.row")
-        if (existing != null && existing.getTag(R.idTag()) == seq) return
-        if (existing != null) parent.removeView(existing)
-        sourceView.tag = "tnt.translate.original"
+        if (sourceView.tag == "tnt.translate.cancelled:$seq") return
+        if (sourceView.tag is String && (sourceView.tag as String).startsWith("tnt.translate.cancelled:")) {
+            sourceView.tag = null
+        }
+        val rowTag = "tnt.translate.row:$seq"
+        val existing = parent.findViewWithTag<View>(rowTag)
+        if (existing != null) return
         val row = LinearLayout(frame.context).apply {
-            tag = "tnt.translate.row"
+            tag = rowTag
             orientation = LinearLayout.VERTICAL
             setPadding(dp(frame, 8), dp(frame, 5), dp(frame, 8), dp(frame, 5))
             background = GradientDrawable().apply {
@@ -60,7 +62,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
                 setColor(0x182F80ED)
                 setStroke(dp(frame, 1), 0x663F9AE5)
             }
-            setTag(R.idTag(), seq)
+
         }
         val label = TextView(frame.context).apply {
             text = "✦ TNT 翻译 · 识别中"
@@ -81,8 +83,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
             setPadding(dp(frame, 8), 0, dp(frame, 8), 0)
             setOnClickListener {
                 parent.removeView(row)
-                sourceView.tag = null
-                row.setTag(R.idTag(), "cancelled:$seq")
+                sourceView.tag = "tnt.translate.cancelled:$seq"
             }
         }
         row.addView(label)
@@ -95,7 +96,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
         val to = cfg.getStringOrDefault(KEY_TO, "zh")
         translate(text, from, to,
             onReady = { detected, result ->
-                if (row.parent === parent && row.getTag(R.idTag()) == seq) {
+                if (row.parent === parent && row.tag == rowTag) {
                     label.text = "✦ TNT 翻译 · ${languageName(detected)} → ${languageName(to)}"
                     translated.text = result
                 }
@@ -180,7 +181,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
     }
 
     private fun findMessageTextView(root: View): TextView? {
-        if (root is TextView && root.text?.isNotBlank() == true && root.tag != "tnt.translate.original") return root
+        if (root is TextView && root.text?.isNotBlank() == true && root.tag !is String) return root
         if (root is ViewGroup) {
             for (i in 0 until root.childCount) {
                 val found = findMessageTextView(root.getChildAt(i))
@@ -237,8 +238,5 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
         private fun isDark(view: View): Boolean = true
         private fun dp(view: View, n: Int) = (n * view.resources.displayMetrics.density + .5f).toInt()
         private fun dp(context: Context, n: Int) = (n * context.resources.displayMetrics.density + .5f).toInt()
-        private fun View.setTag(key: Int, value: Any) = setTag(key, value)
-        private fun View.getTag(key: Int): Any? = getTag(key)
-        private fun R.idTag(): Int = 0x7f0f7a31
     }
 }
