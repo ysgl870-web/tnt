@@ -102,7 +102,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
                 }
             },
             onError = { message ->
-                if (row.parent === parent && row.getTag(R.idTag()) == seq) {
+                if (row.parent === parent && row.tag == rowTag) {
                     label.text = "✦ TNT 翻译 · 暂不可用"
                     translated.text = message
                 }
