@@ -14,7 +14,6 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import moe.ono.BuildConfig
 import moe.ono.config.ConfigManager
 import org.json.JSONObject
