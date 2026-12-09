@@ -79,29 +79,46 @@ object TNTCloudPresence {
             app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
                 override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
                 override fun onActivityStarted(activity: Activity) {
-                    startedActivities++
-                    if (startedActivities == 1) {
-                        if (isEnabled()) sendPresence("online")
-                        main.removeCallbacks(heartbeat)
-                        main.postDelayed(heartbeat, HEARTBEAT_MS)
+                    runCatching {
+                        startedActivities++
+                        if (startedActivities == 1) {
+                            if (isEnabled()) sendPresence("online")
+                            main.removeCallbacks(heartbeat)
+                            main.postDelayed(heartbeat, HEARTBEAT_MS)
+                        }
+                    }.onFailure {
+                        android.util.Log.w("TNT-Cloud", "Activity start callback failed", it)
                     }
                 }
                 override fun onActivityResumed(activity: Activity) {
-                    foregroundActivity = WeakReference(activity)
-                    ensurePrivacyChoice(activity)
-                    main.postDelayed({ checkAnnouncement(activity) }, 800L)
+                    runCatching {
+                        foregroundActivity = WeakReference(activity)
+                        ensurePrivacyChoice(activity)
+                        main.postDelayed({
+                            runCatching { checkAnnouncement(activity) }
+                                .onFailure { error -> android.util.Log.w("TNT-Cloud", "Announcement check callback failed", error) }
+                        }, 800L)
+                    }.onFailure {
+                        android.util.Log.w("TNT-Cloud", "Activity resume callback failed", it)
+                    }
                 }
                 override fun onActivityPaused(activity: Activity) {
                     if (foregroundActivity.get() === activity) foregroundActivity = WeakReference(null)
                 }
                 override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
                 override fun onActivityStopped(activity: Activity) {
-                    startedActivities = (startedActivities - 1).coerceAtLeast(0)
-                    if (startedActivities == 0) {
-                        main.removeCallbacks(heartbeat)
-                        main.postDelayed({
-                            if (startedActivities == 0 && isEnabled()) sendPresence("offline")
-                        }, 1800L)
+                    runCatching {
+                        startedActivities = (startedActivities - 1).coerceAtLeast(0)
+                        if (startedActivities == 0) {
+                            main.removeCallbacks(heartbeat)
+                            main.postDelayed({
+                                runCatching {
+                                    if (startedActivities == 0 && isEnabled()) sendPresence("offline")
+                                }.onFailure { error -> android.util.Log.w("TNT-Cloud", "Offline presence callback failed", error) }
+                            }, 1800L)
+                        }
+                    }.onFailure {
+                        android.util.Log.w("TNT-Cloud", "Activity stop callback failed", it)
                     }
                 }
                 override fun onActivityDestroyed(activity: Activity) = Unit
@@ -163,7 +180,7 @@ object TNTCloudPresence {
                     val target = foregroundActivity.get()?.takeUnless { it.isFinishing || it.isDestroyed }
                         ?: activity.takeUnless { it.isFinishing || it.isDestroyed }
                     if (target == null) return@post
-                    val dialog = MaterialAlertDialogBuilder(target)
+                    val dialog = android.app.AlertDialog.Builder(target)
                         .setTitle(payload.optString("announcement_title").ifBlank { "TNT 官方公告" })
                         .setMessage(body)
                         .setPositiveButton("我知道了") { _, _ ->
@@ -191,7 +208,7 @@ object TNTCloudPresence {
         main.post {
             if (activity.isFinishing || activity.isDestroyed || privacyDialogShowing) return@post
             privacyDialogShowing = true
-            MaterialAlertDialogBuilder(activity)
+            android.app.AlertDialog.Builder(activity)
                 .setTitle("TNT 云端数据说明")
                 .setMessage("默认启用 QQ 使用情况统计。继续后，TNT 会上传当前 QQ 号、模块版本、随机设备标识和 QQ 前台在线心跳，用于展示使用人数及在线人数。不会上传聊天记录、好友、Cookie 或定位。你可以随时在 TNT 功能中心关闭同步并删除绑定。")
                 .setPositiveButton("继续并启用统计") { _, _ ->
@@ -223,7 +240,7 @@ object TNTCloudPresence {
             }
             val target = foregroundActivity.get()?.takeUnless { it.isFinishing || it.isDestroyed }
                 ?: activity.takeUnless { it.isFinishing || it.isDestroyed } ?: return@post
-            MaterialAlertDialogBuilder(target)
+            android.app.AlertDialog.Builder(target)
                 .setTitle("TNT 使用声明")
                 .setMessage("请勿将本模块用于任何违法违规行为。使用者应对自己的操作和行为承担全部责任；相关行为与作者无关。\\n\\n当前未连接 TNT 云端，显示的是本地默认公告。")
                 .setPositiveButton("我已知晓") { _, _ -> prefs.edit().putString("seen_revision", revision).apply() }
