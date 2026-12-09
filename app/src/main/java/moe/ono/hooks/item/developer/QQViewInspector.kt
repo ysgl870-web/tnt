@@ -2780,7 +2780,7 @@ private class InspectorOverlay private constructor(
             append("\n\n控件文本默认隐藏；仅在你明确确认后读取。")
         }
 
-        val actions = mutableListOf("复制控件信息")
+        val actions = mutableListOf("复制控件信息", "保存本消息气泡")
         if (cardJsons.isNotEmpty()) {
             actions.add("复制 Ark 卡片 JSON")
             if (cardJsons.size > 1) cardJsons.indices.forEach { actions.add("复制卡片 JSON ${it + 1}") }
@@ -2886,6 +2886,7 @@ private class InspectorOverlay private constructor(
                     runSafely {
                 when (actions[which]) {
                     "复制控件信息" -> copyText(activity, "QQ控件", nodeJson(node).toString(2))
+                    "保存本消息气泡" -> TNTBubbleLibrary.saveFromMessageView(activity, node.view)
                     "复制 Ark 卡片 JSON" -> copyText(activity, "Ark 卡片 JSON", cardJsons.firstOrNull().orEmpty())
                     "选择同一图层全部控件" -> {
                         multiSelect = true; pickMode = true; boxes.setPickMode(true); boxes.setMultiSelect(true)
