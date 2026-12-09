@@ -47,7 +47,12 @@ public class QLauncher {
         Initiator.init(context.getClassLoader());
 
         HookItemLoader hookItemLoader = new HookItemLoader();
-        hookItemLoader.loadHookItem(SyncUtils.getProcessType());
+        try {
+            hookItemLoader.loadHookItem(SyncUtils.getProcessType());
+        } catch (Throwable hookInitError) {
+            // A feature registration failure must never take down the QQ host process.
+            Logger.e("TNT hook initialization failed; continuing QQ startup", hookInitError);
+        }
 
 
 
@@ -149,7 +154,12 @@ public class QLauncher {
 
     public static void injectLifecycleForProcess(Context ctx) {
         if (SyncUtils.isMainProcess()) {
-            TNTCloudPresence.INSTANCE.install(ctx.getApplicationContext());
+            try {
+                TNTCloudPresence.INSTANCE.install(ctx.getApplicationContext());
+            } catch (Throwable cloudInitError) {
+                // Cloud presence and notices are optional; never let them crash QQ startup.
+                Logger.e("TNT cloud lifecycle initialization failed", cloudInitError);
+            }
             post(() -> {
                 Logger.i("Inject Lifecycle For Process....");
                 Parasitics.injectModuleResources(ctx.getResources());
