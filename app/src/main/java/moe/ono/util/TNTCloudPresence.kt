@@ -180,15 +180,9 @@ object TNTCloudPresence {
                     val target = foregroundActivity.get()?.takeUnless { it.isFinishing || it.isDestroyed }
                         ?: activity.takeUnless { it.isFinishing || it.isDestroyed }
                     if (target == null) return@post
-                    val dialog = android.app.AlertDialog.Builder(target)
-                        .setTitle(payload.optString("announcement_title").ifBlank { "TNT 官方公告" })
-                        .setMessage(body)
-                        .setPositiveButton("我知道了") { _, _ ->
-                            prefs.edit().putString("seen_revision", revision).apply()
-                        }
-                        .setCancelable(true)
-                        .create()
-                    runCatching { dialog.show() }.onFailure {
+                    runCatching {
+                        showAnnouncementDialog(target, payload, body, revision, prefs)
+                    }.onFailure {
                         android.util.Log.w("TNT-Cloud", "Cannot show announcement dialog", it)
                     }
                 }
@@ -201,6 +195,69 @@ object TNTCloudPresence {
             }
         }.start()
     }
+    private fun showAnnouncementDialog(
+        activity: Activity,
+        payload: JSONObject,
+        body: String,
+        revision: String,
+        prefs: android.content.SharedPreferences
+    ) {
+        val density = activity.resources.displayMetrics.density
+        fun dp(value: Int) = (value * density + .5f).toInt()
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(16))
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF142B49.toInt(), 0xFF263F68.toInt())
+            ).apply { cornerRadius = dp(18).toFloat() }
+        }
+        card.addView(TextView(activity).apply {
+            text = "TNT  OFFICIAL NOTICE"
+            textSize = 10f; letterSpacing = .16f
+            setTextColor(0xFF78D7FF.toInt())
+        })
+        card.addView(TextView(activity).apply {
+            text = payload.optString("announcement_title").ifBlank { "TNT 官方公告" }
+            textSize = 21f; setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(android.graphics.Color.WHITE)
+            setPadding(0, dp(9), 0, dp(7))
+        })
+        card.addView(TextView(activity).apply {
+            text = "官方通知 · 请仔细阅读以下内容"
+            textSize = 11f; setTextColor(0xFFB5CBE4.toInt())
+        })
+        val bodyCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat(); setColor(0x1FFFFFFF)
+                setStroke(dp(1), 0x4469C8F3)
+            }
+            addView(TextView(activity).apply {
+                text = body
+                textSize = 14f; setTextColor(0xFFF0F6FF.toInt())
+                setLineSpacing(dp(4).toFloat(), 1.05f)
+                setTextIsSelectable(true)
+            })
+        }
+        val scroll = android.widget.ScrollView(activity).apply {
+            isFillViewport = false
+            addView(bodyCard, android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        card.addView(scroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(280)
+        ).apply { topMargin = dp(16) })
+        android.app.AlertDialog.Builder(activity)
+            .setView(card)
+            .setPositiveButton("我知道了") { _, _ -> prefs.edit().putString("seen_revision", revision).apply() }
+            .setNegativeButton("稍后再看", null)
+            .show()
+    }
+
     private fun ensurePrivacyChoice(activity: Activity) {
         val config = runCatching { ConfigManager.getDefaultConfig() }.getOrNull() ?: return
         if (config.containsKey(KEY_PRIVACY_NOTICE_SHOWN)) return
@@ -326,7 +383,7 @@ object TNTCloudPresence {
                 setPadding(0, dp(context, 8), 0, 0)
             })
         }
-        val dialog = MaterialAlertDialogBuilder(context)
+        val dialog = android.app.AlertDialog.Builder(context)
             .setTitle("TNT 云端与更新")
             .setView(panel)
             .setNegativeButton("取消", null)
