@@ -44,12 +44,9 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
         if (text.length !in 2..2400 || text.none { it.isLetter() }) return
         if (text.startsWith("[") && text.endsWith("]")) return
         val parent = findMessageTextView(frame)?.parent as? ViewGroup ?: return
-        val seq = record.msgSeq.toString()
         val sourceView = findMessageTextView(frame) ?: return
-        if (sourceView.tag == "tnt.translate.cancelled:$seq") return
-        if (sourceView.tag is String && (sourceView.tag as String).startsWith("tnt.translate.cancelled:")) {
-            sourceView.tag = null
-        }
+        val seq = record.peerUid + ":" + record.msgSeq + ":" + text.hashCode()
+        if (cancelledKeys.contains(seq)) return
         val rowTag = "tnt.translate.row:$seq"
         val existing = parent.findViewWithTag<View>(rowTag)
         if (existing != null) return
@@ -77,6 +74,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
         }
         val cancel = Button(frame.context).apply {
             text = "取消本条翻译"
+            visibility = View.GONE
             textSize = 10f
             minHeight = dp(frame, 30)
             minimumHeight = dp(frame, 30)
@@ -99,6 +97,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
                 if (row.parent === parent && row.tag == rowTag) {
                     label.text = "✦ TNT 翻译 · ${languageName(detected)} → ${languageName(to)}"
                     translated.text = result
+                    cancel.visibility = View.VISIBLE
                 }
             },
             onError = { message ->
@@ -192,6 +191,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
     }
 
     companion object {
+        private val cancelledKeys = ConcurrentHashMap.newKeySet<String>()
         private const val KEY_FROM = "tnt.translate.from"
         private const val KEY_TO = "tnt.translate.to"
         private val langCodes = listOf("auto", "en", "zh", "ja", "ko", "fr", "de", "es", "ru", "th", "vi", "id")
