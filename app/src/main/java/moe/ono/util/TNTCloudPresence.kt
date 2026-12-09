@@ -39,6 +39,7 @@ object TNTCloudPresence {
     private const val KEY_SYNC_STATUS = "tnt.cloud.sync_status"
     private const val KEY_SYNC_TIME = "tnt.cloud.sync_time"
     private const val KEY_SYNC_ERROR = "tnt.cloud.sync_error"
+    private const val KEY_PRIVACY_NOTICE_SHOWN = "tnt.cloud.privacy_notice_shown"
     private const val PREF_NOTICE = "tnt_cloud_notices"
     private const val HEARTBEAT_MS = 60_000L
     private val main = Handler(Looper.getMainLooper())
@@ -86,7 +87,8 @@ object TNTCloudPresence {
                 }
                 override fun onActivityResumed(activity: Activity) {
                     foregroundActivity = WeakReference(activity)
-                    main.postDelayed({ checkAnnouncement(activity) }, 1800L)
+                    ensurePrivacyChoice(activity)
+                    main.postDelayed({ checkAnnouncement(activity) }, 250L)
                 }
                 override fun onActivityPaused(activity: Activity) {
                     if (foregroundActivity.get() === activity) foregroundActivity = WeakReference(null)
@@ -171,10 +173,49 @@ object TNTCloudPresence {
             } catch (failure: Throwable) {
                 android.util.Log.w("TNT-Cloud", "Announcement fetch failed; will retry on next QQ resume", failure)
                 lastAnnouncementCheckAt = 0L
+                showOfflineDisclaimer(activity)
             } finally {
                 checkingAnnouncement = false
             }
         }.start()
+    }
+    private fun ensurePrivacyChoice(activity: Activity) {
+        val config = runCatching { ConfigManager.getDefaultConfig() }.getOrNull() ?: return
+        if (config.containsKey(KEY_PRIVACY_NOTICE_SHOWN)) return
+        if (activity.isFinishing || activity.isDestroyed) return
+        main.post {
+            if (activity.isFinishing || activity.isDestroyed) return@post
+            MaterialAlertDialogBuilder(activity)
+                .setTitle("TNT 云端数据说明")
+                .setMessage("默认启用 QQ 使用情况统计。继续后，TNT 会上传当前 QQ 号、模块版本、随机设备标识和 QQ 前台在线心跳，用于展示使用人数及在线人数。不会上传聊天记录、好友、Cookie 或定位。你可以随时在 TNT 功能中心关闭同步并删除绑定。")
+                .setPositiveButton("继续并启用统计") { _, _ ->
+                    config.edit().putBoolean(KEY_PRIVACY_NOTICE_SHOWN, true)
+                        .putBoolean(KEY_CONSENT, true)
+                        .putString(KEY_DEVICE, config.getStringOrDefault(KEY_DEVICE, "").ifBlank { UUID.randomUUID().toString() })
+                        .apply()
+                    refresh()
+                }
+                .setNegativeButton("关闭数据上传") { _, _ ->
+                    config.edit().putBoolean(KEY_PRIVACY_NOTICE_SHOWN, true).putBoolean(KEY_CONSENT, false).apply()
+                }
+                .setCancelable(false)
+                .show()
+        }
+    }
+
+    private fun showOfflineDisclaimer(activity: Activity) {
+        val prefs = activity.applicationContext.getSharedPreferences(PREF_NOTICE, Context.MODE_PRIVATE)
+        val revision = "local-safety-notice-v1"
+        if (prefs.getString("seen_revision", "") == revision) return
+        main.post {
+            val target = foregroundActivity.get()?.takeUnless { it.isFinishing || it.isDestroyed }
+                ?: activity.takeUnless { it.isFinishing || it.isDestroyed } ?: return@post
+            MaterialAlertDialogBuilder(target)
+                .setTitle("TNT 使用声明")
+                .setMessage("请勿将本模块用于任何违法违规行为。使用者应对自己的操作和行为承担全部责任；相关行为与作者无关。\\n\\n当前未连接 TNT 云端，显示的是本地默认公告。")
+                .setPositiveButton("我已知晓") { _, _ -> prefs.edit().putString("seen_revision", revision).apply() }
+                .setCancelable(true).show()
+        }
     }
     @JvmStatic
     fun showSettingsDialog(context: Context) {
@@ -230,7 +271,7 @@ object TNTCloudPresence {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(context, 20), dp(context, 8), dp(context, 20), dp(context, 4))
             addView(TextView(context).apply {
-                text = "全新独立云端：公告、QQ 绑定审核、在线人数和正式版本更新。"
+                text = "TNT 云端：公告推送、QQ 使用人数与在线状态、正式版本更新。无需人工审核，可随时关闭数据同步。"
                 textSize = 13f
             })
             addView(label(context, "云端 HTTPS 地址"))
@@ -242,7 +283,7 @@ object TNTCloudPresence {
             addView(syncNowButton)
             addView(testConnectionButton)
             addView(TextView(context).apply {
-                text = "首次授权后，QQ 进程会申请绑定并获得审核码。请将审核码发送给 TNT 管理员核验；审核通过后才计入在线人数。QQ 前台每 60 秒发送一次心跳，超过 3 分钟无心跳视为离线。不会上传聊天、好友、Cookie 或定位。"
+                text = "开启后会自动登记当前 QQ 号，无需人工审核。QQ 前台每 60 秒发送一次心跳，超过 3 分钟无心跳视为离线。可随时取消上传并删除云端记录；不会上传聊天、好友、Cookie 或定位。"
                 textSize = 12f
                 setPadding(0, dp(context, 8), 0, 0)
             })
@@ -284,7 +325,7 @@ object TNTCloudPresence {
                     .apply()
                 refresh()
                 Toast.makeText(context,
-                    if (allow) "授权已保存；下次 QQ 前台运行时申请绑定" else "云端统计已关闭",
+                    if (allow) "已开启 QQ 使用统计；下次心跳自动登记" else "云端统计已关闭",
                     Toast.LENGTH_LONG).show()
                 dialog.dismiss()
             }
@@ -344,7 +385,7 @@ object TNTCloudPresence {
                 val response = postJson("$server/api.php?action=heartbeat", token, heartbeatPayload)
                 val approved = response.optBoolean("approved", false)
                 config.edit()
-                    .putString(KEY_SYNC_STATUS, if (approved) "已审核并同步" else "已提交，等待管理员审核")
+                    .putString(KEY_SYNC_STATUS, if (approved) "已登记并同步" else "已提交")
                     .putString(KEY_SYNC_TIME, java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date()))
                     .remove(KEY_SYNC_ERROR)
                     .apply()
@@ -379,7 +420,7 @@ object TNTCloudPresence {
                 main.post {
                     Toast.makeText(
                         context.applicationContext,
-                        "云端连接成功\\n在线 QQ：$online / 已审核：$total\\n最新版本：$version",
+                        "云端连接成功\\n在线 QQ：$online / 已登记用户：$total\\n最新版本：$version",
                         Toast.LENGTH_LONG
                     ).show()
                 }
