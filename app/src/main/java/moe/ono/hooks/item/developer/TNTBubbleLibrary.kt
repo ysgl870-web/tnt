@@ -11,16 +11,11 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.tencent.qqnt.kernel.nativeinterface.MsgRecord
-import de.robv.android.xposed.XC_MethodHook
-import moe.ono.R
 import moe.ono.config.ConfigManager
 import moe.ono.hooks._base.BaseSwitchFunctionHookItem
 import moe.ono.hooks._core.annotation.HookItem
-import moe.ono.hooks.dispatcher.OnMenuBuilder
 import moe.ono.hooks.item.chat.QQBubbleRedirect
 import moe.ono.util.ContextUtils
-import moe.ono.util.CustomMenu
-import moe.ono.util.Logger
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,71 +23,9 @@ import org.json.JSONObject
     path = "抓取区/重定向气泡保存",
     description = "在消息长按菜单保存当前 ONO/TNT 重定向气泡；悬浮窗中可查看、命名、应用和删除本地收藏。需要先启用「聊天与消息/气泡重定向」。"
 )
-class TNTBubbleSaver : BaseSwitchFunctionHookItem(), OnMenuBuilder {
+class TNTBubbleSaver : BaseSwitchFunctionHookItem() {
     override fun entry(classLoader: ClassLoader) = Unit
 
-    override fun onGetMenu(aioMsgItem: Any, targetType: String, param: XC_MethodHook.MethodHookParam) {
-        if (!isEnabled) return
-        val item = runCatching {
-            CustomMenu.createItemIconNt(aioMsgItem, "保存重定向气泡", R.drawable.ic_twotone_message_24, View.generateViewId()) {
-                saveCurrentBubble(aioMsgItem)
-            }
-        }.onFailure { Logger.w("TNT bubble save menu failed: " + it.javaClass.simpleName) }.getOrNull() ?: return
-        val existing = param.result as? List<*> ?: emptyList<Any>()
-        param.result = listOf(item) + existing
-    }
-
-    private fun saveCurrentBubble(aioMsgItem: Any) {
-        val context = ContextUtils.getCurrentActivity() ?: return
-        val id = runCatching { extractMessageBubbleId(aioMsgItem) }
-            .getOrNull()?.takeIf { it.isNotBlank() && it != "0" }
-            ?: runCatching { QQBubbleRedirect.getItemId() }.getOrDefault("")
-        if (id.isBlank() || id == "0") {
-            Toast.makeText(context, "当前没有可保存的重定向气泡，请先在 QQ 气泡商城应用一个气泡", Toast.LENGTH_LONG).show()
-            return
-        }
-        val name = EditText(context).apply {
-            hint = "给这个气泡起个名字"
-            setSingleLine(true)
-            setText("气泡 $id")
-        }
-        AlertDialog.Builder(context).setTitle("收藏当前重定向气泡")
-            .setMessage("当前收藏的是 TNT/ONO 重定向配置中的气泡 ID：$id。")
-            .setView(name)
-            .setPositiveButton("保存到本地") { _, _ ->
-                val label = name.text.toString().trim().ifBlank { "气泡 $id" }.take(40)
-                TNTBubbleLibrary.add(context, id, label)
-                Toast.makeText(context, "已保存到本地气泡库", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("取消", null).show()
-    }
-
-    private fun extractMessageBubbleId(aioMsgItem: Any): String {
-        val record = runCatching {
-            aioMsgItem.javaClass.methods.firstOrNull { it.parameterTypes.isEmpty() && it.name == "getMsgRecord" }?.invoke(aioMsgItem)
-        }.getOrNull() ?: return ""
-        val fields = generateSequence(record.javaClass as Class<*>?) { it.superclass }
-            .flatMap { it.declaredFields.asSequence() }
-            .filter { it.name.contains("bubble", true) || it.name.contains("vas", true) }
-        for (field in fields) {
-            val value = runCatching { field.isAccessible = true; field.get(record) }.getOrNull() ?: continue
-            val id = when (value) {
-                is Number -> value.toLong().toString()
-                is String -> value
-                else -> runCatching {
-                    value.javaClass.methods.firstOrNull { it.parameterTypes.isEmpty() && (it.name.contains("id", true) || it.name.contains("item", true)) }?.invoke(value)?.toString()
-                }.getOrNull().orEmpty()
-            }
-            if (id.matches(Regex("[0-9]{1,12}"))) return id
-        }
-        val methods = record.javaClass.methods.filter { it.parameterTypes.isEmpty() && it.name.contains("bubble", true) }
-        for (method in methods) {
-            val value = runCatching { method.invoke(record) }.getOrNull() ?: continue
-            val id = value.toString()
-            if (id.matches(Regex("[0-9]{1,12}"))) return id
-        }
-        return ""
-    }
 
     companion object { const val MENU_KEY = "tnt.bubble.save" }
 }
