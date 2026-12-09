@@ -1602,7 +1602,7 @@ private class InspectorOverlay private constructor(
 
         addSection("TRANSLATION & BUBBLES  /  翻译与气泡", "本地 AI 识别翻译 · 重定向气泡收藏")
         addRow("文/A  自动翻译设置" to { TNTAutoTranslate.showSettings(activity) },
-            "◉  已收藏气泡 · " + TNTBubbleLibrary.count() to { TNTBubbleLibrary.show(activity) },
+            "◉  气泡重定向 · 已收藏 " + TNTBubbleLibrary.count() + " 个" to { TNTBubbleLibrary.show(activity) },
             colors = intArrayOf(0xFF168EBC.toInt(), 0xFF7656C9.toInt()))
 
         addSection("LINK LAB  /  链接工具", "捕获记录、协议解析与跳转")
