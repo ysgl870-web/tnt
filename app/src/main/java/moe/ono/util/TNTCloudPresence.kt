@@ -245,11 +245,15 @@ object TNTCloudPresence {
             }
             val target = foregroundActivity.get()?.takeUnless { it.isFinishing || it.isDestroyed }
                 ?: activity.takeUnless { it.isFinishing || it.isDestroyed } ?: return@post
-            android.app.AlertDialog.Builder(target)
-                .setTitle("TNT 使用声明")
-                .setMessage("请勿将本模块用于任何违法违规行为。使用者应对自己的操作和行为承担全部责任；相关行为与作者无关。\\n\\n当前未连接 TNT 云端，显示的是本地默认公告。")
-                .setPositiveButton("我已知晓") { _, _ -> prefs.edit().putString("seen_revision", revision).apply() }
-                .setCancelable(true).show()
+            runCatching {
+                android.app.AlertDialog.Builder(target)
+                    .setTitle("TNT 使用声明")
+                    .setMessage("请勿将本模块用于任何违法违规行为。使用者应对自己的操作和行为承担全部责任；相关行为与作者无关。\\n\\n当前未连接 TNT 云端，显示的是本地默认公告。")
+                    .setPositiveButton("我已知晓") { _, _ -> prefs.edit().putString("seen_revision", revision).apply() }
+                    .setCancelable(true).show()
+            }.onFailure { error ->
+                android.util.Log.w("TNT-Cloud", "Cannot show offline disclaimer", error)
+            }
         }
     }
     @JvmStatic
