@@ -37,122 +37,110 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
     }
 
     override fun onViewUpdateAfter(msgItemView: View, msgRecord: Any) {
-        if (!isEnabled) return
-        val frame = msgItemView as? ViewGroup ?: return
+        if (!isEnabled || !msgItemView.isAttachedToWindow) return
         val record = msgRecord as? MsgRecord ?: return
-        val text = extractMessageText(record).trim()
-        if (text.length !in 2..2400 || text.none { it.isLetter() }) return
-        if (text.startsWith("[") && text.endsWith("]")) return
-        val parent = findMessageTextView(frame)?.parent as? ViewGroup ?: return
-        val sourceView = findMessageTextView(frame) ?: return
-        val seq = record.peerUid + ":" + record.msgSeq + ":" + text.hashCode()
-        if (cancelledKeys.contains(seq)) return
-        val rowTag = "tnt.translate.row:$seq"
-        val existing = parent.findViewWithTag<View>(rowTag)
-        if (existing != null) return
-        val row = LinearLayout(frame.context).apply {
-            tag = rowTag
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(frame, 8), dp(frame, 5), dp(frame, 8), dp(frame, 5))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(frame, 8).toFloat()
-                setColor(0x182F80ED)
-                setStroke(dp(frame, 1), 0x663F9AE5)
-            }
-
-        }
-        val label = TextView(frame.context).apply {
-            this.text = "✦ TNT 翻译 · 识别中"
-            textSize = 10f
-            setTextColor(0xFF438FD8.toInt())
-            setPadding(0, 0, 0, dp(frame, 3))
-        }
-        val translated = TextView(frame.context).apply {
-            textSize = 13f
-            setTextColor(if (isDark(frame)) Color.WHITE else 0xFF25364A.toInt())
-            setTextIsSelectable(true)
-        }
-        val cancel = Button(frame.context).apply {
-            this.text = "取消本条翻译"
-            visibility = View.GONE
-            textSize = 10f
-            minHeight = dp(frame, 30)
-            minimumHeight = dp(frame, 30)
-            setPadding(dp(frame, 8), 0, dp(frame, 8), 0)
-            setOnClickListener {
-                cancelledKeys.add(seq)
-                parent.removeView(row)
-            }
-        }
-        row.addView(label)
-        row.addView(translated)
-        row.addView(cancel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(frame, 32)))
-        val insertAt = (parent.indexOfChild(sourceView) + 1).coerceAtMost(parent.childCount)
-        parent.addView(row, insertAt, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val sourceText = extractMessageText(record).trim()
+        if (sourceText.length !in 2..2400 || sourceText.none { it.isLetter() }) return
+        if (sourceText.startsWith("[") && sourceText.endsWith("]")) return
+        val sourceView = findExactMessageTextView(msgItemView, sourceText) ?: return
         val cfg = ConfigManager.getDefaultConfig()
         val from = cfg.getStringOrDefault(KEY_FROM, "auto")
         val to = cfg.getStringOrDefault(KEY_TO, "zh")
-        translate(text, from, to,
+        val seq = "${record.peerUid}:${record.msgSeq}:${sourceText.hashCode()}"
+        if (cancelledKeys.contains(seq)) return
+        val parent = sourceView.parent as? ViewGroup ?: return
+        val rowTag = "tnt.translate.row:$seq"
+        if (parent.findViewWithTag<View>(rowTag) != null) return
+        for (i in parent.childCount - 1 downTo 0) {
+            val child = parent.getChildAt(i)
+            if (child.tag?.toString()?.startsWith("tnt.translate.row:") == true && child.tag != rowTag) parent.removeViewAt(i)
+        }
+        val row = LinearLayout(msgItemView.context).apply {
+            tag = rowTag; orientation = LinearLayout.VERTICAL
+            setPadding(dp(msgItemView, 8), dp(msgItemView, 5), dp(msgItemView, 8), dp(msgItemView, 5))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(msgItemView, 8).toFloat()
+                setColor(0x182F80ED); setStroke(dp(msgItemView, 1), 0x663F9AE5)
+            }
+        }
+        val label = TextView(msgItemView.context).apply {
+            text = "✦ TNT 翻译 · 正在识别"; textSize = 10f
+            setTextColor(0xFF438FD8.toInt()); setPadding(0, 0, 0, dp(msgItemView, 3))
+        }
+        val translated = TextView(msgItemView.context).apply {
+            textSize = 13f; setTextColor(if (isDark(msgItemView)) Color.WHITE else 0xFF25364A.toInt())
+            setTextIsSelectable(true)
+        }
+        val cancel = TextView(msgItemView.context).apply {
+            text = "取消本条翻译"; visibility = View.GONE; textSize = 10f
+            setTextColor(0xFF438FD8.toInt()); setPadding(0, dp(msgItemView, 4), 0, 0)
+            setOnClickListener { cancelledKeys.add(seq); (row.parent as? ViewGroup)?.removeView(row) }
+        }
+        row.addView(label); row.addView(translated); row.addView(cancel)
+        parent.addView(row, (parent.indexOfChild(sourceView) + 1).coerceIn(0, parent.childCount),
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        translate(sourceText, from, to,
             onReady = { detected, result ->
-                if (row.parent === parent && row.tag == rowTag) {
+                if (row.parent === parent && sourceView.parent === parent &&
+                    sourceView.text?.toString()?.trim() == sourceText) {
                     label.text = "✦ TNT 翻译 · ${languageName(detected)} → ${languageName(to)}"
-                    translated.text = result
-                    cancel.visibility = View.VISIBLE
+                    translated.text = result; cancel.visibility = View.VISIBLE
                 }
             },
             onError = { message ->
-                if (row.parent === parent && row.tag == rowTag) {
-                    label.text = "✦ TNT 翻译 · 暂不可用"
-                    translated.text = message
+                if (row.parent === parent && sourceView.parent === parent &&
+                    sourceView.text?.toString()?.trim() == sourceText) {
+                    label.text = "✦ TNT 翻译 · 翻译失败"; translated.text = message
                 }
             })
     }
 
+    private fun findExactMessageTextView(root: View, source: String): TextView? {
+        val matches = ArrayList<TextView>()
+        fun visit(view: View) {
+            if (view is TextView && view !is EditText && view.text?.toString()?.trim() == source) matches.add(view)
+            if (view is ViewGroup) for (i in 0 until view.childCount) visit(view.getChildAt(i))
+        }
+        visit(root)
+        return matches.maxByOrNull { candidate ->
+            var depth = 0; var parent = candidate.parent
+            while (parent is View) { depth++; parent = parent.parent }
+            depth
+        }
+    }
+
     private fun translate(text: String, from: String, to: String, onReady: (String, String) -> Unit, onError: (String) -> Unit) {
-        val id = LanguageIdentification.getClient()
-        val detectAndTranslate: (String) -> Unit = { detected ->
+        val identifier = LanguageIdentification.getClient()
+        val detect: (String) -> Unit = { detected ->
             val source = if (from == "auto") detected else from
-            if (source == "und" || source == to) {
-                onError("未识别到需要翻译的语言")
-            } else {
+            if (source == "und" || source == to) onError("未识别到需要翻译的语言")
+            else {
                 val sourceCode = TranslateLanguage.fromLanguageTag(source)
                 val targetCode = TranslateLanguage.fromLanguageTag(to)
-                if (sourceCode == null || targetCode == null) {
-                    onError("当前语言方向暂不支持")
-                } else {
-                    val options = TranslatorOptions.Builder().setSourceLanguage(sourceCode).setTargetLanguage(targetCode).build()
-                    val translator = Translation.getClient(options)
-                    translator.downloadModelIfNeeded(DownloadConditions.Builder().requireWifi().build())
+                if (sourceCode == null || targetCode == null) onError("当前语言方向暂不支持")
+                else {
+                    val translator = Translation.getClient(TranslatorOptions.Builder()
+                        .setSourceLanguage(sourceCode).setTargetLanguage(targetCode).build())
+                    // Do not require Wi-Fi: requiring it blocked first-time model downloads on mobile data.
+                    translator.downloadModelIfNeeded(DownloadConditions.Builder().build())
                         .addOnSuccessListener {
                             translator.translate(text)
-                                .addOnSuccessListener { result ->
-                                    onReady(source, result)
-                                    translator.close()
-                                }
-                                .addOnFailureListener { error ->
-                                    onError(error.message ?: "翻译失败")
-                                    translator.close()
-                                }
+                                .addOnSuccessListener { result -> onReady(source, result); translator.close() }
+                                .addOnFailureListener { error -> onError(error.message ?: "翻译失败"); translator.close() }
                         }
                         .addOnFailureListener { error ->
-                            onError("语言包下载失败，请检查网络或切换 Wi-Fi")
+                            onError("语言包下载失败：" + (error.message ?: "请检查网络"))
                             translator.close()
                             Logger.w("TNT translate model download failed: " + error.javaClass.simpleName)
                         }
                 }
             }
-            id.close()
         }
         if (from == "auto") {
-            id.identifyLanguage(text)
-                .addOnSuccessListener { code -> detectAndTranslate(code) }
-                .addOnFailureListener {
-                    id.close()
-                    onError("语言识别失败")
-                }
-        } else {
-            detectAndTranslate(from)
-        }
+            identifier.identifyLanguage(text)
+                .addOnSuccessListener { code -> identifier.close(); detect(code) }
+                .addOnFailureListener { error -> identifier.close(); onError("语言识别失败：" + (error.message ?: "未知错误")) }
+        } else { identifier.close(); detect(from) }
     }
 
     private fun extractMessageText(record: MsgRecord): String {
@@ -219,7 +207,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
             content.addView(from)
             content.addView(to)
             content.addView(TextView(context).apply {
-                text = "翻译使用 Google ML Kit 本地模型。首次下载语言包约 30 MB，下载后离线可用；消息内容不会发送到 TNT 云端。"
+                text = "翻译使用 Google ML Kit 本地模型。首次使用会自动下载所需语言包（允许移动网络）；下载完成后可离线翻译。消息内容不会发送到 TNT 云端。译文紧跟对应正文，每条消息只显示一条译文。"
                 textSize = 11f
                 setTextColor(0xFF718096.toInt())
                 setPadding(0, dp(context, 10), 0, 0)
