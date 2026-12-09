@@ -208,24 +208,29 @@ object TNTCloudPresence {
         main.post {
             if (activity.isFinishing || activity.isDestroyed || privacyDialogShowing) return@post
             privacyDialogShowing = true
-            android.app.AlertDialog.Builder(activity)
-                .setTitle("TNT 云端数据说明")
-                .setMessage("默认启用 QQ 使用情况统计。继续后，TNT 会上传当前 QQ 号、模块版本、随机设备标识和 QQ 前台在线心跳，用于展示使用人数及在线人数。不会上传聊天记录、好友、Cookie 或定位。你可以随时在 TNT 功能中心关闭同步并删除绑定。")
-                .setPositiveButton("继续并启用统计") { _, _ ->
-                    privacyDialogShowing = false
-                    config.edit().putBoolean(KEY_PRIVACY_NOTICE_SHOWN, true)
-                        .putBoolean(KEY_CONSENT, true)
-                        .putString(KEY_DEVICE, config.getStringOrDefault(KEY_DEVICE, "").ifBlank { UUID.randomUUID().toString() })
-                        .apply()
-                    refresh()
-                }
-                .setNegativeButton("关闭数据上传") { _, _ ->
-                    privacyDialogShowing = false
-                    config.edit().putBoolean(KEY_PRIVACY_NOTICE_SHOWN, true).putBoolean(KEY_CONSENT, false).apply()
-                }
-                .setOnDismissListener { privacyDialogShowing = false }
-                .setCancelable(false)
-                .show()
+            try {
+                android.app.AlertDialog.Builder(activity)
+                    .setTitle("TNT 云端数据说明")
+                    .setMessage("默认启用 QQ 使用情况统计。继续后，TNT 会上传当前 QQ 号、模块版本、随机设备标识和 QQ 前台在线心跳，用于展示使用人数及在线人数。不会上传聊天记录、好友、Cookie 或定位。你可以随时在 TNT 功能中心关闭同步并删除绑定。")
+                    .setPositiveButton("继续并启用统计") { _, _ ->
+                        privacyDialogShowing = false
+                        config.edit().putBoolean(KEY_PRIVACY_NOTICE_SHOWN, true)
+                            .putBoolean(KEY_CONSENT, true)
+                            .putString(KEY_DEVICE, config.getStringOrDefault(KEY_DEVICE, "").ifBlank { UUID.randomUUID().toString() })
+                            .apply()
+                        refresh()
+                    }
+                    .setNegativeButton("关闭数据上传") { _, _ ->
+                        privacyDialogShowing = false
+                        config.edit().putBoolean(KEY_PRIVACY_NOTICE_SHOWN, true).putBoolean(KEY_CONSENT, false).apply()
+                    }
+                    .setOnDismissListener { privacyDialogShowing = false }
+                    .setCancelable(false)
+                    .show()
+            } catch (failure: Throwable) {
+                privacyDialogShowing = false
+                android.util.Log.w("TNT-Cloud", "Cannot show privacy notice; skipped safely", failure)
+            }
         }
     }
 
