@@ -181,7 +181,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
     }
 
     private fun findMessageTextView(root: View): TextView? {
-        if (root is TextView && root.text?.isNotBlank() == true && root.tag !is String) return root
+        if (root is TextView && root.text?.isNotBlank() == true) return root
         if (root is ViewGroup) {
             for (i in 0 until root.childCount) {
                 val found = findMessageTextView(root.getChildAt(i))
