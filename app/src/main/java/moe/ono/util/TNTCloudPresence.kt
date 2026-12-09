@@ -49,6 +49,7 @@ object TNTCloudPresence {
     @Volatile private var checkingAnnouncement = false
     @Volatile private var lastAnnouncementCheckAt = 0L
     @Volatile private var foregroundActivity = WeakReference<Activity>(null)
+    @Volatile private var privacyDialogShowing = false
 
     private val heartbeat = object : Runnable {
         override fun run() {
@@ -88,7 +89,7 @@ object TNTCloudPresence {
                 override fun onActivityResumed(activity: Activity) {
                     foregroundActivity = WeakReference(activity)
                     ensurePrivacyChoice(activity)
-                    main.postDelayed({ checkAnnouncement(activity) }, 250L)
+                    main.postDelayed({ checkAnnouncement(activity) }, 800L)
                 }
                 override fun onActivityPaused(activity: Activity) {
                     if (foregroundActivity.get() === activity) foregroundActivity = WeakReference(null)
@@ -124,6 +125,10 @@ object TNTCloudPresence {
     @JvmStatic
     fun checkAnnouncement(activity: Activity) {
         val now = System.currentTimeMillis()
+        if (privacyDialogShowing) {
+            main.postDelayed({ checkAnnouncement(activity) }, 900L)
+            return
+        }
         if (checkingAnnouncement || now - lastAnnouncementCheckAt < 60_000L) return
         if (activity.isFinishing || activity.isDestroyed) return
         synchronized(this) {
@@ -182,13 +187,15 @@ object TNTCloudPresence {
     private fun ensurePrivacyChoice(activity: Activity) {
         val config = runCatching { ConfigManager.getDefaultConfig() }.getOrNull() ?: return
         if (config.containsKey(KEY_PRIVACY_NOTICE_SHOWN)) return
-        if (activity.isFinishing || activity.isDestroyed) return
+        if (activity.isFinishing || activity.isDestroyed || privacyDialogShowing) return
         main.post {
-            if (activity.isFinishing || activity.isDestroyed) return@post
+            if (activity.isFinishing || activity.isDestroyed || privacyDialogShowing) return@post
+            privacyDialogShowing = true
             MaterialAlertDialogBuilder(activity)
                 .setTitle("TNT 云端数据说明")
                 .setMessage("默认启用 QQ 使用情况统计。继续后，TNT 会上传当前 QQ 号、模块版本、随机设备标识和 QQ 前台在线心跳，用于展示使用人数及在线人数。不会上传聊天记录、好友、Cookie 或定位。你可以随时在 TNT 功能中心关闭同步并删除绑定。")
                 .setPositiveButton("继续并启用统计") { _, _ ->
+                    privacyDialogShowing = false
                     config.edit().putBoolean(KEY_PRIVACY_NOTICE_SHOWN, true)
                         .putBoolean(KEY_CONSENT, true)
                         .putString(KEY_DEVICE, config.getStringOrDefault(KEY_DEVICE, "").ifBlank { UUID.randomUUID().toString() })
@@ -196,8 +203,10 @@ object TNTCloudPresence {
                     refresh()
                 }
                 .setNegativeButton("关闭数据上传") { _, _ ->
+                    privacyDialogShowing = false
                     config.edit().putBoolean(KEY_PRIVACY_NOTICE_SHOWN, true).putBoolean(KEY_CONSENT, false).apply()
                 }
+                .setOnDismissListener { privacyDialogShowing = false }
                 .setCancelable(false)
                 .show()
         }
@@ -208,6 +217,10 @@ object TNTCloudPresence {
         val revision = "local-safety-notice-v1"
         if (prefs.getString("seen_revision", "") == revision) return
         main.post {
+            if (privacyDialogShowing) {
+                main.postDelayed({ showOfflineDisclaimer(activity) }, 900L)
+                return@post
+            }
             val target = foregroundActivity.get()?.takeUnless { it.isFinishing || it.isDestroyed }
                 ?: activity.takeUnless { it.isFinishing || it.isDestroyed } ?: return@post
             MaterialAlertDialogBuilder(target)
@@ -237,7 +250,6 @@ object TNTCloudPresence {
             textSize = 13f
             isChecked = oldConsent
         }
-        val bindCode = config.getStringOrDefault(KEY_BIND_CODE, "")
         val syncState = TextView(context).apply {
             val state = config.getStringOrDefault(KEY_SYNC_STATUS, "尚未同步")
             val last = config.getStringOrDefault(KEY_SYNC_TIME, "")
@@ -286,11 +298,6 @@ object TNTCloudPresence {
                 text = "开启后会自动登记当前 QQ 号，无需人工审核。QQ 前台每 60 秒发送一次心跳，超过 3 分钟无心跳视为离线。可随时取消上传并删除云端记录；不会上传聊天、好友、Cookie 或定位。"
                 textSize = 12f
                 setPadding(0, dp(context, 8), 0, 0)
-            })
-            if (bindCode.isNotBlank()) addView(TextView(context).apply {
-                text = "当前绑定审核码：" + bindCode
-                textSize = 13f
-                setPadding(0, dp(context, 10), 0, 0)
             })
         }
         val dialog = MaterialAlertDialogBuilder(context)
