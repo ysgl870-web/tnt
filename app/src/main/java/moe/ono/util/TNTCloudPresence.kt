@@ -315,6 +315,26 @@ object TNTCloudPresence {
     }
     @JvmStatic
     fun showSettingsDialog(context: Context) {
+        val activity = context as? Activity
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            android.util.Log.w("TNT-Cloud", "Cloud settings requires a live Activity context")
+            return
+        }
+        runCatching { showSettingsDialogInternal(activity) }
+            .onFailure { error ->
+                android.util.Log.e("TNT-Cloud", "Cannot open cloud settings", error)
+                main.post {
+                    runCatching {
+                        Toast.makeText(activity.applicationContext,
+                            "云端页面打开失败：" + (error.message ?: error.javaClass.simpleName),
+                            Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+    }
+
+    private fun showSettingsDialogInternal(context: Activity) {
+        if (context.isFinishing || context.isDestroyed) return
         val config = ConfigManager.getDefaultConfig()
         val oldConsent = isEnabled()
         val serverInput = EditText(context).apply {
