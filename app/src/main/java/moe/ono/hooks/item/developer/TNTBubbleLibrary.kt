@@ -44,7 +44,9 @@ class TNTBubbleSaver : BaseSwitchFunctionHookItem(), OnMenuBuilder {
 
     private fun saveCurrentBubble(aioMsgItem: Any) {
         val context = ContextUtils.getCurrentActivity() ?: return
-        val id = runCatching { QQBubbleRedirect.getItemId() }.getOrDefault("")
+        val id = runCatching { extractMessageBubbleId(aioMsgItem) }
+            .getOrNull()?.takeIf { it.isNotBlank() && it != "0" }
+            ?: runCatching { QQBubbleRedirect.getItemId() }.getOrDefault("")
         if (id.isBlank() || id == "0") {
             Toast.makeText(context, "当前没有可保存的重定向气泡，请先在 QQ 气泡商城应用一个气泡", Toast.LENGTH_LONG).show()
             return
@@ -63,6 +65,33 @@ class TNTBubbleSaver : BaseSwitchFunctionHookItem(), OnMenuBuilder {
                 Toast.makeText(context, "已保存到本地气泡库", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("取消", null).show()
+    }
+
+    private fun extractMessageBubbleId(aioMsgItem: Any): String {
+        val record = runCatching {
+            aioMsgItem.javaClass.methods.firstOrNull { it.parameterTypes.isEmpty() && it.name == "getMsgRecord" }?.invoke(aioMsgItem)
+        }.getOrNull() ?: return ""
+        val fields = generateSequence(record.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredFields.asSequence() }
+            .filter { it.name.contains("bubble", true) || it.name.contains("vas", true) }
+        for (field in fields) {
+            val value = runCatching { field.isAccessible = true; field.get(record) }.getOrNull() ?: continue
+            val id = when (value) {
+                is Number -> value.toLong().toString()
+                is String -> value
+                else -> runCatching {
+                    value.javaClass.methods.firstOrNull { it.parameterTypes.isEmpty() && (it.name.contains("id", true) || it.name.contains("item", true)) }?.invoke(value)?.toString()
+                }.getOrNull().orEmpty()
+            }
+            if (id.matches(Regex("[0-9]{1,12}"))) return id
+        }
+        val methods = record.javaClass.methods.filter { it.parameterTypes.isEmpty() && it.name.contains("bubble", true) }
+        for (method in methods) {
+            val value = runCatching { method.invoke(record) }.getOrNull() ?: continue
+            val id = value.toString()
+            if (id.matches(Regex("[0-9]{1,12}"))) return id
+        }
+        return ""
     }
 
     companion object { const val MENU_KEY = "tnt.bubble.save" }
