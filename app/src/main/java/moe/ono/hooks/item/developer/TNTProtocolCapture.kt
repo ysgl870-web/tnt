@@ -45,7 +45,7 @@ class TNTProtocolCaptureHook : BaseSwitchFunctionHookItem(), QQMessageViewListen
             runCatching {
                 val appClass = XposedHelpers.findClassIfExists("com.tencent.common.app.AppInterface", classLoader)
                 if (appClass != null) {
-                    appClass.declaredMethods.filter { method ->
+                    appClass.methods.filter { method ->
                         method.name == "sendToService" && method.parameterTypes.any { it == ToServiceMsg::class.java }
                     }.forEach { method ->
                         XposedBridge.hookMethod(method, object : XC_MethodHook() {
@@ -63,8 +63,24 @@ class TNTProtocolCaptureHook : BaseSwitchFunctionHookItem(), QQMessageViewListen
             }.onFailure { android.util.Log.e("TNTProtocolCapture", "AppInterface hook failed", it) }
 
             runCatching {
+                val companion = XposedHelpers.findClassIfExists("moe.ono.service.QQInterfaces\$Companion", classLoader)
+                companion?.declaredMethods?.filter { it.name == "sendBuffer" }?.forEach { method ->
+                    XposedBridge.hookMethod(method, object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            runCatching {
+                                val command = param.args.getOrNull(0) as? String ?: return
+                                val bytes = param.args.getOrNull(2) as? ByteArray ?: return
+                                TNTProtocolCapture.recordPacket("OUT/TNT", command, bytes)
+                            }
+                        }
+                    })
+                    hooked++
+                }
+            }.onFailure { android.util.Log.w("TNTProtocolCapture", "TNT sendBuffer fallback hook failed", it) }
+
+            runCatching {
                 val serviceClass = XposedHelpers.findClassIfExists("com.tencent.mobileqq.service.MobileQQServiceBase", classLoader)
-                serviceClass?.declaredMethods?.filter { method ->
+                serviceClass?.methods?.filter { method ->
                     method.parameterTypes.any { it == FromServiceMsg::class.java } &&
                         method.parameterTypes.any { it == ToServiceMsg::class.java }
                 }?.forEach { method ->
