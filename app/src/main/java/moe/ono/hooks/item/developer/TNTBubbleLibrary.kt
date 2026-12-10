@@ -117,51 +117,74 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         if (expectedSeq <= 0L) return true
         return runCatching {
             val root = org.json.JSONObject(json)
-            val seqA = root.optLong("4", 0L)
-            val seqB = root.optLong("5", 0L)
-            (seqA == 0L && seqB == 0L) || seqA == expectedSeq || seqB == expectedSeq
+            fun containsSeq(node: Any?, depth: Int): Boolean {
+                if (node == null || depth > 14) return false
+                if (node is org.json.JSONObject) {
+                    // QQ group pulls put 4/5 at the root; C2C/roam responses may nest them.
+                    if ((node.has("4") && node.optLong("4", Long.MIN_VALUE) == expectedSeq) ||
+                        (node.has("5") && node.optLong("5", Long.MIN_VALUE) == expectedSeq)) return true
+                    val keys = node.keys()
+                    while (keys.hasNext()) if (containsSeq(node.opt(keys.next()), depth + 1)) return true
+                } else if (node is org.json.JSONArray) {
+                    for (i in 0 until node.length()) if (containsSeq(node.opt(i), depth + 1)) return true
+                }
+                return false
+            }
+            val rootSeqA = root.optLong("4", 0L)
+            val rootSeqB = root.optLong("5", 0L)
+            (rootSeqA == 0L && rootSeqB == 0L && containsSeq(root, 0)) ||
+                rootSeqA == expectedSeq || rootSeqB == expectedSeq || containsSeq(root, 0)
         }.getOrDefault(false)
     }
+
     private fun extractBubbleIdFromJson(json: String): String {
         if (json.isBlank()) return ""
         return runCatching {
             val root = org.json.JSONObject(json)
-            val level6 = root.optJSONObject("6")
-            val level3 = level6?.optJSONObject("3")
-            val level1 = level3?.optJSONObject("1")
-            val level2 = level1?.opt("2")
-            val candidates = when (level2) {
-                is org.json.JSONArray -> (0 until level2.length()).mapNotNull { level2.optJSONObject(it) }
-                is org.json.JSONObject -> listOf(level2)
-                else -> emptyList()
-            }
-            val direct = candidates.firstNotNullOfOrNull { item ->
-                val id = item.optJSONObject("37")?.optLong("16", 0L) ?: 0L
-                id.takeIf { it > 0L }
-            }
-            if (direct != null) return@runCatching direct.toString()
 
-            // Some QQ builds wrap the response or serialize repeated protobuf fields as objects.
-            fun search(node: Any?, depth: Int): Long {
-                if (node == null || depth > 12) return 0L
+            fun numericId(value: Any?): Long {
+                val id = when (value) {
+                    is Number -> value.toLong()
+                    is String -> value.trim().toLongOrNull() ?: 0L
+                    else -> 0L
+                }
+                return id.takeIf { it > 0L && it <= 9_223_372_036_854_775_807L } ?: 0L
+            }
+
+            // Primary path from QQ's protobuf tree: 6 -> 3 -> 1 -> 2 -> element -> 37 -> 16.
+            val elements = root.optJSONObject("6")?.optJSONObject("3")
+                ?.optJSONObject("1")?.opt("2")
+            fun findField37(node: Any?, depth: Int): Long {
+                if (node == null || depth > 16) return 0L
                 if (node is org.json.JSONObject) {
-                    val field37 = node.optJSONObject("37")
-                    val id = field37?.optLong("16", 0L) ?: 0L
-                    if (id > 0L) return id
+                    val field37 = node.opt("37")
+                    if (field37 is org.json.JSONObject) {
+                        val id = numericId(field37.opt("16"))
+                        if (id > 0L) return id
+                    } else if (field37 is org.json.JSONArray) {
+                        for (i in 0 until field37.length()) {
+                            val item = field37.optJSONObject(i) ?: continue
+                            val id = numericId(item.opt("16"))
+                            if (id > 0L) return id
+                        }
+                    }
                     val keys = node.keys()
                     while (keys.hasNext()) {
-                        val found = search(node.opt(keys.next()), depth + 1)
+                        val found = findField37(node.opt(keys.next()), depth + 1)
                         if (found > 0L) return found
                     }
                 } else if (node is org.json.JSONArray) {
                     for (i in 0 until node.length()) {
-                        val found = search(node.opt(i), depth + 1)
+                        val found = findField37(node.opt(i), depth + 1)
                         if (found > 0L) return found
                     }
                 }
                 return 0L
             }
-            search(root, 0).takeIf { it > 0L }?.toString().orEmpty()
+
+            val fromElements = findField37(elements, 0)
+            val result = if (fromElements > 0L) fromElements else findField37(root, 0)
+            result.takeIf { it > 0L }?.toString().orEmpty()
         }.getOrDefault("")
     }
 
