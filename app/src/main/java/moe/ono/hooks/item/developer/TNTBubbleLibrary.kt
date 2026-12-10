@@ -386,7 +386,8 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                     val script = "(function(){var m=function(s){var e=document.querySelector(s);return e?(e.content||e.src||''):'';};return JSON.stringify({title:document.title||m('meta[property=\"og:title\"]'),image:m('meta[property=\"og:image\"]')||m('meta[name=\"twitter:image\"]')||(document.querySelector('img')||{}).src||''});})()"
                     evaluateJavascript(script) { raw ->
                         runCatching {
-                            val value = org.json.JSONObject(raw?.trim('"')?.replace("\\"", """) ?: return@runCatching)
+                            val decoded = org.json.JSONTokener(raw ?: "null").nextValue() as? String ?: return@runCatching
+                            val value = org.json.JSONObject(decoded)
                             val title = value.optString("title").trim()
                             val image = value.optString("image").trim()
                             if (title.isNotBlank() && title != "QQ") row.put("name", title.take(60))
