@@ -3,10 +3,12 @@ package moe.ono.hooks.item.developer
 import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Color
+import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -22,6 +24,9 @@ import moe.ono.hooks.item.chat.QQBubbleRedirect
 import moe.ono.util.ContextUtils
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 
 @HookItem(
     path = "抓取区/重定向气泡保存",
@@ -41,6 +46,7 @@ class TNTBubbleSaver : BaseSwitchFunctionHookItem() {
 
 object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     private val messageViews = WeakHashMap<View, MsgRecord>()
+    private val imageLoader = Executors.newSingleThreadExecutor()
 
     override fun onViewUpdateAfter(msgItemView: View, msgRecord: Any) {
         val record = msgRecord as? MsgRecord ?: return
@@ -342,6 +348,33 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 setTextColor(Color.WHITE)
                 setPadding(0, 10, 0, 6)
             })
+            val imageUrl = row.optString("imageUrl")
+            if (imageUrl.startsWith("http")) {
+                val image = ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    background = GradientDrawable().apply {
+                        cornerRadius = 12f
+                        setColor(0x33202A3A)
+                    }
+                }
+                addView(image, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (context.resources.displayMetrics.density * 116).toInt()
+                ).apply { bottomMargin = 10 })
+                imageLoader.execute {
+                    runCatching {
+                        val connection = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 6000
+                            readTimeout = 8000
+                            setRequestProperty("User-Agent", "Mozilla/5.0 TNT-Android")
+                        }
+                        val bitmap = try {
+                            connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                        } finally { connection.disconnect() }
+                        if (bitmap != null) image.post { if (image.isAttachedToWindow) image.setImageBitmap(bitmap) }
+                    }
+                }
+            }
             addView(TextView(context).apply {
                 text = "气泡 ID  ·  $id"
                 textSize = 13f
