@@ -21,7 +21,7 @@ import org.json.JSONObject
 
 @HookItem(
     path = "抓取区/重定向气泡保存",
-    description = "在消息长按菜单保存当前 ONO/TNT 重定向气泡；悬浮窗中可查看、命名、应用和删除本地收藏。需要先启用「聊天与消息/气泡重定向」。"
+    description = "在抓取区控件探测器中选中消息控件并保存对应气泡；悬浮窗中可查看、命名、应用和删除本地收藏。需要先拉取该消息并启用气泡重定向。"
 )
 class TNTBubbleSaver : BaseSwitchFunctionHookItem() {
     override fun entry(classLoader: ClassLoader) = Unit
@@ -44,9 +44,14 @@ object TNTBubbleLibrary {
             }.getOrNull()
             current = current?.parent as? View
         }
-        val id = record?.let { extractBubbleId(it) }.orEmpty()
-            .takeIf { it.isNotBlank() && it != "0" }
-            ?: runCatching { QQBubbleRedirect.getItemId() }.getOrDefault("")
+        // QQMessageFetcher stores the exact pulled MsgRecord. Its serialized protobuf tree
+        // contains the bubble id at 6 -> 3 -> 1 -> 2 -> [0] -> 37 -> 16.
+        val pulledRecord = runCatching { moe.ono.config.CacheConfig.getMsgRecord() }.getOrNull()
+        val id = record?.let { extractBubbleId(it) }
+            ?.takeIf { it.isNotBlank() && it != "0" }
+            ?: pulledRecord?.let { extractBubbleId(it) }
+                ?.takeIf { it.isNotBlank() && it != "0" }
+            .orEmpty()
         if (id.isBlank() || id == "0") {
             Toast.makeText(context, "没有读取到当前消息的气泡 ID。请在聊天消息气泡内部点选控件，并确认已启用气泡重定向。", Toast.LENGTH_LONG).show()
             return
@@ -66,6 +71,43 @@ object TNTBubbleLibrary {
     }
 
     private fun extractBubbleId(record: Any): String {
+        // Prefer the observed QQNT response path from the user's pulled packet.
+        val serialized = runCatching { record.toString() }.getOrDefault("")
+        runCatching {
+            val root = org.json.JSONObject(serialized)
+            val id = root.optJSONObject("6")
+                ?.optJSONObject("3")
+                ?.optJSONObject("1")
+                ?.optJSONArray("2")
+                ?.optJSONObject(0)
+                ?.optJSONObject("37")
+                ?.optLong("16", 0L) ?: 0L
+            if (id > 0L) return id.toString()
+        }
+        // Also handle Gson/JSON-like MsgRecord serializers and wrappers.
+        runCatching {
+            val root = org.json.JSONObject(serialized)
+            fun find(node: Any?): String {
+                if (node is org.json.JSONObject) {
+                    val direct = node.optJSONObject("37")?.optLong("16", 0L) ?: 0L
+                    if (direct > 0L) return direct.toString()
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val found = find(node.opt(keys.next()))
+                        if (found.isNotBlank()) return found
+                    }
+                } else if (node is org.json.JSONArray) {
+                    for (i in 0 until node.length()) {
+                        val found = find(node.opt(i))
+                        if (found.isNotBlank()) return found
+                    }
+                }
+                return ""
+            }
+            val found = find(root)
+            if (found.isNotBlank()) return found
+        }
+
         val fields = generateSequence(record.javaClass as Class<*>?) { it.superclass }
             .flatMap { it.declaredFields.asSequence() }
             .filter { it.name.contains("bubble", true) || it.name.contains("vas", true) }
