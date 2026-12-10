@@ -14,15 +14,11 @@ import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
-import com.google.mlkit.nl.translate.Translation
-import com.google.mlkit.nl.translate.Translator
-import com.google.mlkit.nl.translate.TranslatorOptions
 import com.tencent.qqnt.kernel.nativeinterface.MsgRecord
 import moe.ono.config.ConfigManager
 import moe.ono.hooks._base.BaseSwitchFunctionHookItem
 import moe.ono.hooks._core.annotation.HookItem
 import moe.ono.hooks.base.api.QQMessageViewListener
-import moe.ono.util.Logger
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
