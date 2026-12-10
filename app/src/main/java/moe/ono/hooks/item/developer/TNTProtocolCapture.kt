@@ -165,8 +165,8 @@ private object ArkMessageListener : QQMessageViewListener.OnChatViewUpdateListen
 object TNTProtocolCapture {
     private const val KEY = "tnt.protocol.capture.v2"
     private const val KEY_LAST_PULL = "tnt.last.pulled.proto.json"
-    private const val MAX_RECORDS = 60
-    private const val MAX_BYTES = 24 * 1024
+    private const val MAX_RECORDS = 30
+    private const val MAX_BYTES = 16 * 1024
 
     @Synchronized
     fun recordPacket(direction: String, command: String, payload: ByteArray) {
@@ -202,7 +202,7 @@ object TNTProtocolCapture {
             .put("size", payload.size)
             .put("truncated", payload.size > MAX_BYTES)
             .put("hex", safeBytes.joinToString("") { "%02X".format(it) })
-            .put("decoded", decoded.take(160 * 1024)))
+            .put("decoded", decoded.take(32 * 1024)))
         while (rows.length() > MAX_RECORDS) rows.remove(0)
         ConfigManager.getDefaultConfig().edit().putString(KEY, rows.toString()).apply()
     }
