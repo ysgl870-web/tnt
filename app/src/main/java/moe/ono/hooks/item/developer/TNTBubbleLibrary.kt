@@ -47,8 +47,14 @@ object TNTBubbleLibrary {
         // QQMessageFetcher stores the exact pulled MsgRecord. Its serialized protobuf tree
         // contains the bubble id at 6 -> 3 -> 1 -> 2 -> [0] -> 37 -> 16.
         val pulledRecord = runCatching { moe.ono.config.CacheConfig.getMsgRecord() }.getOrNull()
-        val id = record?.let { extractBubbleId(it) }
-            ?.takeIf { it.isNotBlank() && it != "0" }
+        val pulledJson = runCatching {
+            moe.ono.config.ConfigManager.getDefaultConfig()
+                .getStringOrDefault("tnt.last.pulled.proto.json", "")
+        }.getOrDefault("")
+        val id = extractBubbleIdFromJson(pulledJson)
+            .takeIf { it.isNotBlank() && it != "0" }
+            ?: record?.let { extractBubbleId(it) }
+                ?.takeIf { it.isNotBlank() && it != "0" }
             ?: pulledRecord?.let { extractBubbleId(it) }
                 ?.takeIf { it.isNotBlank() && it != "0" }
             .orEmpty()
@@ -68,6 +74,21 @@ object TNTBubbleLibrary {
                 Toast.makeText(context, "已保存，可在悬浮窗「气泡重定向」中查看和使用", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("取消", null).show()
+    }
+
+    private fun extractBubbleIdFromJson(json: String): String {
+        if (json.isBlank()) return ""
+        return runCatching {
+            val root = org.json.JSONObject(json)
+            val id = root.optJSONObject("6")
+                ?.optJSONObject("3")
+                ?.optJSONObject("1")
+                ?.optJSONArray("2")
+                ?.optJSONObject(0)
+                ?.optJSONObject("37")
+                ?.optLong("16", 0L) ?: 0L
+            if (id > 0L) id.toString() else ""
+        }.getOrDefault("")
     }
 
     private fun extractBubbleId(record: Any): String {
