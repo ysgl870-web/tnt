@@ -64,54 +64,57 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 ?.invoke(record) as? Number)?.toLong() ?: 0L
         }.getOrDefault(0L)
     }
-    /** Save the bubble associated with the currently selected message control in the inspector. */
+    private data class PendingSave(val seq: Long, val context: java.lang.ref.WeakReference<Context>)
+    @Volatile private var pendingSave: PendingSave? = null
+
+    /** Save directly from the selected live message; pull its protobuf automatically if needed. */
     fun saveFromMessageView(context: Context, selected: View) {
-        val selectedRecord = findMessageRecord(selected)
+        val record = findMessageRecord(selected)
             ?: runCatching { moe.ono.config.CacheConfig.getMsgRecord() }.getOrNull()
-        var current: View? = selected
-        var record: Any? = null
-        var depth = 0
-        while (current != null && depth++ < 12 && record == null) {
-            record = runCatching {
-                current!!.javaClass.methods.firstOrNull {
-                    it.parameterTypes.isEmpty() && it.name == "getMsgRecord"
-                }?.invoke(current)
-            }.getOrNull()
-            current = current?.parent as? View
-        }
-        // QQMessageFetcher stores the exact pulled MsgRecord. Its serialized protobuf tree
-        // contains the bubble id at 6 -> 3 -> 1 -> 2 -> [0] -> 37 -> 16.
-        val pulledJson = runCatching {
-            moe.ono.config.ConfigManager.getDefaultConfig()
-                .getStringOrDefault("tnt.last.pulled.proto.json", "")
-        }.getOrDefault("")
-        val expectedSeq = readLong(selectedRecord, "getMsgSeq")
-        val responseMatches = responseMatchesMessage(pulledJson, expectedSeq)
-        val id = (if (responseMatches) extractBubbleIdFromJson(pulledJson) else "")
-            .takeIf { it.isNotBlank() && it != "0" }
-            ?: record?.let { extractBubbleId(it) }
-                ?.takeIf { it.isNotBlank() && it != "0" }
-            ?: selectedRecord?.let { extractBubbleId(it) }
-                ?.takeIf { it.isNotBlank() && it != "0" }
-            .orEmpty()
-        if (id.isBlank() || id == "0") {
-            Toast.makeText(context, "没有读取到这条消息的气泡 ID。请先对当前消息点击「拉取」，等待拉取完成后再保存；不要使用其他消息的拉取结果。", Toast.LENGTH_LONG).show()
+        if (record == null) {
+            Toast.makeText(context, "无法关联当前消息记录，请在消息气泡内部重新点选控件", Toast.LENGTH_LONG).show()
             return
         }
-        val name = EditText(context).apply {
-            hint = "给这个气泡起个名字"; setSingleLine(true); setText("气泡 $id")
+        val immediateId = extractBubbleId(record).takeIf { it.isNotBlank() && it != "0" }
+        if (immediateId != null) {
+            add(context, immediateId, "气泡 $immediateId")
+            Toast.makeText(context, "已自动保存气泡 ID：$immediateId，可在悬浮窗气泡重定向中查看", Toast.LENGTH_LONG).show()
+            return
         }
-        AlertDialog.Builder(context)
-            .setTitle("保存本消息气泡")
-            .setMessage("识别到当前消息使用的气泡 ID：$id")
-            .setView(name)
-            .setPositiveButton("保存到气泡库") { _, _ ->
-                add(context, id, name.text.toString().trim().ifBlank { "气泡 $id" }.take(40))
-                Toast.makeText(context, "已保存，可在悬浮窗「气泡重定向」中查看和使用", Toast.LENGTH_SHORT).show()
+        val seq = readLong(record, "getMsgSeq")
+        if (seq <= 0L) {
+            Toast.makeText(context, "当前消息缺少有效序号，无法安全拉取气泡数据", Toast.LENGTH_LONG).show()
+            return
+        }
+        pendingSave = PendingSave(seq, java.lang.ref.WeakReference(context.applicationContext))
+        runCatching {
+            when (readLong(record, "getChatType").toInt()) {
+                moe.ono.bridge.ntapi.ChatTypeConstants.GROUP -> QQMessageFetcher.pullGroupMsg(record as MsgRecord)
+                moe.ono.bridge.ntapi.ChatTypeConstants.C2C -> QQMessageFetcher.pullC2CMsg(record as MsgRecord)
+                else -> throw IllegalStateException("暂不支持此聊天类型的自动拉取")
             }
-            .setNegativeButton("取消", null).show()
+        }.onFailure {
+            pendingSave = null
+            Toast.makeText(context, "自动拉取失败：${it.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
+        }.onSuccess {
+            Toast.makeText(context, "已自动拉取当前消息，正在识别气泡并保存…", Toast.LENGTH_SHORT).show()
+        }
     }
 
+    /** Called by the protocol response hook after a PbGet* response is decoded. */
+    fun onPulledMessage(json: String) {
+        val pending = pendingSave ?: return
+        if (!responseMatchesMessage(json, pending.seq)) return
+        val id = extractBubbleIdFromJson(json)
+        if (id.isBlank() || id == "0") {
+            pendingSave = null
+            pending.context.get()?.let { Toast.makeText(it, "已收到当前消息，但其中没有可识别的气泡 ID", Toast.LENGTH_LONG).show() }
+            return
+        }
+        add(pending.context.get() ?: ContextUtils.getApplicationContext(), id, "气泡 $id")
+        pendingSave = null
+        pending.context.get()?.let { Toast.makeText(it, "已自动保存气泡 ID：$id，可在悬浮窗气泡重定向中查看", Toast.LENGTH_LONG).show() }
+    }
     private fun responseMatchesMessage(json: String, expectedSeq: Long): Boolean {
         if (json.isBlank()) return false
         if (expectedSeq <= 0L) return true
@@ -182,8 +185,35 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 return 0L
             }
 
-            val fromElements = findField37(elements, 0)
-            val result = if (fromElements > 0L) fromElements else findField37(root, 0)
+            // PB element variant: element 9 -> field 1 is the bubble/item id in the supplied sample.
+            fun findElementNineId(node: Any?, depth: Int): Long {
+                if (node == null || depth > 16) return 0L
+                if (node is org.json.JSONArray) {
+                    for (i in 0 until node.length()) {
+                        val item = node.optJSONObject(i) ?: continue
+                        val nine = item.optJSONObject("9")
+                        val id = numericId(nine?.opt("1"))
+                        if (id > 0L) return id
+                    }
+                } else if (node is org.json.JSONObject) {
+                    val nine = node.optJSONObject("9")
+                    val id = numericId(nine?.opt("1"))
+                    if (id > 0L) return id
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val found = findElementNineId(node.opt(keys.next()), depth + 1)
+                        if (found > 0L) return found
+                    }
+                }
+                return 0L
+            }
+            val fromElements37 = findField37(elements, 0)
+            val fromElements9 = findElementNineId(elements, 0)
+            val result = when {
+                fromElements37 > 0L -> fromElements37
+                fromElements9 > 0L -> fromElements9
+                else -> findField37(root, 0)
+            }
             result.takeIf { it > 0L }?.toString().orEmpty()
         }.getOrDefault("")
     }
