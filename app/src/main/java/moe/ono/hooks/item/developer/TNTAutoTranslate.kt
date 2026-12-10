@@ -81,7 +81,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
         translate(sourceText, from, to,
             onReady = { detected, result ->
                 if (row.parent === parent && sourceView.parent === parent &&
-                    sourceView.text?.toString()?.trim() == sourceText) {
+                    stillMatches(sourceView, sourceText)) {
                     label.text = "✦ TNT 翻译 · ${languageName(detected)} → ${languageName(to)}"
                     translated.text = result; cancel.visibility = View.VISIBLE
                 }
@@ -92,6 +92,12 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
                     label.text = "✦ TNT 翻译 · 翻译失败"; translated.text = message
                 }
             })
+    }
+
+    private fun stillMatches(view: TextView, source: String): Boolean {
+        val actual = normalizeText(view.text?.toString().orEmpty())
+        val expected = normalizeText(source)
+        return actual == expected || actual.contains(expected) || expected.contains(actual)
     }
 
     private fun findMessageTextView(root: View, source: String): TextView? {
