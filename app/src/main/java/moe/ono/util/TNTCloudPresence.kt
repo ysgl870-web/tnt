@@ -561,16 +561,16 @@ object TNTCloudPresence {
     private fun getJson(endpoint: String): JSONObject {
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 5000
-            readTimeout = 5000
-            instanceFollowRedirects = false
+            connectTimeout = 10000
+            readTimeout = 12000
+            instanceFollowRedirects = true
             setRequestProperty("Accept", "application/json")
         }
         return try {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            if (code !in 200..299) throw IOException("HTTP " + code)
+            if (code !in 200..299) throw IOException("HTTP " + code + " · " + text.take(180))
             JSONObject(text)
         } finally {
             connection.disconnect()
@@ -595,7 +595,7 @@ object TNTCloudPresence {
             val text = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val result = JSONObject(text)
             if (code !in 200..299 || !result.optBoolean("ok", false)) {
-                throw IOException(result.optString("error").ifBlank { "HTTP " + code })
+                throw IOException(result.optString("error").ifBlank { "HTTP " + code } + if (text.isNotBlank()) " · " + text.take(160) else "")
             }
             result
         } finally {
