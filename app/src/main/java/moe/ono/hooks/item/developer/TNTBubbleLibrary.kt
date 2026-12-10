@@ -64,7 +64,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 ?.invoke(record) as? Number)?.toLong() ?: 0L
         }.getOrDefault(0L)
     }
-    private data class PendingSave(val seq: Long, val context: java.lang.ref.WeakReference<Context>)
+    private data class PendingSave(val seq: Long, val context: Context)
     @Volatile private var pendingSave: PendingSave? = null
 
     /** Save directly from the selected live message; pull its protobuf automatically if needed. */
@@ -86,7 +86,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             Toast.makeText(context, "当前消息缺少有效序号，无法安全拉取气泡数据", Toast.LENGTH_LONG).show()
             return
         }
-        pendingSave = PendingSave(seq, java.lang.ref.WeakReference(context.applicationContext))
+        pendingSave = PendingSave(seq, context.applicationContext)
         runCatching {
             when (readLong(record, "getChatType").toInt()) {
                 moe.ono.bridge.ntapi.ChatTypeConstants.GROUP -> QQMessageFetcher.pullGroupMsg(record as MsgRecord)
@@ -108,12 +108,12 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         val id = extractBubbleIdFromJson(json)
         if (id.isBlank() || id == "0") {
             pendingSave = null
-            pending.context.get()?.let { Toast.makeText(it, "已收到当前消息，但其中没有可识别的气泡 ID", Toast.LENGTH_LONG).show() }
+            Toast.makeText(pending.context, "已收到当前消息，但其中没有可识别的气泡 ID", Toast.LENGTH_LONG).show()
             return
         }
-        add(pending.context.get() ?: ContextUtils.getApplicationContext(), id, "气泡 $id")
+        add(pending.context, id, "气泡 $id")
         pendingSave = null
-        pending.context.get()?.let { Toast.makeText(it, "已自动保存气泡 ID：$id，可在悬浮窗气泡重定向中查看", Toast.LENGTH_LONG).show() }
+        Toast.makeText(pending.context, "已自动保存气泡 ID：$id，可在悬浮窗气泡重定向中查看", Toast.LENGTH_LONG).show()
     }
     private fun responseMatchesMessage(json: String, expectedSeq: Long): Boolean {
         if (json.isBlank()) return false
