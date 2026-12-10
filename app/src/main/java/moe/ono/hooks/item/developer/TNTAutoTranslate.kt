@@ -132,7 +132,9 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
             try {
                 val detected = if (from == "auto") detectLanguage(text) else from
                 if (detected == to) {
-                    onError("源语言与目标语言相同，无需翻译")
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        onError("源语言与目标语言相同，无需翻译")
+                    }
                     return@execute
                 }
                 val result = runCatching { requestGoogleTranslate(text, detected, to) }
