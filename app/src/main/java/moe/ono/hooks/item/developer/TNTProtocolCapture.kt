@@ -99,7 +99,10 @@ class TNTProtocolCaptureHook : BaseSwitchFunctionHookItem() {
                 }
             }.onFailure { android.util.Log.e("TNTProtocolCapture", "response hook failed", it) }
             runCatching {
-                QQMessageViewListener.addMessageViewUpdateListener(ArkMessageListener, ArkMessageListener)
+                QQMessageViewListener.addMessageViewUpdateListener(
+                    moe.ono.hooks._core.factory.HookItemFactory.getItem(TNTProtocolCaptureHook::class.java),
+                    ArkMessageListener
+                )
             }
             android.util.Log.i("TNTProtocolCapture", "native protocol hooks installed: $hooked")
             if (hooked == 0) installed.set(false)
@@ -254,7 +257,7 @@ object TNTProtocolCapture {
                 }
             }
         }
-        chunks.joinToString("\n---\n").take(64_000)
+        return chunks.joinToString("\n---\n").take(64_000)
     }
 
     private fun read(): JSONArray = runCatching {
