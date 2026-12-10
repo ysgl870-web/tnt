@@ -10,6 +10,8 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import com.tencent.qqnt.kernel.nativeinterface.MsgRecord
 import moe.ono.hooks.base.api.QQMessageViewListener
 import java.util.WeakHashMap
@@ -345,6 +347,13 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 textSize = 13f
                 setTextColor(0xFFDCEBFF.toInt())
             })
+            addView(TextView(context).apply {
+                text = "查看官方气泡详情与图片  ↗"
+                textSize = 13f
+                setTextColor(0xFF9BD8FF.toInt())
+                setPadding(0, 14, 0, 2)
+                setOnClickListener { openOfficialDetail(context, row) }
+            })
         }
         AlertDialog.Builder(context).setTitle("气泡详情").setView(preview)
             .setPositiveButton("应用此气泡") { _, _ ->
@@ -357,6 +366,59 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             }
             .setNeutralButton("删除收藏") { _, _ -> remove(id); Toast.makeText(context, "已删除", Toast.LENGTH_SHORT).show() }
             .setNegativeButton("关闭", null).show()
+    }
+
+    private fun openOfficialDetail(context: Context, row: JSONObject) {
+        val id = row.optString("id")
+        if (id.isBlank() || id == "0") return
+        val url = "https://club.vip.qq.com/openKuikly/vas_gxh_dress_detail" +
+            "?open_kuikly_info=%7B%22bundle_name%22%3A%22vas_gxh_dress_detail%22%7D" +
+            "&qqmc_config=vas_kuikly_config&page_name=vas_gxh_dress_detail&from=share" +
+            "&kr_turbo_display=2_2143287&app_id=2&item_id=$id&bottom_nav_bar_immersive=1"
+        val web = WebView(context).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, loadedUrl: String) {
+                    super.onPageFinished(view, loadedUrl)
+                    // QQ's Kuikly page is dynamic; collect the title and image URL when
+                    // exposed as document metadata, while keeping the live page visible.
+                    val script = "(function(){var m=function(s){var e=document.querySelector(s);return e?(e.content||e.src||''):'';};return JSON.stringify({title:document.title||m('meta[property=\"og:title\"]'),image:m('meta[property=\"og:image\"]')||m('meta[name=\"twitter:image\"]')||(document.querySelector('img')||{}).src||''});})()"
+                    evaluateJavascript(script) { raw ->
+                        runCatching {
+                            val value = org.json.JSONObject(raw?.trim('"')?.replace("\\"", """) ?: return@runCatching)
+                            val title = value.optString("title").trim()
+                            val image = value.optString("image").trim()
+                            if (title.isNotBlank() && title != "QQ") row.put("name", title.take(60))
+                            if (image.startsWith("http")) row.put("imageUrl", image)
+                            row.put("detailUrl", url)
+                            val rows = read()
+                            for (i in 0 until rows.length()) {
+                                val item = rows.optJSONObject(i) ?: continue
+                                if (item.optString("id") == id) {
+                                    item.put("name", row.optString("name"))
+                                    item.put("imageUrl", row.optString("imageUrl"))
+                                    item.put("detailUrl", url)
+                                }
+                            }
+                            ConfigManager.getDefaultConfig().edit().putString(KEY, rows.toString()).apply()
+                        }
+                    }
+                }
+            }
+            loadUrl(url)
+        }
+        val width = (context.resources.displayMetrics.widthPixels * 0.92f).toInt()
+        val height = (context.resources.displayMetrics.heightPixels * 0.72f).toInt()
+        AlertDialog.Builder(context).setTitle("官方气泡详情 · $id")
+            .setView(web, width, height)
+            .setPositiveButton("完成", null)
+            .setNegativeButton("复制详情链接") { _, _ ->
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("QQ 气泡详情", url))
+                Toast.makeText(context, "已复制官方详情链接", Toast.LENGTH_SHORT).show()
+            }
+            .show()
     }
 
     private fun remove(id: String) {
