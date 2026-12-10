@@ -117,7 +117,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
     }
 
     private fun normalizeText(value: String): String =
-        value.replace('\\u00A0', ' ').replace(Regex("\\s+"), "").trim()
+        value.replace('\u00A0', ' ').replace(Regex("\\s+"), "").trim()
 
     /**
      * Network translation replaces the ML Kit first-run model download. It runs off the
@@ -151,9 +151,9 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
 
     private fun detectLanguage(text: String): String {
         val sample = text.take(800)
-        val japanese = sample.count { it in '\\u3040'..'\\u30FF' }
-        val chinese = sample.count { it in '\\u4E00'..'\\u9FFF' }
-        val korean = sample.count { it in '\\uAC00'..'\\uD7AF' }
+        val japanese = sample.count { it in '\u3040'..'\u30FF' }
+        val chinese = sample.count { it in '\u4E00'..'\u9FFF' }
+        val korean = sample.count { it in '\uAC00'..'\uD7AF' }
         if (japanese > 0 && japanese >= chinese / 2) return "ja"
         if (korean > 0) return "ko"
         if (chinese > 0) return "zh"
