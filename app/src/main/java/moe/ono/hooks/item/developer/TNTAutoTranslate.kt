@@ -14,9 +14,6 @@ import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
-import com.google.mlkit.common.model.DownloadConditions
-import com.google.mlkit.nl.languageid.LanguageIdentification
-import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
@@ -26,11 +23,15 @@ import moe.ono.hooks._base.BaseSwitchFunctionHookItem
 import moe.ono.hooks._core.annotation.HookItem
 import moe.ono.hooks.base.api.QQMessageViewListener
 import moe.ono.util.Logger
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 @HookItem(
     path = "抓取区/自动翻译",
-    description = "自动识别聊天消息语言，在原文下方显示带标识的译文；支持手动设置语言方向和逐条取消。使用 Google ML Kit 本地模型，首次使用需下载语言包。"
+    description = "自动识别聊天消息语言，在原文下方显示译文；支持语言方向和逐条取消。使用在线翻译接口，无需下载本地语言包。"
 )
 class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnChatViewUpdateListener {
     override fun entry(classLoader: ClassLoader) {
@@ -43,7 +44,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
         val sourceText = extractMessageText(record).trim()
         if (sourceText.length !in 2..2400 || sourceText.none { it.isLetter() }) return
         if (sourceText.startsWith("[") && sourceText.endsWith("]")) return
-        val sourceView = findExactMessageTextView(msgItemView, sourceText) ?: return
+        val sourceView = findMessageTextView(msgItemView, sourceText) ?: return
         val cfg = ConfigManager.getDefaultConfig()
         val from = cfg.getStringOrDefault(KEY_FROM, "auto")
         val to = cfg.getStringOrDefault(KEY_TO, "zh")
@@ -65,7 +66,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
             }
         }
         val label = TextView(msgItemView.context).apply {
-            text = "✦ TNT 翻译 · 正在识别"; textSize = 10f
+            text = "✦ TNT 翻译 · 正在翻译"; textSize = 10f
             setTextColor(0xFF438FD8.toInt()); setPadding(0, 0, 0, dp(msgItemView, 3))
         }
         val translated = TextView(msgItemView.context).apply {
@@ -96,53 +97,112 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
             })
     }
 
-    private fun findExactMessageTextView(root: View, source: String): TextView? {
-        val matches = ArrayList<TextView>()
+    private fun findMessageTextView(root: View, source: String): TextView? {
+        val normalized = normalizeText(source)
+        val candidates = ArrayList<Pair<TextView, Int>>()
         fun visit(view: View) {
-            if (view is TextView && view !is EditText && view.text?.toString()?.trim() == source) matches.add(view)
+            if (view is TextView && view !is EditText) {
+                val value = normalizeText(view.text?.toString().orEmpty())
+                if (value.isNotBlank()) {
+                    val score = when {
+                        value == normalized -> 10000 + value.length
+                        value.contains(normalized) -> 8000 - (value.length - normalized.length)
+                        normalized.contains(value) && value.length >= 4 -> 5000 + value.length
+                        else -> 0
+                    }
+                    if (score > 0) candidates.add(view to score)
+                }
+            }
             if (view is ViewGroup) for (i in 0 until view.childCount) visit(view.getChildAt(i))
         }
         visit(root)
-        return matches.maxByOrNull { candidate ->
-            var depth = 0; var parent = candidate.parent
-            while (parent is View) { depth++; parent = parent.parent }
-            depth
-        }
+        return candidates.maxByOrNull { it.second }?.first
     }
 
+    private fun normalizeText(value: String): String =
+        value.replace('\\u00A0', ' ').replace(Regex("\\s+"), "").trim()
+
+    /**
+     * Network translation replaces the ML Kit first-run model download. It runs off the
+     * main thread, uses Google Translate's lightweight web endpoint, then MyMemory as fallback.
+     */
     private fun translate(text: String, from: String, to: String, onReady: (String, String) -> Unit, onError: (String) -> Unit) {
-        val identifier = LanguageIdentification.getClient()
-        val detect: (String) -> Unit = { detected ->
-            val source = if (from == "auto") detected else from
-            if (source == "und" || source == to) onError("未识别到需要翻译的语言")
-            else {
-                val sourceCode = TranslateLanguage.fromLanguageTag(source)
-                val targetCode = TranslateLanguage.fromLanguageTag(to)
-                if (sourceCode == null || targetCode == null) onError("当前语言方向暂不支持")
-                else {
-                    val translator = Translation.getClient(TranslatorOptions.Builder()
-                        .setSourceLanguage(sourceCode).setTargetLanguage(targetCode).build())
-                    // Do not require Wi-Fi: requiring it blocked first-time model downloads on mobile data.
-                    translator.downloadModelIfNeeded(DownloadConditions.Builder().build())
-                        .addOnSuccessListener {
-                            translator.translate(text)
-                                .addOnSuccessListener { result -> onReady(source, result); translator.close() }
-                                .addOnFailureListener { error -> onError(error.message ?: "翻译失败"); translator.close() }
-                        }
-                        .addOnFailureListener { error ->
-                            onError("语言包下载失败：" + (error.message ?: "请检查网络"))
-                            translator.close()
-                            Logger.w("TNT translate model download failed: " + error.javaClass.simpleName)
-                        }
+        translatorExecutor.execute {
+            try {
+                val detected = if (from == "auto") detectLanguage(text) else from
+                if (detected == to) {
+                    onError("源语言与目标语言相同，无需翻译")
+                    return@execute
+                }
+                val result = runCatching { requestGoogleTranslate(text, detected, to) }
+                    .getOrElse {
+                        runCatching { requestMyMemory(text, detected, to) }
+                            .getOrElse { fallback -> throw IOException("翻译服务暂不可用：${fallback.message ?: it.message}") }
+                    }
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    onReady(detected, result)
+                }
+            } catch (error: Throwable) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    onError(error.message ?: "翻译失败，请检查网络后重试")
                 }
             }
         }
-        if (from == "auto") {
-            identifier.identifyLanguage(text)
-                .addOnSuccessListener { code -> identifier.close(); detect(code) }
-                .addOnFailureListener { error -> identifier.close(); onError("语言识别失败：" + (error.message ?: "未知错误")) }
-        } else { identifier.close(); detect(from) }
     }
+
+    private fun detectLanguage(text: String): String {
+        val sample = text.take(800)
+        val japanese = sample.count { it in '\\u3040'..'\\u30FF' }
+        val chinese = sample.count { it in '\\u4E00'..'\\u9FFF' }
+        val korean = sample.count { it in '\\uAC00'..'\\uD7AF' }
+        if (japanese > 0 && japanese >= chinese / 2) return "ja"
+        if (korean > 0) return "ko"
+        if (chinese > 0) return "zh"
+        val latin = sample.count { it in 'A'..'Z' || it in 'a'..'z' }
+        if (latin > 0) return "en"
+        return "auto"
+    }
+
+    private fun requestGoogleTranslate(text: String, from: String, to: String): String {
+        val url = URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=${enc(from)}&tl=${enc(to)}&dt=t&q=${enc(text)}")
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"; connectTimeout = 7000; readTimeout = 10000
+            setRequestProperty("User-Agent", "Mozilla/5.0 TNT-Android")
+            setRequestProperty("Accept", "application/json")
+        }
+        return try {
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                .bufferedReader(Charsets.UTF_8).use { it.readText() }
+            if (code !in 200..299) throw IOException("Google HTTP $code")
+            val root = org.json.JSONArray(body)
+            val chunks = root.optJSONArray(0) ?: throw IOException("翻译响应格式无效")
+            buildString {
+                for (i in 0 until chunks.length()) {
+                    val chunk = chunks.optJSONArray(i) ?: continue
+                    append(chunk.optString(0))
+                }
+            }.trim().ifBlank { throw IOException("翻译结果为空") }
+        } finally { connection.disconnect() }
+    }
+
+    private fun requestMyMemory(text: String, from: String, to: String): String {
+        val url = URL("https://api.mymemory.translated.net/get?q=${enc(text.take(450))}&langpair=${enc("$from|$to")}")
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"; connectTimeout = 7000; readTimeout = 10000
+            setRequestProperty("User-Agent", "TNT-Android")
+        }
+        return try {
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                .bufferedReader(Charsets.UTF_8).use { it.readText() }
+            if (code !in 200..299) throw IOException("备用翻译 HTTP $code")
+            val result = org.json.JSONObject(body).optJSONObject("responseData")?.optString("translatedText").orEmpty()
+            result.takeIf { it.isNotBlank() } ?: throw IOException("备用翻译没有返回译文")
+        } finally { connection.disconnect() }
+    }
+
+    private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     private fun extractMessageText(record: MsgRecord): String {
         val parts = ArrayList<String>()
@@ -181,6 +241,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
 
     companion object {
         private val cancelledKeys = ConcurrentHashMap.newKeySet<String>()
+        private val translatorExecutor = Executors.newFixedThreadPool(2)
         private const val KEY_FROM = "tnt.translate.from"
         private const val KEY_TO = "tnt.translate.to"
         private val langCodes = listOf("auto", "en", "zh", "ja", "ko", "fr", "de", "es", "ru", "th", "vi", "id")
@@ -208,7 +269,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
             content.addView(from)
             content.addView(to)
             content.addView(TextView(context).apply {
-                text = "翻译使用 Google ML Kit 本地模型。首次使用会自动下载所需语言包（允许移动网络）；下载完成后可离线翻译。消息内容不会发送到 TNT 云端。译文紧跟对应正文，每条消息只显示一条译文。"
+                text = "翻译改为在线接口：优先 Google Translate，失败后自动切换 MyMemory。无需下载语言包；翻译文本会发送给翻译服务商处理，不经过 TNT 云端。请确保 QQ 可访问互联网。译文紧跟对应正文，每条消息只显示一条译文。"
                 textSize = 11f
                 setTextColor(0xFF718096.toInt())
                 setPadding(0, dp(context, 10), 0, 0)
@@ -224,7 +285,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
         }
 
         private fun languageName(code: String): String = langNames[code] ?: code
-        private fun isDark(view: View): Boolean = true
+        private fun isDark(view: View): Boolean = (view.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
         private fun dp(view: View, n: Int) = (n * view.resources.displayMetrics.density + .5f).toInt()
         private fun dp(context: Context, n: Int) = (n * context.resources.displayMetrics.density + .5f).toInt()
     }
