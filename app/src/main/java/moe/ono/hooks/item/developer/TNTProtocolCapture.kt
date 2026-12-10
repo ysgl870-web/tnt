@@ -33,79 +33,89 @@ import java.util.concurrent.atomic.AtomicBoolean
     description = "监听 QQ 原生请求与响应，并从消息结构中提取 Ark 数据；本地保存，可复制 PB HEX/JSON。"
 )
 class TNTProtocolCaptureHook : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnChatViewUpdateListener {
-    override fun entry(classLoader: ClassLoader) {
-        if (!installed.compareAndSet(false, true)) return
-        var hooked = 0
-        runCatching {
-            val appClass = XposedHelpers.findClassIfExists("com.tencent.common.app.AppInterface", classLoader)
-            if (appClass != null) {
-                appClass.declaredMethods.filter { method ->
-                    method.name == "sendToService" && method.parameterTypes.any { it == ToServiceMsg::class.java }
-                }.forEach { method ->
+    override fun entry(classLoader: ClassLoader) = installCaptureHooks(classLoader)
+
+    companion object {
+        private val installed = AtomicBoolean(false)
+
+        @JvmStatic
+        fun installCaptureHooks(classLoader: ClassLoader) {
+            if (!installed.compareAndSet(false, true)) return
+            var hooked = 0
+            runCatching {
+                val appClass = XposedHelpers.findClassIfExists("com.tencent.common.app.AppInterface", classLoader)
+                if (appClass != null) {
+                    appClass.declaredMethods.filter { method ->
+                        method.name == "sendToService" && method.parameterTypes.any { it == ToServiceMsg::class.java }
+                    }.forEach { method ->
+                        XposedBridge.hookMethod(method, object : XC_MethodHook() {
+                            override fun beforeHookedMethod(param: MethodHookParam) {
+                                runCatching {
+                                    val msg = param.args.firstOrNull { it is ToServiceMsg } as? ToServiceMsg ?: return
+                                    val bytes = readBytes(msg)
+                                    if (bytes.isNotEmpty()) TNTProtocolCapture.recordPacket("OUT", readCommand(msg), bytes)
+                                }
+                            }
+                        })
+                        hooked++
+                    }
+                }
+            }.onFailure { android.util.Log.e("TNTProtocolCapture", "AppInterface hook failed", it) }
+
+            runCatching {
+                val serviceClass = XposedHelpers.findClassIfExists("com.tencent.mobileqq.service.MobileQQServiceBase", classLoader)
+                serviceClass?.declaredMethods?.filter { method ->
+                    method.parameterTypes.any { it == FromServiceMsg::class.java } &&
+                        method.parameterTypes.any { it == ToServiceMsg::class.java }
+                }?.forEach { method ->
                     XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
+                        override fun afterHookedMethod(param: MethodHookParam) {
                             runCatching {
-                                val msg = param.args.firstOrNull { it is ToServiceMsg } as? ToServiceMsg ?: return
-                                val cmd = readCommand(msg)
-                                val bytes = readBytes(msg)
-                                if (bytes.isNotEmpty()) TNTProtocolCapture.recordPacket("OUT", cmd, bytes)
+                                val from = param.args.firstOrNull { it is FromServiceMsg } as? FromServiceMsg ?: return
+                                val to = param.args.firstOrNull { it is ToServiceMsg } as? ToServiceMsg
+                                val cmd = to?.let { readCommand(it) } ?: "QQ_RESPONSE"
+                                val bytes = readBytes(from)
+                                if (bytes.isNotEmpty()) {
+                                    recordResponse(cmd, bytes)
+                                }
                             }
                         }
                     })
                     hooked++
                 }
+            }.onFailure { android.util.Log.e("TNTProtocolCapture", "response hook failed", it) }
+            runCatching {
+                QQMessageViewListener.addMessageViewUpdateListener(ArkMessageListener, ArkMessageListener)
             }
-        }.onFailure { android.util.Log.e("TNTProtocolCapture", "AppInterface hook failed", it) }
+            android.util.Log.i("TNTProtocolCapture", "native protocol hooks installed: $hooked")
+            if (hooked == 0) installed.set(false)
+        }
 
-        runCatching {
-            val serviceClass = XposedHelpers.findClassIfExists("com.tencent.mobileqq.service.MobileQQServiceBase", classLoader)
-            serviceClass?.declaredMethods?.filter { method ->
-                method.parameterTypes.any { it == FromServiceMsg::class.java } &&
-                    method.parameterTypes.any { it == ToServiceMsg::class.java }
-            }?.forEach { method ->
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        runCatching {
-                            val from = param.args.firstOrNull { it is FromServiceMsg } as? FromServiceMsg ?: return
-                            val to = param.args.firstOrNull { it is ToServiceMsg } as? ToServiceMsg
-                            val cmd = to?.let { readCommand(it) }
-                                ?: readString(from, setOf("getServiceCmd", "getCmd", "getServiceName"))
-                                ?: "QQ_RESPONSE"
-                            val bytes = readBytes(from)
-                            if (bytes.isNotEmpty()) {
-                                TNTProtocolCapture.recordPacket("IN", cmd, bytes)
-                                if (cmd.contains("PbGetGroupMsg", true) || cmd.contains("PbGetOneDayRoamMsg", true)) {
-                                    TNTProtocolCapture.storePulledMessage(bytes)
-                                }
-                            }
-                        }
-                    }
-                })
-                hooked++
+        private fun readCommand(message: Any): String {
+            message.javaClass.methods.firstOrNull {
+                it.parameterTypes.isEmpty() && it.name in setOf("getServiceCmd", "getCmd", "getServiceName")
+            }?.let { method -> runCatching { method.invoke(message)?.toString() }.getOrNull()?.let { if (it.isNotBlank()) return it } }
+            return "QQ_REQUEST"
+        }
+
+        private fun readBytes(target: Any): ByteArray {
+            target.javaClass.methods.firstOrNull {
+                it.parameterTypes.isEmpty() && (it.name == "getWupBuffer" || it.name == "getBuffer")
+            }?.let { method -> runCatching { method.invoke(target) as? ByteArray }.getOrNull()?.let { return it } }
+            generateSequence(target.javaClass as Class<*>?) { it.superclass }.forEach { type ->
+                type.declaredFields.firstOrNull { it.name.contains("wupBuffer", true) || it.name == "buffer" }?.let { field ->
+                    runCatching { field.isAccessible = true; field.get(target) as? ByteArray }.getOrNull()?.let { return it }
+                }
             }
-        }.onFailure { android.util.Log.e("TNTProtocolCapture", "response hook failed", it) }
+            return byteArrayOf()
+        }
 
-        QQMessageViewListener.addMessageViewUpdateListener(this, this)
-        android.util.Log.i("TNTProtocolCapture", "native protocol hooks installed: $hooked")
-        if (hooked == 0) installed.set(false)
-    }
-
-    override fun onViewUpdateAfter(msgItemView: View, msgRecord: Any) {
-        if (!isEnabled) return
-        runCatching {
-            val elements = msgRecord.javaClass.methods.firstOrNull {
-                it.parameterTypes.isEmpty() && it.name == "getElements"
-            }?.invoke(msgRecord) as? Iterable<*> ?: return
-            elements.forEach { element ->
-                if (element == null) return@forEach
-                val className = element.javaClass.name
-                val arkLike = className.contains("Ark", true) ||
-                    element.javaClass.methods.any { it.name.contains("Ark", true) }
-                if (!arkLike) return@forEach
-                val payload = TNTProtocolCapture.extractArkPayload(element)
-                if (payload.isNotBlank()) TNTProtocolCapture.recordStructured("ARK", "MsgRecord/$className", payload)
+        private fun recordResponse(command: String, bytes: ByteArray) {
+            TNTProtocolCapture.recordPacket("IN", command, bytes)
+            if (command.contains("PbGetGroupMsg", true) || command.contains("PbGetOneDayRoamMsg", true)) {
+                TNTProtocolCapture.storePulledMessage(bytes)
             }
-        }.onFailure { android.util.Log.w("TNTProtocolCapture", "Ark extraction failed", it) }
+        }
     }
 
     private fun readCommand(message: Any): String =
@@ -144,6 +154,24 @@ class TNTProtocolCaptureViewer : BaseClickableFunctionHookItem() {
     override fun onClick(context: Context) = TNTProtocolCapture.show(context)
 }
 
+private object ArkMessageListener : QQMessageViewListener.OnChatViewUpdateListener {
+    override fun onViewUpdateAfter(msgItemView: View, msgRecord: Any) {
+        runCatching {
+            val elements = msgRecord.javaClass.methods.firstOrNull {
+                it.parameterTypes.isEmpty() && it.name == "getElements"
+            }?.invoke(msgRecord) as? Iterable<*> ?: return
+            elements.forEach { element ->
+                if (element == null) return@forEach
+                val className = element.javaClass.name
+                if (!className.contains("Ark", true) &&
+                    element.javaClass.methods.none { it.name.contains("Ark", true) }) return@forEach
+                val payload = TNTProtocolCapture.extractArkPayload(element)
+                if (payload.isNotBlank()) TNTProtocolCapture.recordStructured("ARK", "MsgRecord/$className", payload)
+            }
+        }.onFailure { android.util.Log.w("TNTProtocolCapture", "Ark extraction failed", it) }
+    }
+}
+
 object TNTProtocolCapture {
     private const val KEY = "tnt.protocol.capture.v2"
     private const val KEY_LAST_PULL = "tnt.last.pulled.proto.json"
@@ -152,7 +180,7 @@ object TNTProtocolCapture {
 
     @Synchronized
     fun recordPacket(direction: String, command: String, payload: ByteArray) {
-        if (payload.isEmpty()) return
+        if (payload.isEmpty() || !isCaptureEnabled()) return
         val decoded = decodeWup(payload)
         record(direction, command, payload, decoded)
     }
@@ -169,6 +197,7 @@ object TNTProtocolCapture {
 
     @Synchronized
     fun recordStructured(kind: String, command: String, value: String) {
+        if (!isCaptureEnabled()) return
         val bytes = value.toByteArray(Charsets.UTF_8)
         record("DATA", "$kind/$command", bytes, value)
     }
@@ -187,6 +216,10 @@ object TNTProtocolCapture {
         while (rows.length() > MAX_RECORDS) rows.remove(0)
         ConfigManager.getDefaultConfig().edit().putString(KEY, rows.toString()).apply()
     }
+
+    private fun isCaptureEnabled(): Boolean = runCatching {
+        moe.ono.hooks._core.factory.HookItemFactory.getItem(TNTProtocolCaptureHook::class.java).isEnabled
+    }.getOrDefault(false)
 
     private fun decodeWup(bytes: ByteArray): String = runCatching {
         val proto = FunProtoData()
