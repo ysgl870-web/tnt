@@ -94,6 +94,13 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
             textSize = 13f
             setTextColor(if (isDark(msgItemView)) 0xFFE0E0E0.toInt() else 0xFF333333.toInt())
             setTextIsSelectable(true)
+            setHorizontallyScrolling(false)
+            includeFontPadding = false
+            maxLines = 30
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+                hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+            }
         }
         translationLine.addView(translated, LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
@@ -112,8 +119,21 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
             setOnClickListener { cancelledKeys.add(seq); (row.parent as? ViewGroup)?.removeView(row) }
         }
         row.addView(cancel)
+        // Match the original message view width rather than the whole row/container width.
+        // QQ bubbles are often wrap-content inside a wider message item; MATCH_PARENT here
+        // caused the translation to stretch far beyond the original bubble.
+        val initialWidth = sourceView.width.takeIf { it > 0 }
+            ?: sourceView.layoutParams?.width?.takeIf { it > 0 }
+            ?: ViewGroup.LayoutParams.WRAP_CONTENT
         parent.addView(row, (parent.indexOfChild(sourceView) + 1).coerceIn(0, parent.childCount),
-            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            ViewGroup.LayoutParams(initialWidth, ViewGroup.LayoutParams.WRAP_CONTENT))
+        sourceView.post {
+            if (row.parent === parent && sourceView.width > 0) {
+                row.layoutParams = row.layoutParams.apply { width = sourceView.width }
+                translated.maxWidth = (sourceView.width - dp(msgItemView, 30)).coerceAtLeast(dp(msgItemView, 72))
+                row.requestLayout()
+            }
+        }
         translate(sourceText, from, to,
             onReady = { detected, result ->
                 if (row.parent === parent && sourceView.parent === parent &&
