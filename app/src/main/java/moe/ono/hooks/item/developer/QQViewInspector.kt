@@ -1605,10 +1605,17 @@ private class InspectorOverlay private constructor(
             "◉  气泡重定向 · 已收藏 " + TNTBubbleLibrary.count() + " 个" to { TNTBubbleLibrary.show(activity) },
             colors = intArrayOf(0xFF168EBC.toInt(), 0xFF7656C9.toInt()))
 
-        addSection("LINK LAB  /  链接工具", "捕获记录、协议解析与跳转")
+        addSection("LINK LAB  /  链接与协议", "链接分类、协议包本地抓取与跳转")
         addRow("◈  链接分类记录" to { showLinkHistory() },
             "⇄  Scheme / URL 跳板" to { QQInspectorBridgeDialog.show(activity) },
             colors = intArrayOf(0xFF7357D8.toInt(), 0xFF236DBB.toInt()))
+        addRow("⌁  协议保存查看" to { TNTProtocolCapture.show(activity) },
+            "▤  协议抓取说明" to {
+                AlertDialog.Builder(activity).setTitle("协议抓取")
+                    .setMessage("开启「抓取区 / 协议抓取」后，TNT 会在本机记录 QQ 发出的请求命令和 Protobuf 原始数据。记录最多保留 100 条，可复制 HEX 或导出 JSON；数据不会上传。协议包可能包含聊天内容或账号标识，请勿随意分享。")
+                    .setPositiveButton("知道了", null).showInspectorStyled(activity)
+            },
+            colors = intArrayOf(0xFF168EBC.toInt(), 0xFF2763A7.toInt()))
 
         addSection("INTERFACE STATE  /  界面状态", "顶栏、底栏颜色透明度与悬浮面板同步")
         addRow("▤  顶栏 / 底栏控制" to { QQInterfaceStateDialog.show(activity) },
