@@ -41,7 +41,6 @@ class QQMessageFetcher : BaseSwitchFunctionHookItem(), OnMenuBuilder {
         // Observe the actual QQ response to PbGetGroupMsg / PbGetOneDayRoamMsg so the
         // bubble library can bind the returned protobuf to the message being pulled.
         TNTProtocolCaptureHook.installCaptureHooks(classLoader)
-        moe.ono.hooks.base.api.QQMessageViewListener.addMessageViewUpdateListener(TNTBubbleLibrary, TNTBubbleLibrary)
     }
 
     override fun onGetMenu(aioMsgItem: Any, targetType: String, param: MethodHookParam) {
