@@ -54,42 +54,78 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
             val child = parent.getChildAt(i)
             if (child.tag?.toString()?.startsWith("tnt.translate.row:") == true && child.tag != rowTag) parent.removeViewAt(i)
         }
+        // The QQ message remains the original text above. Render a subtle separator,
+        // then a compact "T" marker and the translated text underneath, matching the
+        // reference layout without wrapping the original message in another bubble.
         val row = LinearLayout(msgItemView.context).apply {
-            tag = rowTag; orientation = LinearLayout.VERTICAL
-            setPadding(dp(msgItemView, 8), dp(msgItemView, 5), dp(msgItemView, 8), dp(msgItemView, 5))
+            tag = rowTag
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(msgItemView, 5), 0, dp(msgItemView, 2))
+            background = null
+        }
+        val divider = View(msgItemView.context).apply {
+            setBackgroundColor(if (isDark(msgItemView)) 0x667A7A7A else 0x55777777)
+            alpha = 0.72f
+        }
+        row.addView(divider, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(msgItemView, 1)
+        ).apply { bottomMargin = dp(msgItemView, 6) })
+
+        val translationLine = LinearLayout(msgItemView.context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+        }
+        val tMark = TextView(msgItemView.context).apply {
+            text = "T"
+            textSize = 10f
+            gravity = Gravity.CENTER
+            setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+            setTextColor(if (isDark(msgItemView)) 0xFF8CCBFF.toInt() else 0xFF287CC2.toInt())
             background = GradientDrawable().apply {
-                cornerRadius = dp(msgItemView, 8).toFloat()
-                setColor(0x182F80ED); setStroke(dp(msgItemView, 1), 0x663F9AE5)
+                shape = GradientDrawable.OVAL
+                setColor(if (isDark(msgItemView)) 0x332F9AE5 else 0x222F80ED)
+                setStroke(dp(msgItemView, 1), if (isDark(msgItemView)) 0xAA8CCBFF.toInt() else 0x88287CC2.toInt())
             }
         }
-        val label = TextView(msgItemView.context).apply {
-            text = "✦ TNT 翻译 · 正在翻译"; textSize = 10f
-            setTextColor(0xFF438FD8.toInt()); setPadding(0, 0, 0, dp(msgItemView, 3))
-        }
+        translationLine.addView(tMark, LinearLayout.LayoutParams(dp(msgItemView, 18), dp(msgItemView, 18)).apply {
+            rightMargin = dp(msgItemView, 6); topMargin = dp(msgItemView, 1)
+        })
         val translated = TextView(msgItemView.context).apply {
-            textSize = 13f; setTextColor(if (isDark(msgItemView)) Color.WHITE else 0xFF25364A.toInt())
+            textSize = 13f
+            setTextColor(if (isDark(msgItemView)) 0xFFE0E0E0.toInt() else 0xFF333333.toInt())
             setTextIsSelectable(true)
         }
+        translationLine.addView(translated, LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+        ))
+        val label = TextView(msgItemView.context).apply {
+            text = "正在翻译"
+            textSize = 9f
+            setTextColor(if (isDark(msgItemView)) 0xFF8A9AAA.toInt() else 0xFF888888.toInt())
+            setPadding(dp(msgItemView, 5), dp(msgItemView, 2), 0, 0)
+        }
+        row.addView(translationLine)
+        row.addView(label)
         val cancel = TextView(msgItemView.context).apply {
             text = "取消本条翻译"; visibility = View.GONE; textSize = 10f
-            setTextColor(0xFF438FD8.toInt()); setPadding(0, dp(msgItemView, 4), 0, 0)
+            setTextColor(0xFF438FD8.toInt()); setPadding(dp(msgItemView, 24), dp(msgItemView, 4), 0, 0)
             setOnClickListener { cancelledKeys.add(seq); (row.parent as? ViewGroup)?.removeView(row) }
         }
-        row.addView(label); row.addView(translated); row.addView(cancel)
+        row.addView(cancel)
         parent.addView(row, (parent.indexOfChild(sourceView) + 1).coerceIn(0, parent.childCount),
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         translate(sourceText, from, to,
             onReady = { detected, result ->
                 if (row.parent === parent && sourceView.parent === parent &&
                     stillMatches(sourceView, sourceText)) {
-                    label.text = "✦ TNT 翻译 · ${languageName(detected)} → ${languageName(to)}"
+                    label.text = "${languageName(detected)} → ${languageName(to)}"
                     translated.text = result; cancel.visibility = View.VISIBLE
                 }
             },
             onError = { message ->
                 if (row.parent === parent && sourceView.parent === parent &&
                     sourceView.text?.toString()?.trim() == sourceText) {
-                    label.text = "✦ TNT 翻译 · 翻译失败"; translated.text = message
+                    label.text = "翻译失败"; translated.text = message
                 }
             })
     }
