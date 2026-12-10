@@ -17,6 +17,7 @@ import com.lxj.xpopup.core.BottomPopupView
 import com.lxj.xpopup.util.XPopupUtils
 import moe.ono.R
 import moe.ono.config.CacheConfig
+import moe.ono.config.ConfigManager
 import moe.ono.hooks.base.util.Toasts
 import moe.ono.ui.CommonContextWrapper
 import moe.ono.ui.view.JsonViewer
@@ -147,6 +148,12 @@ class QQMessageFetcherResultDialog(context: Context) : BottomPopupView(context) 
             newPop.maxHeight((XPopupUtils.getScreenHeight(context) * .90f).toInt())
             newPop.popupHeight((XPopupUtils.getScreenHeight(context) * .90f).toInt())
             Companion.content = content
+            // Keep the latest pulled protobuf JSON for message-specific metadata lookup.
+            runCatching {
+                ConfigManager.getDefaultConfig().edit()
+                    .putString("tnt.last.pulled.proto.json", content.toString())
+                    .apply()
+            }
 
 
             ActionReporter.reportVisitor(
