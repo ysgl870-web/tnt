@@ -30,7 +30,7 @@ import java.util.concurrent.Executors
 
 @HookItem(
     path = "抓取区/重定向气泡保存",
-    description = "在抓取区控件探测器中选中消息控件并保存对应气泡；悬浮窗中可查看、命名、应用和删除本地收藏。需要先拉取该消息并启用气泡重定向。"
+    description = "在抓取区控件探测器中选中消息控件即可自动拉取并保存对应气泡；悬浮窗中可查看、命名、应用和删除本地收藏。"
 )
 class TNTBubbleSaver : BaseSwitchFunctionHookItem() {
     override fun entry(classLoader: ClassLoader) {
@@ -314,7 +314,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         val rows = read()
         if (rows.length() == 0) {
             AlertDialog.Builder(context).setTitle("本地气泡收藏")
-                .setMessage("还没有收藏气泡。请先启用「聊天与消息/气泡重定向」，拉取一条带气泡的消息，再在 TNT 控件探测器中选中该消息并点击「保存本消息气泡」。")
+                .setMessage("还没有收藏气泡。请在 TNT 控件探测器中选中一条带气泡的消息并点击「保存本消息气泡」，TNT 会自动拉取当前消息并识别、收藏气泡 ID。")
                 .setPositiveButton("知道了", null).show()
             return
         }
