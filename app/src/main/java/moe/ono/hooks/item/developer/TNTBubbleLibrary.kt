@@ -237,8 +237,11 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             val root = org.json.JSONObject(serialized)
             fun find(node: Any?): String {
                 if (node is org.json.JSONObject) {
-                    val direct = node.optJSONObject("37")?.optLong("16", 0L) ?: 0L
-                    if (direct > 0L) return direct.toString()
+                    val direct37 = node.optJSONObject("37")?.optLong("16", 0L) ?: 0L
+                    if (direct37 > 0L) return direct37.toString()
+                    // Alternate element encoding seen in pb elem: element 9 -> field 1.
+                    val direct9 = node.optJSONObject("9")?.optLong("1", 0L) ?: 0L
+                    if (direct9 > 0L) return direct9.toString()
                     val keys = node.keys()
                     while (keys.hasNext()) {
                         val found = find(node.opt(keys.next()))
