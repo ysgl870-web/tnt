@@ -178,8 +178,6 @@ configurations.configureEach { exclude(group = "androidx.appcompat", module = "a
 
 dependencies {
     // Fast on-device language detection and offline translation; no message text leaves QQ.
-    implementation("com.google.mlkit:language-id:17.0.6")
-    implementation("com.google.mlkit:translate:17.0.3")
     implementation(libs.core.ktx)
     implementation(libs.appcompat)
     implementation(libs.material)
