@@ -24,7 +24,10 @@ import org.json.JSONObject
     description = "在抓取区控件探测器中选中消息控件并保存对应气泡；悬浮窗中可查看、命名、应用和删除本地收藏。需要先拉取该消息并启用气泡重定向。"
 )
 class TNTBubbleSaver : BaseSwitchFunctionHookItem() {
-    override fun entry(classLoader: ClassLoader) = Unit
+    override fun entry(classLoader: ClassLoader) {
+        // Install the lightweight QQ response observer even if the optional protocol recorder is off.
+        TNTProtocolCaptureHook.installCaptureHooks(classLoader)
+    }
 
 
     companion object { const val MENU_KEY = "tnt.bubble.save" }
@@ -80,14 +83,42 @@ object TNTBubbleLibrary {
         if (json.isBlank()) return ""
         return runCatching {
             val root = org.json.JSONObject(json)
-            val id = root.optJSONObject("6")
-                ?.optJSONObject("3")
-                ?.optJSONObject("1")
-                ?.optJSONArray("2")
-                ?.optJSONObject(0)
-                ?.optJSONObject("37")
-                ?.optLong("16", 0L) ?: 0L
-            if (id > 0L) id.toString() else ""
+            val level6 = root.optJSONObject("6")
+            val level3 = level6?.optJSONObject("3")
+            val level1 = level3?.optJSONObject("1")
+            val level2 = level1?.opt("2")
+            val candidates = when (level2) {
+                is org.json.JSONArray -> (0 until level2.length()).mapNotNull { level2.optJSONObject(it) }
+                is org.json.JSONObject -> listOf(level2)
+                else -> emptyList()
+            }
+            val direct = candidates.firstNotNullOfOrNull { item ->
+                val id = item.optJSONObject("37")?.optLong("16", 0L) ?: 0L
+                id.takeIf { it > 0L }
+            }
+            if (direct != null) return@runCatching direct.toString()
+
+            // Some QQ builds wrap the response or serialize repeated protobuf fields as objects.
+            fun search(node: Any?, depth: Int): Long {
+                if (node == null || depth > 12) return 0L
+                if (node is org.json.JSONObject) {
+                    val field37 = node.optJSONObject("37")
+                    val id = field37?.optLong("16", 0L) ?: 0L
+                    if (id > 0L) return id
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val found = search(node.opt(keys.next()), depth + 1)
+                        if (found > 0L) return found
+                    }
+                } else if (node is org.json.JSONArray) {
+                    for (i in 0 until node.length()) {
+                        val found = search(node.opt(i), depth + 1)
+                        if (found > 0L) return found
+                    }
+                }
+                return 0L
+            }
+            search(root, 0).takeIf { it > 0L }?.toString().orEmpty()
         }.getOrDefault("")
     }
 
@@ -176,7 +207,7 @@ object TNTBubbleLibrary {
         val rows = read()
         if (rows.length() == 0) {
             AlertDialog.Builder(context).setTitle("本地气泡收藏")
-                .setMessage("还没有收藏气泡。请先启用「聊天与消息/气泡重定向」，在 QQ 气泡商城应用气泡后长按一条消息，选择「保存重定向气泡」。")
+                .setMessage("还没有收藏气泡。请先启用「聊天与消息/气泡重定向」，拉取一条带气泡的消息，再在 TNT 控件探测器中选中该消息并点击「保存本消息气泡」。")
                 .setPositiveButton("知道了", null).show()
             return
         }
