@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 @HookItem(
     path = "抓取区/协议抓取",
-    description = "在本机记录 QQ 发出的协议请求（命令、时间、Protobuf 原始数据）；仅本地保存，最多保留 100 条。"
+    description = "在本机记录 QQ 发出的协议请求（命令、时间、Protobuf 原始数据）；仅本地保存，最多保留 30 条。"
 )
 class TNTProtocolCaptureHook : BaseSwitchFunctionHookItem() {
     override fun entry(classLoader: ClassLoader) {
@@ -71,8 +71,8 @@ class TNTProtocolCaptureViewer : BaseClickableFunctionHookItem() {
 
 object TNTProtocolCapture {
     private const val KEY = "tnt.protocol.capture.v1"
-    private const val MAX_RECORDS = 100
-    private const val MAX_BYTES = 48 * 1024
+    private const val MAX_RECORDS = 30
+    private const val MAX_BYTES = 12 * 1024
 
     @Synchronized
     fun record(command: String, payload: ByteArray) {
