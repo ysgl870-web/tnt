@@ -10,7 +10,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import com.tencent.common.app.AppInterface
 import com.tencent.qphone.base.remote.FromServiceMsg
 import com.tencent.qphone.base.remote.ToServiceMsg
 import de.robv.android.xposed.XC_MethodHook
@@ -25,14 +24,13 @@ import moe.ono.util.FunProtoData
 import moe.ono.util.FunProtoData.getUnpPackage
 import org.json.JSONArray
 import org.json.JSONObject
-import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 
 @HookItem(
     path = "抓取区/协议抓取",
     description = "监听 QQ 原生请求与响应，并从消息结构中提取 Ark 数据；本地保存，可复制 PB HEX/JSON。"
 )
-class TNTProtocolCaptureHook : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnChatViewUpdateListener {
+class TNTProtocolCaptureHook : BaseSwitchFunctionHookItem() {
     override fun entry(classLoader: ClassLoader) = installCaptureHooks(classLoader)
 
     companion object {
@@ -134,31 +132,7 @@ class TNTProtocolCaptureHook : BaseSwitchFunctionHookItem(), QQMessageViewListen
         }
     }
 
-    private fun readCommand(message: Any): String =
-        readString(message, setOf("getServiceCmd", "getCmd", "getServiceName"))
-            ?: "QQ_REQUEST"
 
-    private fun readString(target: Any, names: Set<String>): String? {
-        target.javaClass.methods.firstOrNull { it.parameterTypes.isEmpty() && it.name in names }
-            ?.let { method -> runCatching { method.invoke(target)?.toString() }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it } }
-        return null
-    }
-
-    private fun readBytes(target: Any): ByteArray {
-        target.javaClass.methods.firstOrNull {
-            it.parameterTypes.isEmpty() && (it.name == "getWupBuffer" || it.name == "getBuffer")
-        }?.let { method -> runCatching { method.invoke(target) as? ByteArray }.getOrNull()?.let { return it } }
-        generateSequence(target.javaClass as Class<*>?) { it.superclass }.forEach { type ->
-            type.declaredFields.firstOrNull { it.name.contains("wupBuffer", true) || it.name == "buffer" }?.let { field ->
-                runCatching { field.isAccessible = true; field.get(target) as? ByteArray }.getOrNull()?.let { return it }
-            }
-        }
-        return byteArrayOf()
-    }
-
-    companion object {
-        private val installed = AtomicBoolean(false)
-    }
 }
 
 @HookItem(
