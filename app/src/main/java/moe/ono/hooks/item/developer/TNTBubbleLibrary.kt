@@ -11,6 +11,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.tencent.qqnt.kernel.nativeinterface.MsgRecord
+import moe.ono.hooks.base.api.QQMessageViewListener
+import java.util.WeakHashMap
 import moe.ono.config.ConfigManager
 import moe.ono.hooks._base.BaseSwitchFunctionHookItem
 import moe.ono.hooks._core.annotation.HookItem
@@ -27,15 +29,44 @@ class TNTBubbleSaver : BaseSwitchFunctionHookItem() {
     override fun entry(classLoader: ClassLoader) {
         // Install the lightweight QQ response observer even if the optional protocol recorder is off.
         TNTProtocolCaptureHook.installCaptureHooks(classLoader)
+        QQMessageViewListener.addMessageViewUpdateListener(TNTBubbleLibrary, TNTBubbleLibrary)
     }
 
 
     companion object { const val MENU_KEY = "tnt.bubble.save" }
 }
 
-object TNTBubbleLibrary {
+object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
+    private val messageViews = WeakHashMap<View, MsgRecord>()
+
+    override fun onViewUpdateAfter(msgItemView: View, msgRecord: Any) {
+        val record = msgRecord as? MsgRecord ?: return
+        synchronized(messageViews) { messageViews[msgItemView] = record }
+    }
+
+    private fun findMessageRecord(view: View): MsgRecord? {
+        var current: View? = view
+        var depth = 0
+        synchronized(messageViews) {
+            while (current != null && depth++ < 16) {
+                messageViews[current]?.let { return it }
+                current = current?.parent as? View
+            }
+        }
+        return null
+    }
+
+    private fun readLong(record: Any?, getter: String): Long {
+        if (record == null) return 0L
+        return runCatching {
+            (record.javaClass.methods.firstOrNull { it.name == getter && it.parameterTypes.isEmpty() }
+                ?.invoke(record) as? Number)?.toLong() ?: 0L
+        }.getOrDefault(0L)
+    }
     /** Save the bubble associated with the currently selected message control in the inspector. */
     fun saveFromMessageView(context: Context, selected: View) {
+        val selectedRecord = findMessageRecord(selected)
+            ?: runCatching { moe.ono.config.CacheConfig.getMsgRecord() }.getOrNull()
         var current: View? = selected
         var record: Any? = null
         var depth = 0
@@ -49,20 +80,21 @@ object TNTBubbleLibrary {
         }
         // QQMessageFetcher stores the exact pulled MsgRecord. Its serialized protobuf tree
         // contains the bubble id at 6 -> 3 -> 1 -> 2 -> [0] -> 37 -> 16.
-        val pulledRecord = runCatching { moe.ono.config.CacheConfig.getMsgRecord() }.getOrNull()
         val pulledJson = runCatching {
             moe.ono.config.ConfigManager.getDefaultConfig()
                 .getStringOrDefault("tnt.last.pulled.proto.json", "")
         }.getOrDefault("")
-        val id = extractBubbleIdFromJson(pulledJson)
+        val expectedSeq = readLong(selectedRecord, "getMsgSeq")
+        val responseMatches = responseMatchesMessage(pulledJson, expectedSeq)
+        val id = (if (responseMatches) extractBubbleIdFromJson(pulledJson) else "")
             .takeIf { it.isNotBlank() && it != "0" }
             ?: record?.let { extractBubbleId(it) }
                 ?.takeIf { it.isNotBlank() && it != "0" }
-            ?: pulledRecord?.let { extractBubbleId(it) }
+            ?: selectedRecord?.let { extractBubbleId(it) }
                 ?.takeIf { it.isNotBlank() && it != "0" }
             .orEmpty()
         if (id.isBlank() || id == "0") {
-            Toast.makeText(context, "没有读取到当前消息的气泡 ID。请在聊天消息气泡内部点选控件，并确认已启用气泡重定向。", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "没有读取到这条消息的气泡 ID。请先对当前消息点击「拉取」，等待拉取完成后再保存；不要使用其他消息的拉取结果。", Toast.LENGTH_LONG).show()
             return
         }
         val name = EditText(context).apply {
@@ -79,6 +111,16 @@ object TNTBubbleLibrary {
             .setNegativeButton("取消", null).show()
     }
 
+    private fun responseMatchesMessage(json: String, expectedSeq: Long): Boolean {
+        if (json.isBlank()) return false
+        if (expectedSeq <= 0L) return true
+        return runCatching {
+            val root = org.json.JSONObject(json)
+            val seqA = root.optLong("4", 0L)
+            val seqB = root.optLong("5", 0L)
+            (seqA == 0L && seqB == 0L) || seqA == expectedSeq || seqB == expectedSeq
+        }.getOrDefault(false)
+    }
     private fun extractBubbleIdFromJson(json: String): String {
         if (json.isBlank()) return ""
         return runCatching {
