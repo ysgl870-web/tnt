@@ -37,7 +37,11 @@ class QQMessageFetcher : BaseSwitchFunctionHookItem(), OnMenuBuilder {
         }
     }
 
-    override fun entry(classLoader: ClassLoader) {}
+    override fun entry(classLoader: ClassLoader) {
+        // Observe the actual QQ response to PbGetGroupMsg / PbGetOneDayRoamMsg so the
+        // bubble library can bind the returned protobuf to the message being pulled.
+        TNTProtocolCaptureHook.installCaptureHooks(classLoader)
+    }
 
     override fun onGetMenu(aioMsgItem: Any, targetType: String, param: MethodHookParam) {
         if (!getItem(this.javaClass).isEnabled) {
