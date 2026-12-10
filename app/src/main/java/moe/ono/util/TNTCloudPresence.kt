@@ -583,7 +583,7 @@ object TNTCloudPresence {
             connectTimeout = 5000
             readTimeout = 5000
             doOutput = true
-            instanceFollowRedirects = false
+            instanceFollowRedirects = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "application/json")
             if (!token.isNullOrBlank()) setRequestProperty("Authorization", "Bearer " + token)
