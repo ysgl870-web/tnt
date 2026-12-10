@@ -29,7 +29,6 @@ class TNTBubbleSaver : BaseSwitchFunctionHookItem() {
     override fun entry(classLoader: ClassLoader) {
         // Install the lightweight QQ response observer even if the optional protocol recorder is off.
         TNTProtocolCaptureHook.installCaptureHooks(classLoader)
-        QQMessageViewListener.addMessageViewUpdateListener(TNTBubbleLibrary, TNTBubbleLibrary)
     }
 
 
