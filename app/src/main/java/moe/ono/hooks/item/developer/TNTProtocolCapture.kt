@@ -316,12 +316,36 @@ object TNTProtocolCapture {
             })
         }
         val scroll = ScrollView(context).apply { addView(body) }
+        val assistantPayload = toAssistantPayload(row)
         AlertDialog.Builder(context).setTitle("协议包详情").setView(scroll)
             .setPositiveButton("复制 HEX") { _, _ -> copy(context, "protobuf-hex", hex) }
-            .setNeutralButton(if (decoded.isNotBlank()) "复制 JSON" else "复制记录") { _, _ ->
-                copy(context, "protocol-json", if (decoded.isNotBlank()) decoded else row.toString(2))
+            .setNeutralButton(if (assistantPayload != null) "交给 QQ 协议助手" else if (decoded.isNotBlank()) "复制 JSON" else "复制记录") { _, _ ->
+                if (assistantPayload != null) {
+                    runCatching {
+                        moe.ono.creator.PacketHelperDialog.createView(null, context, assistantPayload)
+                    }.onFailure {
+                        Toast.makeText(context, "无法打开 QQ 协议助手：" + (it.message ?: "未知错误"), Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    copy(context, "protocol-json", if (decoded.isNotBlank()) decoded else row.toString(2))
+                }
             }
             .setNegativeButton("关闭", null).show()
+    }
+
+    private fun toAssistantPayload(row: JSONObject): String? {
+        val decoded = row.optString("decoded")
+        if (decoded.isBlank()) return null
+        return runCatching {
+            val root = JSONObject(decoded)
+            val elements = root.optJSONObject("6")?.optJSONObject("3")
+                ?.optJSONObject("1")?.opt("2")
+            when (elements) {
+                is JSONArray -> elements.toString()
+                is JSONObject -> JSONArray().put(elements).toString()
+                else -> if (row.optString("command").startsWith("ARK/") && root.has("app")) decoded else null
+            }
+        }.getOrNull()
     }
 
     private fun copy(context: Context, label: String, value: String) {
