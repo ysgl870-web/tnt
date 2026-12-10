@@ -185,6 +185,9 @@ object TNTProtocolCapture {
             ConfigManager.getDefaultConfig().edit()
                 .putString(KEY_LAST_PULL, json.take(512 * 1024))
                 .apply()
+            // Complete a pending save only when the response matches the selected message sequence.
+            runCatching { TNTBubbleLibrary.onPulledMessage(json) }
+                .onFailure { android.util.Log.w("TNTProtocolCapture", "automatic bubble save callback failed", it) }
         }
     }
 
