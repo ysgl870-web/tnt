@@ -410,8 +410,12 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         }
         val width = (context.resources.displayMetrics.widthPixels * 0.92f).toInt()
         val height = (context.resources.displayMetrics.heightPixels * 0.72f).toInt()
+        val webContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(web, LinearLayout.LayoutParams(width, height))
+        }
         AlertDialog.Builder(context).setTitle("官方气泡详情 · $id")
-            .setView(web, width, height)
+            .setView(webContainer)
             .setPositiveButton("完成", null)
             .setNegativeButton("复制详情链接") { _, _ ->
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
