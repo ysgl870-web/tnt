@@ -407,65 +407,108 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         .put("bubbles", read()).toString(2)
 
     private fun showImportAndCleanup(context: Context) {
+        AlertDialog.Builder(context).setTitle("气泡数据管理")
+            .setItems(arrayOf("从 JSON 备份导入", "上传气泡库到云端", "从云端下载并合并", "清理无效收藏和临时文件")) { _, which ->
+                when (which) {
+                    0 -> showImportDialog(context)
+                    1 -> confirmCloudUpload(context)
+                    2 -> confirmCloudDownload(context)
+                    3 -> cleanLocalBubbleGarbage(context)
+                }
+            }.setNegativeButton("关闭", null).show()
+    }
+
+    private fun showImportDialog(context: Context) {
         val input = EditText(context).apply {
             hint = "粘贴 TNT 气泡库导出的 JSON"
-            minLines = 4
-            maxLines = 10
+            minLines = 5
+            maxLines = 12
         }
-        AlertDialog.Builder(context).setTitle("气泡数据管理")
+        AlertDialog.Builder(context).setTitle("导入气泡 JSON")
+            .setMessage("只合并气泡 ID、名称和图片地址；不会覆盖已有收藏。")
             .setView(input)
-            .setPositiveButton("导入 JSON") { _, _ ->
-                val incoming = runCatching {
-                    val raw = input.text.toString()
-                    val root = JSONObject(raw)
-                    root.optJSONArray("bubbles") ?: JSONArray(raw)
-                }.getOrElse {
-                    Toast.makeText(context, "导入失败：JSON 格式不正确", Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
-                val current = read()
-                var added = 0
-                for (i in 0 until incoming.length()) {
-                    val item = incoming.optJSONObject(i) ?: continue
-                    val id = item.optString("id")
-                    if (!id.matches(Regex("[0-9]{1,12}"))) continue
-                    var exists = false
-                    for (j in 0 until current.length()) {
-                        if (current.optJSONObject(j)?.optString("id") == id) { exists = true; break }
-                    }
-                    if (!exists) {
-                        val name = item.optString("name").takeIf { it.isNotBlank() && !isGenericBubbleName(it) } ?: "气泡 $id"
-                        val normalized = JSONObject().put("id", id).put("name", name)
-                            .put("createdAt", item.optLong("createdAt", System.currentTimeMillis()))
-                        item.optString("imageUrl").takeIf { it.startsWith("https://") }?.let { normalized.put("imageUrl", it) }
-                        current.put(normalized); added++
-                    }
-                }
-                persist(current)
-                Toast.makeText(context, "已导入 $added 个新气泡，重复 ID 已跳过", Toast.LENGTH_LONG).show()
-            }
-            .setNeutralButton("清理无效收藏") { _, _ ->
-                val rowsNow = read()
-                val seen = HashSet<String>()
-                var removed = 0
-                for (i in rowsNow.length() - 1 downTo 0) {
-                    val id = rowsNow.optJSONObject(i)?.optString("id").orEmpty()
-                    if (!id.matches(Regex("[0-9]{1,12}")) || !seen.add(id)) {
-                        rowsNow.remove(i); removed++
-                    } else if (isGenericBubbleName(rowsNow.optJSONObject(i)?.optString("name").orEmpty())) {
-                        rowsNow.optJSONObject(i)?.put("name", "气泡 $id")
-                    }
-                }
-                persist(rowsNow)
-                var tempRemoved = 0
-                runCatching {
-                    localDataDir()?.listFiles()?.filter { it.isFile && it.name.endsWith(".tmp") }?.forEach {
-                        if (it.delete()) tempRemoved++
-                    }
-                }
-                Toast.makeText(context, "清理完成：无效/重复收藏 $removed 条，临时文件 $tempRemoved 个", Toast.LENGTH_LONG).show()
-            }
+            .setPositiveButton("导入并合并") { _, _ -> importJson(context, input.text.toString()) }
             .setNegativeButton("取消", null).show()
+    }
+
+    private fun importJson(context: Context, raw: String) {
+        val incoming = runCatching {
+            val root = JSONObject(raw)
+            root.optJSONArray("bubbles") ?: JSONArray(raw)
+        }.getOrElse {
+            Toast.makeText(context, "导入失败：JSON 格式不正确", Toast.LENGTH_LONG).show()
+            return
+        }
+        val current = read()
+        var added = 0
+        var updated = 0
+        for (i in 0 until incoming.length()) {
+            val item = incoming.optJSONObject(i) ?: continue
+            val id = item.optString("id")
+            if (!id.matches(Regex("[0-9]{1,12}"))) continue
+            val name = item.optString("name").takeIf { it.isNotBlank() && !isGenericBubbleName(it) } ?: "气泡 $id"
+            val imageUrl = item.optString("imageUrl").takeIf { it.startsWith("https://") }
+            var found: JSONObject? = null
+            for (j in 0 until current.length()) {
+                val existing = current.optJSONObject(j) ?: continue
+                if (existing.optString("id") == id) { found = existing; break }
+            }
+            if (found == null) {
+                val normalized = JSONObject().put("id", id).put("name", name)
+                    .put("createdAt", item.optLong("createdAt", System.currentTimeMillis()))
+                if (imageUrl != null) normalized.put("imageUrl", imageUrl)
+                current.put(normalized); added++
+            } else {
+                if (found.optString("name").startsWith("气泡 ") && name != "气泡 $id") found.put("name", name)
+                if (found.optString("imageUrl").isBlank() && imageUrl != null) found.put("imageUrl", imageUrl)
+                updated++
+            }
+        }
+        persist(current)
+        Toast.makeText(context, "导入完成：新增 $added 个，合并 $updated 个重复 ID", Toast.LENGTH_LONG).show()
+    }
+
+    private fun confirmCloudUpload(context: Context) {
+        AlertDialog.Builder(context).setTitle("上传气泡库到 TNT 云端？")
+            .setMessage("仅上传你收藏的气泡 ID、名称和预览图片地址，不上传聊天记录、消息内容或好友信息。此操作需要已启用云端授权，并且只在你确认后执行。")
+            .setPositiveButton("确认上传") { _, _ ->
+                moe.ono.util.TNTCloudPresence.uploadBubbleBackup(exportJson()) { ok, message ->
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                }
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun confirmCloudDownload(context: Context) {
+        AlertDialog.Builder(context).setTitle("从云端下载气泡库？")
+            .setMessage("下载的数据只会与本地收藏合并，不会删除本地已有气泡。")
+            .setPositiveButton("下载并合并") { _, _ ->
+                moe.ono.util.TNTCloudPresence.downloadBubbleBackup { ok, payload, message ->
+                    if (ok) importJson(context, payload)
+                    else Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                }
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun cleanLocalBubbleGarbage(context: Context) {
+        val rows = read()
+        val seen = HashSet<String>()
+        var removed = 0
+        for (i in rows.length() - 1 downTo 0) {
+            val id = rows.optJSONObject(i)?.optString("id").orEmpty()
+            if (!id.matches(Regex("[0-9]{1,12}")) || !seen.add(id)) {
+                rows.remove(i); removed++
+            } else if (isGenericBubbleName(rows.optJSONObject(i)?.optString("name").orEmpty())) {
+                rows.optJSONObject(i)?.put("name", "气泡 $id")
+            }
+        }
+        persist(rows)
+        var tempRemoved = 0
+        runCatching {
+            localDataDir()?.listFiles()?.filter { it.isFile && it.name.endsWith(".tmp") }?.forEach {
+                if (it.delete()) tempRemoved++
+            }
+        }
+        Toast.makeText(context, "清理完成：无效/重复收藏 $removed 条，临时文件 $tempRemoved 个；有效收藏已保留", Toast.LENGTH_LONG).show()
     }
 
     private fun isGenericBubbleName(name: String): Boolean {
