@@ -54,7 +54,14 @@ class QQBubbleRedirect : BaseClickableFunctionHookItem() {
 
                 hookBefore(mI) {
                     val cacheFile = File(CACHE_FILE)
-                    if (cacheFile.exists()) {
+                    val savedId = getActiveBubbleId()
+                    val cachedId = runCatching {
+                        JSONObject(cacheFile.readText()).optJSONArray("loopList")?.optString(0).orEmpty()
+                    }.getOrDefault("")
+                    if (savedId.matches(Regex("[0-9]{1,12}")) && (!cacheFile.exists() || cachedId != savedId)) {
+                        writeCacheFile(savedId)
+                    }
+                    if (cacheFile.exists() && getItem(QQBubbleRedirect::class.java).isEnabled) {
                         it.args[0] = CACHE_FILE
                     }
                 }
@@ -64,7 +71,14 @@ class QQBubbleRedirect : BaseClickableFunctionHookItem() {
 
                 hookBefore(mI) {
                     val cacheFile = File(CACHE_FILE)
-                    if (cacheFile.exists()) {
+                    val savedId = getActiveBubbleId()
+                    val cachedId = runCatching {
+                        JSONObject(cacheFile.readText()).optJSONArray("loopList")?.optString(0).orEmpty()
+                    }.getOrDefault("")
+                    if (savedId.matches(Regex("[0-9]{1,12}")) && (!cacheFile.exists() || cachedId != savedId)) {
+                        writeCacheFile(savedId)
+                    }
+                    if (cacheFile.exists() && getItem(QQBubbleRedirect::class.java).isEnabled) {
                         it.args[0] = CACHE_FILE
                     }
                 }
