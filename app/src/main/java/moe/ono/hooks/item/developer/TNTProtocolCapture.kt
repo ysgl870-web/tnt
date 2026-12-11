@@ -124,10 +124,17 @@ class TNTProtocolCaptureHook : BaseSwitchFunctionHookItem() {
         }
 
         private fun recordResponse(command: String, bytes: ByteArray) {
-            TNTProtocolCapture.recordPacket("IN", command, bytes)
-            if (command.contains("PbGetGroupMsg", true) || command.contains("PbGetOneDayRoamMsg", true)) {
-                TNTProtocolCapture.storePulledMessage(bytes)
+            // Message-pull responses are parsed only for a pending bubble save; never archived.
+            if (command.contains("PbGetGroupMsg", true) || command.contains("PbGetOneDayRoamMsg", true) ||
+                command.contains("PbGetC2CMsg", true)) {
+                runCatching {
+                    val proto = FunProtoData()
+                    proto.fromBytes(getUnpPackage(bytes))
+                    TNTBubbleLibrary.onPulledMessage(proto.toJSON().toString())
+                }.onFailure { android.util.Log.w("TNTProtocolCapture", "message-pull parse failed", it) }
+                return
             }
+            TNTProtocolCapture.recordPacket("IN", command, bytes)
         }
     }
 
