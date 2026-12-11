@@ -433,8 +433,8 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
 
     private fun importJson(context: Context, raw: String) {
         val incoming = runCatching {
-            val root = JSONObject(raw)
-            root.optJSONArray("bubbles") ?: JSONArray(raw)
+            if (raw.trimStart().startsWith("[")) JSONArray(raw)
+            else JSONObject(raw).optJSONArray("bubbles") ?: throw IllegalArgumentException("缺少 bubbles 字段")
         }.getOrElse {
             Toast.makeText(context, "导入失败：JSON 格式不正确", Toast.LENGTH_LONG).show()
             return
