@@ -26,19 +26,20 @@ class QQBubbleRedirect : BaseClickableFunctionHookItem() {
     @Throws(Throwable::class)
     override fun entry(classLoader: ClassLoader) {
         // Restore the selected bubble if QQ recreated its private cache directory.
-        runCatching {
-            val savedId = ConfigManager.getDefaultConfig()
-                .getStringOrDefault(KEY_ACTIVE_BUBBLE, "")
-                .takeIf { it.matches(Regex("[0-9]{1,12}")) }
-            if (savedId != null && !File(CACHE_FILE).exists()) writeCacheFile(savedId)
-        }.onFailure { Logger.e("QQBubbleRedirect restore failed", it) }
+        restoreCacheFile()
         try {
             val mI: Method = findMethodExact("com.tencent.mobileqq.bubble.BubbleManager".clazz,
                 "I", String::class.java)
 
             hookBefore(mI) {
                 val cacheFile = File(CACHE_FILE)
-                if (cacheFile.exists()) {
+                // QQ may clean its private files between launches. Rebuild the
+                // redirect file from durable MMKV state whenever BubbleManager reads it.
+                val savedId = getActiveBubbleId()
+                if (savedId.matches(Regex("[0-9]{1,12}")) && !cacheFile.exists()) {
+                    writeCacheFile(savedId)
+                }
+                if (cacheFile.exists() && getItem(QQBubbleRedirect::class.java).isEnabled) {
                     it.args[0] = CACHE_FILE
                 }
             }
@@ -193,18 +194,50 @@ class QQBubbleRedirect : BaseClickableFunctionHookItem() {
 
         private const val KEY_ACTIVE_BUBBLE = "tnt.bubble.redirect.active_id"
 
-        fun createCacheFile(id: String) {
+        fun createCacheFile(id: String): Boolean {
             if (!id.matches(Regex("[0-9]{1,12}"))) {
                 Logger.e("[QQBubbleRedirect] invalid bubble id: $id")
-                return
+                return false
             }
             runCatching {
-                ConfigManager.getDefaultConfig().edit().putString(KEY_ACTIVE_BUBBLE, id).apply()
-            }.onFailure { Logger.e("[QQBubbleRedirect] persist active id failed", it) }
+                ConfigManager.getDefaultConfig().edit().putString(KEY_ACTIVE_BUBBLE, id).commit()
+                ConfigManager.getCache().edit().putString(KEY_ACTIVE_BUBBLE, id).commit()
+            }.onFailure {
+                Logger.e("[QQBubbleRedirect] persist active id failed", it)
+                return false
+            }
             writeCacheFile(id)
-            // Best-effort live refresh; the durable cache is still used on next QQ start.
+            val written = File(CACHE_FILE).exists() && runCatching {
+                JSONObject(File(CACHE_FILE).readText()).optJSONArray("loopList")?.optString(0) == id
+            }.getOrDefault(false)
+            if (!written) return false
+            // Trigger QQ's VAS refresh in the current process; the on-disk file remains
+            // the durable fallback for the next process launch.
             runCatching { invokeGetAioVasMsgData() }
                 .onFailure { Logger.w("QQBubbleRedirect live refresh unavailable", it) }
+            return true
+        }
+
+        private fun getActiveBubbleId(): String {
+            val primary = runCatching {
+                ConfigManager.getDefaultConfig().getStringOrDefault(KEY_ACTIVE_BUBBLE, "")
+            }.getOrDefault("")
+            if (primary.matches(Regex("[0-9]{1,12}"))) return primary
+            val backup = runCatching {
+                ConfigManager.getCache().getStringOrDefault(KEY_ACTIVE_BUBBLE, "")
+            }.getOrDefault("")
+            return backup.takeIf { it.matches(Regex("[0-9]{1,12}")) }.orEmpty()
+        }
+
+        @JvmStatic
+        fun restoreCacheFile(): Boolean {
+            val id = getActiveBubbleId()
+            if (!id.matches(Regex("[0-9]{1,12}"))) return false
+            val file = File(CACHE_FILE)
+            if (!file.exists()) writeCacheFile(id)
+            return runCatching {
+                file.exists() && JSONObject(file.readText()).optJSONArray("loopList")?.optString(0) == id
+            }.getOrDefault(false)
         }
 
         private fun writeCacheFile(id: String) {
@@ -233,7 +266,7 @@ class QQBubbleRedirect : BaseClickableFunctionHookItem() {
 
         fun getItemId(): String {
             try {
-                val persisted = ConfigManager.getDefaultConfig().getStringOrDefault(KEY_ACTIVE_BUBBLE, "")
+                val persisted = getActiveBubbleId()
                 if (persisted.matches(Regex("[0-9]{1,12}"))) return persisted
                 val cacheFile = File(CACHE_FILE)
                 if (cacheFile.exists()) {
