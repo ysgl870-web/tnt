@@ -202,13 +202,13 @@ class QQBubbleRedirect : BaseClickableFunctionHookItem() {
                 Logger.e("[QQBubbleRedirect] invalid bubble id: $id")
                 return false
             }
-            runCatching {
+            val persisted = runCatching {
                 ConfigManager.getDefaultConfig().edit().putString(KEY_ACTIVE_BUBBLE, id).commit()
                 ConfigManager.getCache().edit().putString(KEY_ACTIVE_BUBBLE, id).commit()
             }.onFailure {
                 Logger.e("[QQBubbleRedirect] persist active id failed", it)
-                return false
-            }
+            }.isSuccess
+            if (!persisted) return false
             writeCacheFile(id)
             val written = File(CACHE_FILE).exists() && runCatching {
                 JSONObject(File(CACHE_FILE).readText()).optJSONArray("loopList")?.optString(0) == id
