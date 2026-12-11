@@ -551,4 +551,3 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         persist(rows)
     }
 }
-}
