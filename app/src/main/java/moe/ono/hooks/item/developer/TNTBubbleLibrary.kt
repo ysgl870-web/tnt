@@ -639,6 +639,12 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         val id = row.optString("id")
         if (!id.matches(Regex("[0-9]{1,12}"))) return
         imageLoader.execute {
+            if (isGenericBubbleName(row.optString("name"))) {
+                val fallbackName = "气泡 $id"
+                row.put("name", fallbackName)
+                persistMetadata(row)
+                nameTarget.post { if (nameTarget.isAttachedToWindow) nameTarget.text = fallbackName }
+            }
             val fetchedName = fetchBubbleName(id)
             if (!fetchedName.isNullOrBlank()) {
                 row.put("name", fetchedName)
