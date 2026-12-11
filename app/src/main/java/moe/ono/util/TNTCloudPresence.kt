@@ -558,6 +558,60 @@ object TNTCloudPresence {
             .remove(KEY_CLIENT_TOKEN).remove(KEY_BIND_CODE).apply()
     }
 
+    /** Manual, per-action bubble-library backup. This never runs automatically. */
+    @JvmStatic
+    fun uploadBubbleBackup(json: String, callback: (Boolean, String) -> Unit) {
+        if (!isEnabled()) { callback(false, "请先在云端设置中启用云端授权"); return }
+        val config = ConfigManager.getDefaultConfig()
+        val token = config.getStringOrDefault(KEY_CLIENT_TOKEN, "")
+        if (token.isBlank()) { callback(false, "当前设备尚未完成云端绑定"); return }
+        Thread {
+            try {
+                val root = JSONObject(json)
+                val bubbles = root.optJSONArray("bubbles") ?: throw IOException("气泡备份格式无效")
+                val response = postJson(configuredBaseUrl() + "/api.php?action=bubble_backup_upload",
+                    token, JSONObject().put("bubbles", bubbles))
+                main.post { callback(true, "已上传 ${response.optInt("count")} 个气泡") }
+            } catch (error: Throwable) {
+                main.post { callback(false, error.message ?: "上传失败") }
+            }
+        }.start()
+    }
+
+    /** Download is also user-triggered; caller decides whether to merge the returned data. */
+    @JvmStatic
+    fun downloadBubbleBackup(callback: (Boolean, String, String) -> Unit) {
+        if (!isEnabled()) { callback(false, "", "请先在云端设置中启用云端授权"); return }
+        val config = ConfigManager.getDefaultConfig()
+        val token = config.getStringOrDefault(KEY_CLIENT_TOKEN, "")
+        if (token.isBlank()) { callback(false, "", "当前设备尚未完成云端绑定"); return }
+        Thread {
+            try {
+                val connection = (URL(configuredBaseUrl() + "/api.php?action=bubble_backup_download").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 12000
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Authorization", "Bearer " + token)
+                }
+                val result = try {
+                    val code = connection.responseCode
+                    val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                    val body = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val json = JSONObject(body)
+                    if (code !in 200..299 || !json.optBoolean("ok", false))
+                        throw IOException(json.optString("error").ifBlank { "HTTP $code" })
+                    json
+                } finally { connection.disconnect() }
+                val bubbles = result.optJSONObject("backup")?.optJSONArray("bubbles") ?: org.json.JSONArray()
+                val payload = JSONObject().put("format", "TNT-BUBBLES").put("version", 1).put("bubbles", bubbles).toString()
+                main.post { callback(true, payload, "云端有 ${bubbles.length()} 个气泡") }
+            } catch (error: Throwable) {
+                main.post { callback(false, "", error.message ?: "下载失败") }
+            }
+        }.start()
+    }
+
     private fun getJson(endpoint: String): JSONObject {
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
