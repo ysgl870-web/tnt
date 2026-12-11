@@ -447,7 +447,17 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                     mqapiUnwrapped = true
                     view.loadUrl(target)
                 } else {
-                    Toast.makeText(context, "QQ 请求了内部跳转，已拦截异常 Scheme；可复制详情链接后在 QQ 浏览器打开", Toast.LENGTH_LONG).show()
+                    // If the wrapper does not expose a decodable HTTPS target, hand the
+                    // original QQ route to QQ itself instead of showing WebView's scheme error.
+                    val launched = runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(raw))
+                            .setPackage("com.tencent.mobileqq")
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(intent)
+                    }.isSuccess
+                    if (!launched) {
+                        Toast.makeText(context, "QQ 内部详情跳转暂不可用，请复制链接后在 QQ 浏览器打开", Toast.LENGTH_LONG).show()
+                    }
                 }
                 return true
             }
