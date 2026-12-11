@@ -223,6 +223,7 @@ class QQBubbleRedirect : BaseClickableFunctionHookItem() {
                 Logger.e("[QQBubbleRedirect] persist active id failed", it)
             }.isSuccess
             if (!persisted) return false
+            persistActiveBubbleId(id)
             writeCacheFile(id)
             val written = File(CACHE_FILE).exists() && runCatching {
                 JSONObject(File(CACHE_FILE).readText()).optJSONArray("loopList")?.optString(0) == id
@@ -235,15 +236,44 @@ class QQBubbleRedirect : BaseClickableFunctionHookItem() {
             return true
         }
 
+        private fun activeIdBackupFile(): File? = runCatching {
+            ConfigManager.getDefaultConfig().file?.parentFile?.let { File(File(it, "tnt_local_data"), "active_bubble.json") }
+        }.getOrNull()
+
+        private fun persistActiveBubbleId(id: String) {
+            runCatching {
+                val target = activeIdBackupFile() ?: return@runCatching
+                val dir = target.parentFile ?: return@runCatching
+                if (!dir.exists() && !dir.mkdirs()) return@runCatching
+                val temp = File(dir, target.name + ".tmp")
+                FileOutputStream(temp).use { stream ->
+                    stream.write(JSONObject().put("id", id).put("updatedAt", System.currentTimeMillis()).toString().toByteArray(Charsets.UTF_8))
+                    stream.fd.sync()
+                }
+                if (!temp.renameTo(target)) { temp.copyTo(target, overwrite = true); temp.delete() }
+            }.onFailure { Logger.w("[QQBubbleRedirect] active ID backup failed", it) }
+        }
+
         private fun getActiveBubbleId(): String {
+            val durable = runCatching {
+                val file = activeIdBackupFile()
+                if (file?.isFile == true) JSONObject(file.readText(Charsets.UTF_8)).optString("id") else ""
+            }.getOrDefault("")
+            if (durable.matches(Regex("[0-9]{1,12}"))) return durable
+
             val primary = runCatching {
                 ConfigManager.getDefaultConfig().getStringOrDefault(KEY_ACTIVE_BUBBLE, "")
             }.getOrDefault("")
-            if (primary.matches(Regex("[0-9]{1,12}"))) return primary
+            if (primary.matches(Regex("[0-9]{1,12}"))) {
+                persistActiveBubbleId(primary)
+                return primary
+            }
             val backup = runCatching {
                 ConfigManager.getCache().getStringOrDefault(KEY_ACTIVE_BUBBLE, "")
             }.getOrDefault("")
-            return backup.takeIf { it.matches(Regex("[0-9]{1,12}")) }.orEmpty()
+            val id = backup.takeIf { it.matches(Regex("[0-9]{1,12}") ) }.orEmpty()
+            if (id.isNotBlank()) persistActiveBubbleId(id)
+            return id
         }
 
         @JvmStatic
