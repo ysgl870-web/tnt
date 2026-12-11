@@ -381,12 +381,13 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 textSize = 10f
                 setTextColor(0xFF9BD8FF.toInt())
             })
-            addView(TextView(context).apply {
+            val nameView = TextView(context).apply {
                 text = row.optString("name")
                 textSize = 18f
                 setTextColor(Color.WHITE)
                 setPadding(0, 10, 0, 6)
-            })
+            }
+            addView(nameView)
             val image = ImageView(context).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 adjustViewBounds = true
@@ -399,7 +400,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 (context.resources.displayMetrics.density * 150).toInt()
             ).apply { bottomMargin = 10 })
-            loadBubbleImage(context, row, image)
+            loadBubbleImage(context, row, image, nameView)
             addView(TextView(context).apply {
                 text = "气泡 ID  ·  $id"
                 textSize = 13f
@@ -465,10 +466,16 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     }
 
     /** Fetch preview images from QQ's public bubble preview CDN, not the Kuikly shell page. */
-    private fun loadBubbleImage(context: Context, row: JSONObject, target: ImageView) {
+    private fun loadBubbleImage(context: Context, row: JSONObject, target: ImageView, nameTarget: TextView) {
         val id = row.optString("id")
         if (!id.matches(Regex("[0-9]{1,12}"))) return
         imageLoader.execute {
+            val fetchedName = fetchBubbleName(id)
+            if (!fetchedName.isNullOrBlank()) {
+                row.put("name", fetchedName)
+                persistMetadata(row)
+                nameTarget.post { if (nameTarget.isAttachedToWindow) nameTarget.text = fetchedName }
+            }
             val cachedUrl = row.optString("imageUrl").takeIf { it.startsWith("https://") }
             val candidates = listOfNotNull(
                 cachedUrl,
