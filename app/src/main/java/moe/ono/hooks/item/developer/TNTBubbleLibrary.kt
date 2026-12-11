@@ -218,12 +218,17 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 }
                 return 0L
             }
-            val fromElements37 = findField37(elements, 0)
+            // Priority 1: the PB element variant supplied by the user, element 9 -> field 1.
+            // Priority 2: other element-9 containers. The legacy 37 -> 16 route is deliberately last.
             val fromElements9 = findElementNineId(elements, 0)
+            val fromRoot9 = if (fromElements9 > 0L) 0L else findElementNineId(root, 0)
+            val fromElements37 = findField37(elements, 0)
+            val fromRoot37 = if (fromElements37 > 0L) 0L else findField37(root, 0)
             val result = when {
-                fromElements37 > 0L -> fromElements37
                 fromElements9 > 0L -> fromElements9
-                else -> findField37(root, 0)
+                fromRoot9 > 0L -> fromRoot9
+                fromElements37 > 0L -> fromElements37
+                else -> fromRoot37
             }
             result.takeIf { it > 0L }?.toString().orEmpty()
         }.getOrDefault("")
@@ -301,17 +306,44 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             val row = rows.optJSONObject(i) ?: continue
             if (row.optString("id") == id) {
                 row.put("name", name).put("updatedAt", System.currentTimeMillis())
-                ConfigManager.getDefaultConfig().edit().putString(KEY, rows.toString()).apply()
+                persist(rows)
                 return
             }
         }
         rows.put(JSONObject().put("id", id).put("name", name).put("createdAt", System.currentTimeMillis()))
-        ConfigManager.getDefaultConfig().edit().putString(KEY, rows.toString()).apply()
+        persist(rows)
     }
 
-    private fun read(): JSONArray = runCatching {
-        JSONArray(ConfigManager.getDefaultConfig().getStringOrDefault(KEY, "[]"))
-    }.getOrDefault(JSONArray())
+    private fun persist(rows: JSONArray) {
+        val value = rows.toString()
+        // Keep two independent MMKV namespaces so a damaged/reset config namespace
+        // does not erase the user's locally collected bubble library.
+        runCatching { ConfigManager.getDefaultConfig().edit().putString(KEY, value).commit() }
+        runCatching { ConfigManager.getCache().edit().putString(KEY, value).commit() }
+    }
+
+    private fun read(): JSONArray {
+        val primary = runCatching {
+            JSONArray(ConfigManager.getDefaultConfig().getStringOrDefault(KEY, "[]"))
+        }.getOrDefault(JSONArray())
+        if (primary.length() > 0) return primary
+        val backup = runCatching {
+            JSONArray(ConfigManager.getCache().getStringOrDefault(KEY, "[]"))
+        }.getOrDefault(JSONArray())
+        if (backup.length() > 0) {
+            persist(backup)
+            return backup
+        }
+        return primary
+    }
+
+    private fun remove(id: String) {
+        val rows = read()
+        for (i in rows.length() - 1 downTo 0) {
+            if (rows.optJSONObject(i)?.optString("id") == id) rows.remove(i)
+        }
+        persist(rows)
+    }
 
     fun show(context: Context) {
         val rows = read()
@@ -351,33 +383,19 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 setTextColor(Color.WHITE)
                 setPadding(0, 10, 0, 6)
             })
-            val imageUrl = row.optString("imageUrl")
-            if (imageUrl.startsWith("http")) {
-                val image = ImageView(context).apply {
-                    scaleType = ImageView.ScaleType.CENTER_CROP
-                    background = GradientDrawable().apply {
-                        cornerRadius = 12f
-                        setColor(0x33202A3A)
-                    }
-                }
-                addView(image, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    (context.resources.displayMetrics.density * 116).toInt()
-                ).apply { bottomMargin = 10 })
-                imageLoader.execute {
-                    runCatching {
-                        val connection = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
-                            connectTimeout = 6000
-                            readTimeout = 8000
-                            setRequestProperty("User-Agent", "Mozilla/5.0 TNT-Android")
-                        }
-                        val bitmap = try {
-                            connection.inputStream.use { BitmapFactory.decodeStream(it) }
-                        } finally { connection.disconnect() }
-                        if (bitmap != null) image.post { if (image.isAttachedToWindow) image.setImageBitmap(bitmap) }
-                    }
+            val image = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                adjustViewBounds = true
+                background = GradientDrawable().apply {
+                    cornerRadius = 12f
+                    setColor(0x33202A3A)
                 }
             }
+            addView(image, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (context.resources.displayMetrics.density * 150).toInt()
+            ).apply { bottomMargin = 10 })
+            loadBubbleImage(context, row, image)
             addView(TextView(context).apply {
                 text = "气泡 ID  ·  $id"
                 textSize = 13f
@@ -396,30 +414,24 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 if (!runCatching { moe.ono.hooks._core.factory.HookItemFactory.getItem(QQBubbleRedirect::class.java).isEnabled }.getOrDefault(false)) {
                     Toast.makeText(context, "请先开启气泡重定向功能", Toast.LENGTH_LONG).show()
                 } else {
-                    QQBubbleRedirect.createCacheFile(id)
-                    Toast.makeText(context, "已设置气泡 ID：$id，重启 QQ 后生效", Toast.LENGTH_LONG).show()
+                    val applied = QQBubbleRedirect.createCacheFile(id)
+                    Toast.makeText(
+                        context,
+                        if (applied) "已保存气泡 ID：$id，并请求刷新当前会话；若当前消息未更新，请切换聊天或重新进入会话，无需退出 QQ"
+                        else "气泡 ID 已保存，但 QQ 缓存写入失败，请检查模块权限",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
             .setNeutralButton("删除收藏") { _, _ -> remove(id); Toast.makeText(context, "已删除", Toast.LENGTH_SHORT).show() }
             .setNegativeButton("关闭", null).show()
     }
 
-    private fun decodeMqapiTarget(raw: String): String? = runCatching {
-        val encodedQuery = Uri.parse(raw).encodedQuery ?: return@runCatching null
-        // QQ sometimes percent-encodes the complete query string:
-        // mqapi://forward/url?src_type%3Dweb%26version%3D1%26url_prefix%3D...
-        val decodedQuery = Uri.decode(encodedQuery)
-        val prefix = Regex("(?:^|&)url_prefix=([^&]+)").find(decodedQuery)
-            ?.groupValues?.getOrNull(1) ?: return@runCatching null
-        val normalized = prefix.replace(' ', '+')
-        val bytes = runCatching {
-            Base64.decode(normalized, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-        }.getOrElse {
-            Base64.decode(normalized, Base64.DEFAULT)
-        }
-        String(bytes, Charsets.UTF_8).takeIf { it.startsWith("https://") || it.startsWith("http://") }
-    }.getOrNull()
-
+    /**
+     * QQ's Kuikly detail page requires QQ's native page runtime. A plain Android
+     * WebView is redirected to mqapi:// and can only show ERR_UNKNOWN_URL_SCHEME
+     * or QQ's generic landing page, so open the HTTP detail URL in QQ directly.
+     */
     private fun openOfficialDetail(context: Context, row: JSONObject) {
         val id = row.optString("id")
         if (!id.matches(Regex("[0-9]{1,12}"))) return
@@ -427,133 +439,105 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             "?open_kuikly_info=%7B%22bundle_name%22%3A%22vas_gxh_dress_detail%22%7D" +
             "&qqmc_config=vas_kuikly_config&page_name=vas_gxh_dress_detail&from=share" +
             "&kr_turbo_display=2_2143287&app_id=2&item_id=$id&bottom_nav_bar_immersive=1"
-        val web = WebView(context)
-        var mqapiUnwrapped = false
-        web.settings.javaScriptEnabled = true
-        web.settings.domStorageEnabled = true
-        web.settings.loadsImagesAutomatically = true
-        web.settings.useWideViewPort = true
-        web.settings.loadWithOverviewMode = true
-        web.settings.userAgentString = web.settings.userAgentString + " QQ/Android TNT"
-        fun interceptNavigation(view: WebView, raw: String): Boolean {
-            val scheme = runCatching { Uri.parse(raw).scheme?.lowercase() }.getOrNull().orEmpty()
-            if (scheme == "http" || scheme == "https") return false
-            if (scheme == "mqapi" || scheme == "mqqapi") {
-                val target = decodeMqapiTarget(raw)
-                // The native QQ wrapper usually carries the real HTTPS URL in url_prefix.
-                // Load that URL directly instead of letting Android WebView throw
-                // ERR_UNKNOWN_URL_SCHEME. Guard against the wrapper pointing back to itself.
-                if (!mqapiUnwrapped && target != null && target != url) {
-                    mqapiUnwrapped = true
-                    view.loadUrl(target)
-                } else {
-                    // If the wrapper does not expose a decodable HTTPS target, hand the
-                    // original QQ route to QQ itself instead of showing WebView's scheme error.
-                    val launched = runCatching {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(raw))
-                            .setPackage("com.tencent.mobileqq")
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        context.startActivity(intent)
-                    }.isSuccess
-                    if (!launched) {
-                        Toast.makeText(context, "QQ 内部详情跳转暂不可用，请复制链接后在 QQ 浏览器打开", Toast.LENGTH_LONG).show()
-                    }
-                }
-                return true
-            }
-            // Never pass unknown schemes back to WebView.
-            return true
-        }
-        web.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean =
-                interceptNavigation(view, request.url.toString())
-
-            @Suppress("DEPRECATION")
-            override fun shouldOverrideUrlLoading(view: WebView, rawUrl: String): Boolean =
-                interceptNavigation(view, rawUrl)
-
-            override fun onPageFinished(view: WebView, loadedUrl: String) {
-                super.onPageFinished(view, loadedUrl)
-                val script = """
-                    (function(){
-                      var meta=function(s){var e=document.querySelector(s);return e?(e.content||e.src||''):'';};
-                      var title=meta('meta[property="og:title"]')||meta('meta[name="twitter:title"]')||document.title||'';
-                      var images=[];
-                      document.querySelectorAll('img').forEach(function(e){
-                        var u=e.currentSrc||e.src||'';
-                        if(u && /^https?:/.test(u)) images.push({url:u,w:e.naturalWidth||e.width||0,h:e.naturalHeight||e.height||0,alt:e.alt||''});
-                      });
-                      document.querySelectorAll('*').forEach(function(e){
-                        var b=getComputedStyle(e).backgroundImage||'';
-                        var m=b.match(/url\(["']?(.*?)["']?\)/);
-                        if(m && m[1] && /^https?:/.test(m[1])) images.push({url:m[1],w:e.clientWidth||0,h:e.clientHeight||0,alt:''});
-                      });
-                      var text=(document.body&&document.body.innerText||'').slice(0,12000);
-                      return JSON.stringify({title:title,text:text,images:images});
-                    })()
-                """.trimIndent()
-                view.evaluateJavascript(script) { raw ->
-                    runCatching {
-                        val decoded = org.json.JSONTokener(raw ?: "null").nextValue() as? String ?: return@runCatching
-                        val data = JSONObject(decoded)
-                        val title = data.optString("title").trim()
-                        val body = data.optString("text")
-                        // Do not save generic QQ/SVIP landing-page titles as bubble names.
-                        val validTitle = title.takeIf {
-                            it.length in 2..48 && !it.equals("QQ", true) &&
-                                !it.contains("SVIP", true) && !it.contains("轻松聊出趣")
-                        }
-                        val images = data.optJSONArray("images") ?: JSONArray()
-                        var bestImage = ""
-                        var bestScore = 0
-                        for (i in 0 until images.length()) {
-                            val item = images.optJSONObject(i) ?: continue
-                            val imageUrl = item.optString("url")
-                            if (!imageUrl.startsWith("https://")) continue
-                            val w = item.optInt("w", 0)
-                            val h = item.optInt("h", 0)
-                            val score = (if (imageUrl.contains(id)) 1000 else 0) +
-                                (if (imageUrl.contains("gxh", true) || imageUrl.contains("bubble", true)) 300 else 0) +
-                                (if (w >= 80 && h >= 40) 100 else 0) +
-                                (if (w > 0 && h > 0) minOf(w * h / 10000, 100) else 0)
-                            if (score > bestScore) { bestScore = score; bestImage = imageUrl }
-                        }
-                        row.put("detailUrl", url)
-                        if (validTitle != null && (body.contains("气泡") || body.contains(id) || loadedUrl.contains("vas_gxh_dress_detail"))) {
-                            row.put("name", validTitle)
-                        }
-                        // Avoid caching unrelated QQ banners or the SVIP splash artwork.
-                        if (bestScore >= 300) row.put("imageUrl", bestImage)
-                        val rows = read()
-                        for (i in 0 until rows.length()) {
-                            val item = rows.optJSONObject(i) ?: continue
-                            if (item.optString("id") == id) {
-                                item.put("detailUrl", row.optString("detailUrl"))
-                                if (row.has("imageUrl")) item.put("imageUrl", row.optString("imageUrl"))
-                                if (row.optString("name") != "气泡 $id") item.put("name", row.optString("name"))
-                            }
-                        }
-                        ConfigManager.getDefaultConfig().edit().putString(KEY, rows.toString()).apply()
-                    }.onFailure { android.util.Log.w("TNTBubbleLibrary", "bubble metadata parse failed", it) }
-                }
-            }
-        }
-        web.loadUrl(url)
-        val width = (context.resources.displayMetrics.widthPixels * 0.92f).toInt()
-        val height = (context.resources.displayMetrics.heightPixels * 0.72f).toInt()
-        val webContainer = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(web, LinearLayout.LayoutParams(width, height))
-        }
-        AlertDialog.Builder(context).setTitle("官方气泡详情 · $id")
-            .setView(webContainer)
-            .setPositiveButton("完成", null)
-            .setNegativeButton("复制详情链接") { _, _ ->
+        val launchedInQQ = runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .setPackage("com.tencent.mobileqq")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }.isSuccess
+        if (!launchedInQQ) {
+            val launchedExternal = runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }.isSuccess
+            if (!launchedExternal) {
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                 clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("QQ 气泡详情", url))
-                Toast.makeText(context, "已复制官方详情链接", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "无法启动浏览器，详情链接已复制", Toast.LENGTH_LONG).show()
             }
-            .setOnDismissListener { web.stopLoading(); web.destroy() }
-            .show()
+        }
     }
+
+    /** Fetch preview images from QQ's public bubble preview CDN, not the Kuikly shell page. */
+    private fun loadBubbleImage(context: Context, row: JSONObject, target: ImageView) {
+        val id = row.optString("id")
+        if (!id.matches(Regex("[0-9]{1,12}"))) return
+        imageLoader.execute {
+            val cachedUrl = row.optString("imageUrl").takeIf { it.startsWith("https://") }
+            val candidates = listOfNotNull(
+                cachedUrl,
+                "https://tianquan.gtimg.cn/bubble/item/$id/newPreview1.png",
+                "https://tianquan.gtimg.cn/bubble/item/$id/250x300_1.png"
+            ).distinct()
+            for (candidate in candidates) {
+                val bitmap = runCatching {
+                    val connection = (URL(candidate).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 5000
+                        readTimeout = 7000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "Mozilla/5.0 TNT-Android")
+                    }
+                    try {
+                        if (connection.responseCode !in 200..299 ||
+                            !connection.contentType.orEmpty().startsWith("image/")) return@runCatching null
+                        connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                    } finally { connection.disconnect() }
+                }.getOrNull()
+                if (bitmap != null) {
+                    row.put("imageUrl", candidate)
+                    persistMetadata(row)
+                    target.post { if (target.isAttachedToWindow) target.setImageBitmap(bitmap) }
+                    return@execute
+                }
+            }
+        }
+    }
+
+    /** Best-effort title lookup; never replace the ID label with a generic QQ/SVIP title. */
+    private fun fetchBubbleName(id: String): String? {
+        val urls = listOf(
+            "https://zb.vip.qq.com/mall/item-detail?appid=2&itemid=$id",
+            "https://zb.vip.qq.com/bubble?id=$id"
+        )
+        for (endpoint in urls) {
+            val html = runCatching {
+                val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 4500
+                    readTimeout = 6000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                }
+                try {
+                    if (connection.responseCode !in 200..299) return@runCatching ""
+                    connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().take(512 * 1024) }
+                } finally { connection.disconnect() }
+            }.getOrDefault("")
+            if (html.isBlank()) continue
+            val title = Regex("(?is)<title[^>]*>(.*?)</title>").find(html)?.groupValues?.getOrNull(1)
+                ?.replace(Regex("<[^>]+>"), "")?.replace("&amp;", "&")?.trim().orEmpty()
+            if (title.length in 2..48 &&
+                !title.equals("QQ", true) &&
+                !title.contains("SVIP", true) &&
+                !title.contains("轻松聊出趣")) return title
+            val jsonName = Regex("(?i)[\"'](?:itemName|bubbleName|name)[\"']\\s*:\\s*[\"']([^\"']{2,48})[\"']")
+                .find(html)?.groupValues?.getOrNull(1)?.trim()
+            if (!jsonName.isNullOrBlank() && !jsonName.contains("SVIP", true)) return jsonName
+        }
+        return null
+    }
+
+    private fun persistMetadata(updated: JSONObject) {
+        val rows = read()
+        for (i in 0 until rows.length()) {
+            val item = rows.optJSONObject(i) ?: continue
+            if (item.optString("id") == updated.optString("id")) {
+                if (updated.has("imageUrl")) item.put("imageUrl", updated.optString("imageUrl"))
+                if (updated.has("name")) item.put("name", updated.optString("name"))
+            }
+        }
+        persist(rows)
+    }
+}
 }
