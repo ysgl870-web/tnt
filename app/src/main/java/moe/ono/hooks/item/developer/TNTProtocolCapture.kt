@@ -274,6 +274,17 @@ object TNTProtocolCapture {
         return chunks.joinToString("\n---\n").take(64_000)
     }
 
+    @JvmStatic
+    fun clearRecords() {
+        ConfigManager.getDefaultConfig().edit().putString(KEY, "[]").commit()
+        runCatching {
+            val root = ConfigManager.getDefaultConfig().file?.parentFile ?: return@runCatching
+            val dir = File(root, "tnt_local_data")
+            File(dir, "protocol_records.json").delete()
+            dir.listFiles()?.filter { it.isFile && it.name == "protocol_records.json.tmp" }?.forEach { it.delete() }
+        }
+    }
+
     private fun read(): JSONArray {
         val durable = runCatching {
             val root = ConfigManager.getDefaultConfig().file?.parentFile
@@ -316,8 +327,8 @@ object TNTProtocolCapture {
                     else -> AlertDialog.Builder(context).setTitle("清空协议记录？")
                         .setMessage("仅清除 TNT 本地保存的数据。")
                         .setPositiveButton("清空") { _, _ ->
-                            ConfigManager.getDefaultConfig().edit().putString(KEY, "[]").apply()
-                            Toast.makeText(context, "协议记录已清空", Toast.LENGTH_SHORT).show()
+                            clearRecords()
+                            Toast.makeText(context, "协议记录已清空（本地备份同步删除）", Toast.LENGTH_SHORT).show()
                         }.setNegativeButton("取消", null).show()
                 }
             }.setNegativeButton("关闭", null).show()
