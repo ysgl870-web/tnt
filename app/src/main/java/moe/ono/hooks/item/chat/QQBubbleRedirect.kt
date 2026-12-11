@@ -21,7 +21,7 @@ import java.lang.reflect.Method
 
 
 @SuppressLint("DiscouragedApi")
-@HookItem(path = "聊天与消息/气泡重定向", description = "重定向后的气泡对 iOS 设备无效\n开启后去商城任意找一个气泡点击应用即可\n也可以在弹窗内配置 Item ID\n* 重启生效")
+@HookItem(path = "聊天与消息/气泡重定向", description = "重定向后的气泡对 iOS 设备无效\n开启后可从 TNT 气泡收藏中直接应用\n配置会持久保存并在 QQ 启动时自动恢复；应用后会尝试刷新当前会话")
 class QQBubbleRedirect : BaseClickableFunctionHookItem() {
     @Throws(Throwable::class)
     override fun entry(classLoader: ClassLoader) {
@@ -36,7 +36,10 @@ class QQBubbleRedirect : BaseClickableFunctionHookItem() {
                 // QQ may clean its private files between launches. Rebuild the
                 // redirect file from durable MMKV state whenever BubbleManager reads it.
                 val savedId = getActiveBubbleId()
-                if (savedId.matches(Regex("[0-9]{1,12}")) && !cacheFile.exists()) {
+                val cachedId = runCatching {
+                    JSONObject(cacheFile.readText()).optJSONArray("loopList")?.optString(0).orEmpty()
+                }.getOrDefault("")
+                if (savedId.matches(Regex("[0-9]{1,12}")) && (!cacheFile.exists() || cachedId != savedId)) {
                     writeCacheFile(savedId)
                 }
                 if (cacheFile.exists() && getItem(QQBubbleRedirect::class.java).isEnabled) {
@@ -234,7 +237,10 @@ class QQBubbleRedirect : BaseClickableFunctionHookItem() {
             val id = getActiveBubbleId()
             if (!id.matches(Regex("[0-9]{1,12}"))) return false
             val file = File(CACHE_FILE)
-            if (!file.exists()) writeCacheFile(id)
+            val cachedId = runCatching {
+                JSONObject(file.readText()).optJSONArray("loopList")?.optString(0).orEmpty()
+            }.getOrDefault("")
+            if (!file.exists() || cachedId != id) writeCacheFile(id)
             return runCatching {
                 file.exists() && JSONObject(file.readText()).optJSONArray("loopList")?.optString(0) == id
             }.getOrDefault(false)
