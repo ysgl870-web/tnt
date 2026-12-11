@@ -151,22 +151,35 @@ object TNTProtocolCapture {
 
     @Synchronized
     fun recordPacket(direction: String, command: String, payload: ByteArray) {
-        if (payload.isEmpty() || !isCaptureEnabled()) return
+        if (payload.isEmpty() || !isCaptureEnabled() || !shouldCaptureCommand(command)) return
         val decoded = decodeWup(payload)
         record(direction, command, payload, decoded)
     }
 
-    @Synchronized
-    fun storePulledMessage(payload: ByteArray) {
-        val json = decodeWup(payload)
-        if (json.isNotBlank()) {
-            ConfigManager.getDefaultConfig().edit()
-                .putString(KEY_LAST_PULL, json.take(512 * 1024))
-                .apply()
-            // Complete a pending save only when the response matches the selected message sequence.
-            runCatching { TNTBubbleLibrary.onPulledMessage(json) }
-                .onFailure { android.util.Log.w("TNTProtocolCapture", "automatic bubble save callback failed", it) }
-        }
+    private fun shouldCaptureCommand(command: String): Boolean {
+        val c = command.trim().lowercase()
+        if (c.isBlank() || c == "qq_request" || c == "qq_response") return false
+        // Never archive ordinary chat content or message delivery traffic.
+        val excluded = listOf("messagesvc", "msgsvc", "msgpush", "sendmsg", "sendmessage",
+            "pbgetgroupmsg", "pbgetc2cmsg", "pbgetonedayroammsg", "recallmsg", "message")
+        if (excluded.any { c.contains(it) }) return false
+        // Keep structured feature/API calls instead of indiscriminately recording every request.
+        val included = listOf("ark", "vas", "bubble", "gxh", "profile", "group", "friend",
+            "query", "get", "search", "setting", "config", "struct", "aio", "qzone", "sso")
+        return included.any { c.contains(it) }
+    }
+
+    @JvmStatic
+    fun isCaptureEnabled(): Boolean = runCatching {
+        ConfigManager.getDefaultConfig().getBooleanOrFalse(Constants.PrekXXX + "抓取区/协议抓取")
+    }.getOrDefault(false)
+
+    @JvmStatic
+    fun toggleCapture(): Boolean {
+        val enabled = !isCaptureEnabled()
+        ConfigManager.getDefaultConfig().edit()
+            .putBoolean(Constants.PrekXXX + "抓取区/协议抓取", enabled).commit()
+        return isCaptureEnabled()
     }
 
     @Synchronized
@@ -188,7 +201,20 @@ object TNTProtocolCapture {
             .put("hex", safeBytes.joinToString("") { "%02X".format(it) })
             .put("decoded", decoded.take(32 * 1024)))
         while (rows.length() > MAX_RECORDS) rows.remove(0)
-        ConfigManager.getDefaultConfig().edit().putString(KEY, rows.toString()).apply()
+        val value = rows.toString()
+        ConfigManager.getDefaultConfig().edit().putString(KEY, value).commit()
+        runCatching {
+            val root = ConfigManager.getDefaultConfig().file?.parentFile ?: return@runCatching
+            val dir = File(root, "tnt_local_data")
+            if (!dir.exists() && !dir.mkdirs()) return@runCatching
+            val target = File(dir, "protocol_records.json")
+            val temp = File(dir, "protocol_records.json.tmp")
+            FileOutputStream(temp).use { stream ->
+                stream.write(value.toByteArray(Charsets.UTF_8))
+                stream.fd.sync()
+            }
+            if (!temp.renameTo(target)) { temp.copyTo(target, overwrite = true); temp.delete() }
+        }
     }
 
     private fun isCaptureEnabled(): Boolean = runCatching {
@@ -241,9 +267,29 @@ object TNTProtocolCapture {
         return chunks.joinToString("\n---\n").take(64_000)
     }
 
-    private fun read(): JSONArray = runCatching {
-        JSONArray(ConfigManager.getDefaultConfig().getStringOrDefault(KEY, "[]"))
-    }.getOrDefault(JSONArray())
+    private fun read(): JSONArray {
+        val durable = runCatching {
+            val root = ConfigManager.getDefaultConfig().file?.parentFile
+            val file = root?.let { File(File(it, "tnt_local_data"), "protocol_records.json") }
+            if (file?.isFile == true) JSONArray(file.readText(Charsets.UTF_8)) else null
+        }.getOrNull()
+        if (durable != null) {
+            runCatching { ConfigManager.getDefaultConfig().edit().putString(KEY, durable.toString()).commit() }
+            return durable
+        }
+        val fallback = runCatching {
+            JSONArray(ConfigManager.getDefaultConfig().getStringOrDefault(KEY, "[]"))
+        }.getOrDefault(JSONArray())
+        if (fallback.length() > 0) {
+            runCatching {
+                val root = ConfigManager.getDefaultConfig().file?.parentFile ?: return@runCatching
+                val dir = File(root, "tnt_local_data")
+                if (!dir.exists()) dir.mkdirs()
+                File(dir, "protocol_records.json").writeText(fallback.toString(), Charsets.UTF_8)
+            }
+        }
+        return fallback
+    }
 
     fun show(context: Context) {
         val rows = read()
