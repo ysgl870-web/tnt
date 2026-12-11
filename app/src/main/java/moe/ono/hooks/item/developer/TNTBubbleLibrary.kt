@@ -28,6 +28,8 @@ import moe.ono.hooks.item.chat.QQBubbleRedirect
 import moe.ono.util.ContextUtils
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -321,26 +323,49 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         persist(rows)
     }
 
+    private fun localDataDir(): File? = runCatching {
+        ConfigManager.getDefaultConfig().file?.parentFile?.let { File(it, "tnt_local_data") }
+    }.getOrNull()
+
     private fun persist(rows: JSONArray) {
         val value = rows.toString()
-        // Keep two independent MMKV namespaces so a damaged/reset config namespace
-        // does not erase the user's locally collected bubble library.
         runCatching { ConfigManager.getDefaultConfig().edit().putString(KEY, value).commit() }
         runCatching { ConfigManager.getCache().edit().putString(KEY, value).commit() }
+        // Separate atomic snapshot survives accidental MMKV cache/config resets.
+        runCatching {
+            val dir = localDataDir() ?: return@runCatching
+            if (!dir.exists() && !dir.mkdirs()) return@runCatching
+            val target = File(dir, "bubble_library.json")
+            val temp = File(dir, "bubble_library.json.tmp")
+            FileOutputStream(temp).use { stream ->
+                stream.write(value.toByteArray(Charsets.UTF_8))
+                stream.fd.sync()
+            }
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+        }
     }
 
     private fun read(): JSONArray {
+        val durable = runCatching {
+            val file = localDataDir()?.let { File(it, "bubble_library.json") }
+            if (file?.isFile == true) JSONArray(file.readText(Charsets.UTF_8)) else null
+        }.getOrNull()
+        if (durable != null) {
+            runCatching { ConfigManager.getDefaultConfig().edit().putString(KEY, durable.toString()).commit() }
+            runCatching { ConfigManager.getCache().edit().putString(KEY, durable.toString()).commit() }
+            return durable
+        }
         val primary = runCatching {
             JSONArray(ConfigManager.getDefaultConfig().getStringOrDefault(KEY, "[]"))
         }.getOrDefault(JSONArray())
-        if (primary.length() > 0) return primary
+        if (primary.length() > 0) { persist(primary); return primary }
         val backup = runCatching {
             JSONArray(ConfigManager.getCache().getStringOrDefault(KEY, "[]"))
         }.getOrDefault(JSONArray())
-        if (backup.length() > 0) {
-            persist(backup)
-            return backup
-        }
+        if (backup.length() > 0) { persist(backup); return backup }
         return primary
     }
 
@@ -354,22 +379,101 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
 
     fun show(context: Context) {
         val rows = read()
-        if (rows.length() == 0) {
-            AlertDialog.Builder(context).setTitle("本地气泡收藏")
-                .setMessage("还没有收藏气泡。请在 TNT 控件探测器中选中一条带气泡的消息并点击「保存本消息气泡」，TNT 会自动拉取当前消息并识别、收藏气泡 ID。")
-                .setPositiveButton("知道了", null).show()
-            return
-        }
         val labels = (0 until rows.length()).map { i ->
             val row = rows.getJSONObject(i)
-            "◉  ${row.optString("name")}\nID：${row.optString("id")}"
+            "◉  ${row.optString("name")}\\nID：${row.optString("id")}"
         }.toTypedArray()
-        AlertDialog.Builder(context).setTitle("本地气泡库 · ${rows.length()} 个")
+        val builder = AlertDialog.Builder(context)
+            .setTitle("TNT 气泡库 · ${rows.length()} 个")
             .setItems(labels) { _, which ->
                 val row = rows.optJSONObject(which) ?: return@setItems
                 showDetail(context, row)
             }
-            .setNegativeButton("关闭", null).show()
+            .setPositiveButton("导出 JSON") { _, _ ->
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("TNT 气泡库", exportJson()))
+                Toast.makeText(context, "气泡数据 JSON 已复制，可保存为备份文件", Toast.LENGTH_LONG).show()
+            }
+            .setNeutralButton("导入 / 清理") { _, _ -> showImportAndCleanup(context) }
+            .setNegativeButton("关闭", null)
+        if (rows.length() == 0) builder.setMessage("暂无收藏。可导入 JSON 备份，或在消息控件菜单中保存气泡。")
+        builder.show()
+    }
+
+    fun exportJson(): String = JSONObject()
+        .put("format", "TNT-BUBBLES")
+        .put("version", 1)
+        .put("exportedAt", System.currentTimeMillis())
+        .put("bubbles", read()).toString(2)
+
+    private fun showImportAndCleanup(context: Context) {
+        val input = EditText(context).apply {
+            hint = "粘贴 TNT 气泡库导出的 JSON"
+            minLines = 4
+            maxLines = 10
+        }
+        AlertDialog.Builder(context).setTitle("气泡数据管理")
+            .setView(input)
+            .setPositiveButton("导入 JSON") { _, _ ->
+                val incoming = runCatching {
+                    val raw = input.text.toString()
+                    val root = JSONObject(raw)
+                    root.optJSONArray("bubbles") ?: JSONArray(raw)
+                }.getOrElse {
+                    Toast.makeText(context, "导入失败：JSON 格式不正确", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val current = read()
+                var added = 0
+                for (i in 0 until incoming.length()) {
+                    val item = incoming.optJSONObject(i) ?: continue
+                    val id = item.optString("id")
+                    if (!id.matches(Regex("[0-9]{1,12}"))) continue
+                    var exists = false
+                    for (j in 0 until current.length()) {
+                        if (current.optJSONObject(j)?.optString("id") == id) { exists = true; break }
+                    }
+                    if (!exists) {
+                        val name = item.optString("name").takeIf { it.isNotBlank() && !isGenericBubbleName(it) } ?: "气泡 $id"
+                        val normalized = JSONObject().put("id", id).put("name", name)
+                            .put("createdAt", item.optLong("createdAt", System.currentTimeMillis()))
+                        item.optString("imageUrl").takeIf { it.startsWith("https://") }?.let { normalized.put("imageUrl", it) }
+                        current.put(normalized); added++
+                    }
+                }
+                persist(current)
+                Toast.makeText(context, "已导入 $added 个新气泡，重复 ID 已跳过", Toast.LENGTH_LONG).show()
+            }
+            .setNeutralButton("清理无效收藏") { _, _ ->
+                val rowsNow = read()
+                val seen = HashSet<String>()
+                var removed = 0
+                for (i in rowsNow.length() - 1 downTo 0) {
+                    val id = rowsNow.optJSONObject(i)?.optString("id").orEmpty()
+                    if (!id.matches(Regex("[0-9]{1,12}")) || !seen.add(id)) {
+                        rowsNow.remove(i); removed++
+                    } else if (isGenericBubbleName(rowsNow.optJSONObject(i)?.optString("name").orEmpty())) {
+                        rowsNow.optJSONObject(i)?.put("name", "气泡 $id")
+                    }
+                }
+                persist(rowsNow)
+                var tempRemoved = 0
+                runCatching {
+                    localDataDir()?.listFiles()?.filter { it.isFile && it.name.endsWith(".tmp") }?.forEach {
+                        if (it.delete()) tempRemoved++
+                    }
+                }
+                Toast.makeText(context, "清理完成：无效/重复收藏 $removed 条，临时文件 $tempRemoved 个", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("取消", null).show()
+    }
+
+    private fun isGenericBubbleName(name: String): Boolean {
+        val value = name.trim()
+        return value.length < 2 || value.contains("手机统一登录") ||
+            value.contains("登录") || value.contains("安全验证") ||
+            value.contains("SVIP", true) || value.equals("QQ", true) ||
+            value.contains("网页无法打开") || value.contains("轻松聊出趣")
     }
 
     private fun showDetail(context: Context, row: JSONObject) {
@@ -548,15 +652,13 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 } finally { connection.disconnect() }
             }.getOrDefault("")
             if (html.isBlank()) continue
-            val title = Regex("(?is)<title[^>]*>(.*?)</title>").find(html)?.groupValues?.getOrNull(1)
-                ?.replace(Regex("<[^>]+>"), "")?.replace("&amp;", "&")?.trim().orEmpty()
-            if (title.length in 2..48 &&
-                !title.equals("QQ", true) &&
-                !title.contains("SVIP", true) &&
-                !title.contains("轻松聊出趣")) return title
-            val jsonName = Regex("(?i)[\"'](?:itemName|bubbleName|name)[\"']\\s*:\\s*[\"']([^\"']{2,48})[\"']")
-                .find(html)?.groupValues?.getOrNull(1)?.trim()
-            if (!jsonName.isNullOrBlank() && !jsonName.contains("SVIP", true)) return jsonName
+            // The page title belongs to QQ's login shell on some devices; never use it as product metadata.
+            val jsonName = Regex("(?i)[\\"'](?:itemName|item_name|bubbleName|bubble_name|vasName|gxhName|dressName|itemTitle)[\\"']\\s*:\\s*[\\"']([^\\"']{2,48})[\\"']")
+                .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            if (jsonName.isNotBlank() && !isGenericBubbleName(jsonName)) return jsonName
+            val metaName = Regex("(?i)<meta[^>]+(?:property|name)=[\\"'](?:og:title|twitter:title|description)[\\"'][^>]+content=[\\"']([^\\"']{2,48})[\\"']")
+                .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            if (metaName.isNotBlank() && !isGenericBubbleName(metaName)) return metaName
         }
         return null
     }
