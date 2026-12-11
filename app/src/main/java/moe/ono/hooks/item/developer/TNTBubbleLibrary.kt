@@ -440,29 +440,48 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     private fun openOfficialDetail(context: Context, row: JSONObject) {
         val id = row.optString("id")
         if (!id.matches(Regex("[0-9]{1,12}"))) return
-        val url = "https://club.vip.qq.com/openKuikly/vas_gxh_dress_detail" +
+        val legacyUrl = "https://zb.vip.qq.com/mall/item-detail?appid=2&itemid=$id&_nav_titleclr=000000&_nav_txtclr=000000"
+        val kuiklyUrl = "https://club.vip.qq.com/openKuikly/vas_gxh_dress_detail" +
             "?open_kuikly_info=%7B%22bundle_name%22%3A%22vas_gxh_dress_detail%22%7D" +
             "&qqmc_config=vas_kuikly_config&page_name=vas_gxh_dress_detail&from=share" +
             "&kr_turbo_display=2_2143287&app_id=2&item_id=$id&bottom_nav_bar_immersive=1"
-        val launchedInQQ = runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                .setPackage("com.tencent.mobileqq")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-        }.isSuccess
-        if (!launchedInQQ) {
-            val launchedExternal = runCatching {
+
+        fun open(url: String) {
+            val launchedInQQ = runCatching {
                 context.startActivity(
                     Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                        .setPackage("com.tencent.mobileqq")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }.isSuccess
-            if (!launchedExternal) {
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("QQ 气泡详情", url))
-                Toast.makeText(context, "无法启动浏览器，详情链接已复制", Toast.LENGTH_LONG).show()
+            if (!launchedInQQ) {
+                val launchedExternal = runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.isSuccess
+                if (!launchedExternal) {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("QQ 气泡详情", url))
+                    Toast.makeText(context, "无法启动浏览器，详情链接已复制", Toast.LENGTH_LONG).show()
+                }
             }
         }
+
+        AlertDialog.Builder(context)
+            .setTitle("官方气泡详情 · $id")
+            .setItems(arrayOf("兼容商城详情入口（优先）", "新版 Kuikly 详情入口", "复制新版详情链接")) { _, which ->
+                when (which) {
+                    0 -> open(legacyUrl)
+                    1 -> open(kuiklyUrl)
+                    2 -> {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("QQ 气泡详情", kuiklyUrl))
+                        Toast.makeText(context, "已复制新版官方详情链接", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     /** Fetch preview images from QQ's public bubble preview CDN, not the Kuikly shell page. */
