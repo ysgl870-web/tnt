@@ -21,6 +21,7 @@ import com.tencent.qqnt.kernel.nativeinterface.MsgRecord
 import moe.ono.hooks.base.api.QQMessageViewListener
 import java.util.WeakHashMap
 import moe.ono.config.ConfigManager
+import moe.ono.config.CacheConfig
 import moe.ono.hooks._base.BaseSwitchFunctionHookItem
 import moe.ono.hooks._core.annotation.HookItem
 import moe.ono.hooks.item.chat.QQBubbleRedirect
@@ -54,6 +55,8 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     override fun onViewUpdateAfter(msgItemView: View, msgRecord: Any) {
         val record = msgRecord as? MsgRecord ?: return
         synchronized(messageViews) { messageViews[msgItemView] = record }
+        // Rehydrate the current-message fallback after QQ process recreation.
+        runCatching { CacheConfig.setMsgRecord(record) }
     }
 
     private fun findMessageRecord(view: View): MsgRecord? {
