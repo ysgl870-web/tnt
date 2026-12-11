@@ -235,29 +235,33 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     }
 
     private fun extractBubbleId(record: Any): String {
-        // Prefer the observed QQNT response path from the user's pulled packet.
+        // Prefer element 9 -> field 1, the user's later-confirmed PB elem field.
+        // The old element 37 -> field 16 route is intentionally the lowest-priority fallback.
         val serialized = runCatching { record.toString() }.getOrDefault("")
         runCatching {
             val root = org.json.JSONObject(serialized)
-            val id = root.optJSONObject("6")
-                ?.optJSONObject("3")
-                ?.optJSONObject("1")
-                ?.optJSONArray("2")
-                ?.optJSONObject(0)
-                ?.optJSONObject("37")
-                ?.optLong("16", 0L) ?: 0L
+            val elements = root.optJSONObject("6")?.optJSONObject("3")
+                ?.optJSONObject("1")?.optJSONArray("2")
+            fun findElementNine(node: org.json.JSONArray?): Long {
+                if (node == null) return 0L
+                for (i in 0 until node.length()) {
+                    val id = node.optJSONObject(i)?.optJSONObject("9")?.optLong("1", 0L) ?: 0L
+                    if (id in 1..9_223_372_036_854_775_807L) return id
+                }
+                return 0L
+            }
+            val id = findElementNine(elements)
             if (id > 0L) return id.toString()
         }
-        // Also handle Gson/JSON-like MsgRecord serializers and wrappers.
+        // Also handle Gson/JSON-like MsgRecord serializers and wrappers, still preferring field 9.
         runCatching {
             val root = org.json.JSONObject(serialized)
             fun find(node: Any?): String {
                 if (node is org.json.JSONObject) {
-                    val direct37 = node.optJSONObject("37")?.optLong("16", 0L) ?: 0L
-                    if (direct37 > 0L) return direct37.toString()
-                    // Alternate element encoding seen in pb elem: element 9 -> field 1.
                     val direct9 = node.optJSONObject("9")?.optLong("1", 0L) ?: 0L
                     if (direct9 > 0L) return direct9.toString()
+                    val direct37 = node.optJSONObject("37")?.optLong("16", 0L) ?: 0L
+                    if (direct37 > 0L) return direct37.toString()
                     val keys = node.keys()
                     while (keys.hasNext()) {
                         val found = find(node.opt(keys.next()))
