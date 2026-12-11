@@ -5,6 +5,7 @@ import android.content.Context
 import android.webkit.JavascriptInterface
 import de.robv.android.xposed.XposedHelpers.findMethodExact
 import moe.ono.config.CacheConfig
+import moe.ono.config.ConfigManager
 import moe.ono.hooks._base.BaseClickableFunctionHookItem
 import moe.ono.hooks._core.annotation.HookItem
 import moe.ono.hooks._core.factory.HookItemFactory.getItem
@@ -24,6 +25,13 @@ import java.lang.reflect.Method
 class QQBubbleRedirect : BaseClickableFunctionHookItem() {
     @Throws(Throwable::class)
     override fun entry(classLoader: ClassLoader) {
+        // Restore the selected bubble if QQ recreated its private cache directory.
+        runCatching {
+            val savedId = ConfigManager.getDefaultConfig()
+                .getStringOrDefault(KEY_ACTIVE_BUBBLE, "")
+                .takeIf { it.matches(Regex("[0-9]{1,12}")) }
+            if (savedId != null && !File(CACHE_FILE).exists()) writeCacheFile(savedId)
+        }.onFailure { Logger.e("QQBubbleRedirect restore failed", it) }
         try {
             val mI: Method = findMethodExact("com.tencent.mobileqq.bubble.BubbleManager".clazz,
                 "I", String::class.java)
@@ -147,7 +155,7 @@ class QQBubbleRedirect : BaseClickableFunctionHookItem() {
                         customButton.style.whiteSpace = 'nowrap';
                         customButton.setAttribute('data-custom-button', 'true');
                         customButton.onclick = function() {
-                            alert("气泡 $itemId 已尝试应用，重启生效");
+                            alert("气泡 $itemId 已尝试应用");
                             obj.onCustomButtonClicked("$itemId");
                         };
                         button.parentNode.insertBefore(customButton, button.nextSibling);
@@ -183,27 +191,50 @@ class QQBubbleRedirect : BaseClickableFunctionHookItem() {
             }
         }
 
-         fun createCacheFile(id: String) {
+        private const val KEY_ACTIVE_BUBBLE = "tnt.bubble.redirect.active_id"
+
+        fun createCacheFile(id: String) {
+            if (!id.matches(Regex("[0-9]{1,12}"))) {
+                Logger.e("[QQBubbleRedirect] invalid bubble id: $id")
+                return
+            }
+            runCatching {
+                ConfigManager.getDefaultConfig().edit().putString(KEY_ACTIVE_BUBBLE, id).apply()
+            }.onFailure { Logger.e("[QQBubbleRedirect] persist active id failed", it) }
+            writeCacheFile(id)
+            // Best-effort live refresh; the durable cache is still used on next QQ start.
+            runCatching { invokeGetAioVasMsgData() }
+                .onFailure { Logger.w("QQBubbleRedirect live refresh unavailable", it) }
+        }
+
+        private fun writeCacheFile(id: String) {
             val jsonContent =
                 "{\"animations\":{\"stc1\":{\"align\":\"BL\",\"alpha\":\"false\",\"count\":\"12\",\"cycle_count\":\"3\",\"rect\":[\"0\",\"-80\",\"56\",\"80\"],\"time\":\"100\",\"type\":\"static\",\"zip_name\":\"voice\"}},\"color\":\"0xFFffffff\",\"id\":2727,\"key_animations\":[{\"align\":\"BL\",\"animation\":\"stc1\",\"count\":\"12\",\"cycle_count\":\"3\",\"key_word\":[\"我\",\"你\",\"他\",\"她\",\"它\",\"爱\",\"乐\",\"美\",\"高兴\",\"笑\",\"好\",\"的\",\"那\",\"拜拜\",\"么么\",\"晚安\",\"乖\",\"帅\",\"睡\",\"想\",\"是\",\"88\",\"不\",\"啊\",\"哈\",\"嗯\",\"呵\"],\"rect\":[\"0\",\"-80\",\"56\",\"80\"],\"time\":\"100\",\"version\":1516189158,\"zip_name\":\"voice\"}],\"link_color\":\"0xFF04018d\",\"loopList\":[#>id<#],\"name\":\"七彩心情\",\"version\":1516189158,\"voice_animation\":{\"align\":\"BL\",\"animation\":\"stc1\",\"count\":\"12\",\"rect\":[\"0\",\"-80\",\"56\",\"80\"],\"time\":\"100\"},\"zoom_point\":[\"65\",\"56\"]}"
             val cacheFile = File(CACHE_FILE)
-            cacheFile.delete()
-
             try {
-                if (!cacheFile.parentFile?.exists()!!) {
-                    cacheFile.parentFile?.mkdirs()
+                cacheFile.parentFile?.let {
+                    if (!it.exists() && !it.mkdirs()) throw IOException("无法创建缓存目录")
                 }
-                FileOutputStream(cacheFile).use { fos ->
-                    fos.write(jsonContent.replace("#>id<#", id).toByteArray())
+                val tempFile = File(cacheFile.parentFile, cacheFile.name + ".tmp")
+                FileOutputStream(tempFile).use { fos ->
+                    fos.write(jsonContent.replace("#>id<#", id).toByteArray(Charsets.UTF_8))
+                    fos.fd.sync()
                 }
-                Logger.i("[QQBubbleRedirect] 缓存文件创建成功: $CACHE_FILE")
+                if (cacheFile.exists() && !cacheFile.delete()) throw IOException("无法替换旧缓存")
+                if (!tempFile.renameTo(cacheFile)) {
+                    tempFile.copyTo(cacheFile, overwrite = true)
+                    tempFile.delete()
+                }
+                Logger.i("[QQBubbleRedirect] cache file updated: $CACHE_FILE, id=$id")
             } catch (e: IOException) {
-                Logger.i("[QQBubbleRedirect] 缓存文件创建失败: ", e)
+                Logger.e("[QQBubbleRedirect] cache file update failed", e)
             }
         }
 
         fun getItemId(): String {
             try {
+                val persisted = ConfigManager.getDefaultConfig().getStringOrDefault(KEY_ACTIVE_BUBBLE, "")
+                if (persisted.matches(Regex("[0-9]{1,12}"))) return persisted
                 val cacheFile = File(CACHE_FILE)
                 if (cacheFile.exists()) {
                     val jsonContent = cacheFile.readText()
@@ -230,7 +261,8 @@ class QQBubbleRedirect : BaseClickableFunctionHookItem() {
             fun onCustomButtonClicked(itemId: String) {
                 Logger.d("itemID: $itemId")
                 createCacheFile(itemId)
-                Toasts.show(context, Toasts.TYPE_SUCCESS, "done")
+                runCatching { invokeGetAioVasMsgData() }
+                Toasts.show(context, Toasts.TYPE_SUCCESS, "已保存气泡，正在尝试即时刷新")
 
             }
         }
