@@ -195,13 +195,30 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
                     }
                     return@execute
                 }
-                val result = runCatching { requestGoogleTranslate(text, detected, to) }
-                    .getOrElse {
-                        runCatching { requestMyMemory(text, detected, to) }
-                            .getOrElse { fallback -> throw IOException("翻译服务暂不可用：${fallback.message ?: it.message}") }
+                val providers = listOf<(String, String, String) -> String>(
+                    ::requestGoogleTranslate,
+                    ::requestMyMemory,
+                    ::requestLingvaTranslate
+                )
+                var result: String? = null
+                val errors = ArrayList<String>()
+                for (provider in providers) {
+                    try {
+                        val candidate = provider(text, detected, to).trim()
+                        if (candidate.isNotBlank() && candidate != text.trim()) {
+                            result = candidate
+                            break
+                        }
+                        errors.add("服务返回空结果或未翻译")
+                    } catch (failure: Throwable) {
+                        errors.add(failure.message ?: failure.javaClass.simpleName)
                     }
+                }
+                val translated = result ?: throw IOException(
+                    "翻译服务暂不可用（已依次尝试 Google、MyMemory、Lingva）：${errors.take(3).joinToString("；")}"
+                )
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    onReady(detected, result)
+                    onReady(detected, translated)
                 }
             } catch (error: Throwable) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -261,6 +278,28 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
             val result = org.json.JSONObject(body).optJSONObject("responseData")?.optString("translatedText").orEmpty()
             result.takeIf { it.isNotBlank() } ?: throw IOException("备用翻译没有返回译文")
         } finally { connection.disconnect() }
+    }
+
+    /** Third independent fallback; instances can be rate-limited, so failures are non-fatal. */
+    private fun requestLingvaTranslate(text: String, from: String, to: String): String {
+        val url = URL("https://lingva.ml/api/v1/${enc(from)}/${enc(to)}/${enc(text.take(2400))}")
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 4500
+            readTimeout = 7000
+            setRequestProperty("User-Agent", "Mozilla/5.0 TNT-Android")
+            setRequestProperty("Accept", "application/json")
+        }
+        return try {
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                .bufferedReader(Charsets.UTF_8).use { it.readText() }
+            if (code !in 200..299) throw IOException("Lingva HTTP $code")
+            val result = org.json.JSONObject(body).optString("translation").trim()
+            result.takeIf { it.isNotBlank() } ?: throw IOException("Lingva 没有返回译文")
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
