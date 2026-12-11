@@ -198,7 +198,8 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
                 val providers = listOf<(String, String, String) -> String>(
                     ::requestGoogleTranslate,
                     ::requestMyMemory,
-                    ::requestLingvaTranslate
+                    ::requestLingvaTranslate,
+                    ::requestLibreTranslateMirrors
                 )
                 var result: String? = null
                 val errors = ArrayList<String>()
@@ -302,6 +303,59 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
         }
     }
 
+    /**
+     * LibreTranslate-compatible public mirrors are used as additional independent
+     * fallbacks. Each mirror has a short timeout; an unavailable instance never blocks
+     * the next provider for the full default socket timeout.
+     */
+    private fun requestLibreTranslateMirrors(text: String, from: String, to: String): String {
+        val endpoints = listOf(
+            "https://translate.terraprint.co/translate",
+            "https://translate.argosopentech.com/translate",
+            "https://libretranslate.de/translate"
+        )
+        val errors = ArrayList<String>()
+        for (endpoint in endpoints) {
+            val connection = try {
+                URL(endpoint).openConnection() as HttpURLConnection
+            } catch (failure: Throwable) {
+                errors.add(failure.message ?: "连接失败")
+                continue
+            }
+            try {
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.connectTimeout = 2800
+                connection.readTimeout = 4200
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.setRequestProperty("Accept", "application/json")
+                connection.setRequestProperty("User-Agent", "TNT-Android")
+                val payload = org.json.JSONObject()
+                    .put("q", text.take(4000))
+                    .put("source", from)
+                    .put("target", to)
+                    .put("format", "text")
+                    .toString()
+                connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                if (code !in 200..299) {
+                    errors.add(endpoint.substringAfter("://").substringBefore("/") + ": HTTP " + code)
+                    continue
+                }
+                val translated = org.json.JSONObject(body).optString("translatedText").trim()
+                if (translated.isNotBlank()) return translated
+                errors.add("实例返回空译文")
+            } catch (failure: Throwable) {
+                errors.add(failure.message ?: failure.javaClass.simpleName)
+            } finally {
+                connection.disconnect()
+            }
+        }
+        throw IOException("LibreTranslate 镜像均无响应：" + errors.take(3).joinToString("；"))
+    }
+
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     private fun extractMessageText(record: MsgRecord): String {
@@ -369,7 +423,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
             content.addView(from)
             content.addView(to)
             content.addView(TextView(context).apply {
-                text = "翻译改为在线接口：优先 Google Translate，失败后自动切换 MyMemory。无需下载语言包；翻译文本会发送给翻译服务商处理，不经过 TNT 云端。请确保 QQ 可访问互联网。译文紧跟对应正文，每条消息只显示一条译文。"
+                text = "在线翻译多源自动切换：Google、MyMemory、Lingva 与多个 LibreTranslate 镜像。单个服务超时或返回异常会自动尝试下一个；翻译文本会发送给对应翻译服务商处理，不经过 TNT 云端。请确保 QQ 可访问互联网。译文紧跟对应正文，每条消息只显示一条译文。"
                 textSize = 11f
                 setTextColor(0xFF718096.toInt())
                 setPadding(0, dp(context, 10), 0, 0)
