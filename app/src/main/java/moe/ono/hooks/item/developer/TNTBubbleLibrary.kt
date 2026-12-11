@@ -503,12 +503,19 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         }
         persist(rows)
         var tempRemoved = 0
+        var orphanImages = 0
         runCatching {
             localDataDir()?.listFiles()?.filter { it.isFile && it.name.endsWith(".tmp") }?.forEach {
                 if (it.delete()) tempRemoved++
             }
+            val validIds = (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.optString("id") }.toSet()
+            localDataDir()?.let { File(it, "bubble_images") }?.listFiles()?.filter { it.isFile }?.forEach { image ->
+                if (image.nameWithoutExtension !in validIds) {
+                    if (image.delete()) orphanImages++
+                }
+            }
         }
-        Toast.makeText(context, "清理完成：无效/重复收藏 $removed 条，临时文件 $tempRemoved 个；有效收藏已保留", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, "清理完成：无效/重复收藏 $removed 条、孤立图片 $orphanImages 张、临时文件 $tempRemoved 个；有效收藏已保留", Toast.LENGTH_LONG).show()
     }
 
     private fun isGenericBubbleName(name: String): Boolean {
@@ -651,6 +658,16 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 persistMetadata(row)
                 nameTarget.post { if (nameTarget.isAttachedToWindow) nameTarget.text = fetchedName }
             }
+            val imageFile = runCatching {
+                val dir = localDataDir()?.let { File(it, "bubble_images") } ?: return@runCatching null
+                if (!dir.exists()) dir.mkdirs()
+                File(dir, "$id.png")
+            }.getOrNull()
+            val localBitmap = imageFile?.takeIf { it.isFile }?.let { runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() }
+            if (localBitmap != null) {
+                target.post { if (target.isAttachedToWindow) target.setImageBitmap(localBitmap) }
+                return@execute
+            }
             val cachedUrl = row.optString("imageUrl").takeIf { it.startsWith("https://") }
             val candidates = listOfNotNull(
                 cachedUrl,
@@ -674,6 +691,16 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 if (bitmap != null) {
                     row.put("imageUrl", candidate)
                     persistMetadata(row)
+                    runCatching {
+                        imageFile?.let { file ->
+                            file.parentFile?.let { if (!it.exists()) it.mkdirs() }
+                            FileOutputStream(file).use { output ->
+                                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)
+                                output.flush()
+                                output.fd.sync()
+                            }
+                        }
+                    }
                     target.post { if (target.isAttachedToWindow) target.setImageBitmap(bitmap) }
                     return@execute
                 }
