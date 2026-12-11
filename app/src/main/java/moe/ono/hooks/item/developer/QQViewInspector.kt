@@ -1612,6 +1612,9 @@ private class InspectorOverlay private constructor(
         addRow("⌁  协议保存查看" to { TNTProtocolCapture.show(activity) },
             (if (TNTProtocolCapture.isCaptureEnabled()) "◉  协议抓取：已开启" else "○  协议抓取：已关闭") to {
                 val enabled = TNTProtocolCapture.toggleCapture()
+                if (enabled) runCatching {
+                    TNTProtocolCaptureHook.installCaptureHooks(activity.classLoader)
+                }.onFailure { Logger.w("TNT protocol hooks could not be installed from floating panel", it) }
                 showInspectorToast(if (enabled) "协议抓取已开启：仅记录符合条件的结构化请求，不保存普通聊天消息" else "协议抓取已关闭")
                 buildToolbar()
             },
