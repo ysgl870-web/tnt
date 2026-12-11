@@ -729,7 +729,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             }.getOrDefault("")
             if (html.isBlank()) continue
             // The page title belongs to QQ's login shell on some devices; never use it as product metadata.
-            val jsonName = Regex("""(?i)["'](?:itemName|item_name|bubbleName|bubble_name|vasName|gxhName|dressName|itemTitle)["']\\s*:\\s*["']([^"']{2,48})["']""")
+            val jsonName = Regex("""(?i)["'](?:itemName|item_name|bubbleName|bubble_name|vasName|gxhName|dressName|itemTitle)["']\s*:\s*["']([^"']{2,48})["']""")
                 .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
             if (jsonName.isNotBlank() && !isGenericBubbleName(jsonName)) return jsonName
             val metaName = Regex("""(?i)<meta[^>]+(?:property|name)=["'](?:og:title|twitter:title|description)["'][^>]+content=["']([^"']{2,48})["']""")
