@@ -19,11 +19,13 @@ import moe.ono.config.ConfigManager
 import moe.ono.hooks._base.BaseSwitchFunctionHookItem
 import moe.ono.hooks._base.BaseClickableFunctionHookItem
 import moe.ono.hooks._core.annotation.HookItem
-import moe.ono.hooks.base.api.QQMessageViewListener
 import moe.ono.util.FunProtoData
 import moe.ono.util.FunProtoData.getUnpPackage
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import moe.ono.constants.Constants
 import java.util.concurrent.atomic.AtomicBoolean
 
 @HookItem(
@@ -98,12 +100,6 @@ class TNTProtocolCaptureHook : BaseSwitchFunctionHookItem() {
                     hooked++
                 }
             }.onFailure { android.util.Log.e("TNTProtocolCapture", "response hook failed", it) }
-            runCatching {
-                QQMessageViewListener.addMessageViewUpdateListener(
-                    moe.ono.hooks._core.factory.HookItemFactory.getItem(TNTProtocolCaptureHook::class.java),
-                    ArkMessageListener
-                )
-            }
             android.util.Log.i("TNTProtocolCapture", "native protocol hooks installed: $hooked")
             if (hooked == 0) installed.set(false)
         }
@@ -145,24 +141,6 @@ class TNTProtocolCaptureHook : BaseSwitchFunctionHookItem() {
 class TNTProtocolCaptureViewer : BaseClickableFunctionHookItem() {
     override fun entry(classLoader: ClassLoader) = Unit
     override fun onClick(context: Context) = TNTProtocolCapture.show(context)
-}
-
-private object ArkMessageListener : QQMessageViewListener.OnChatViewUpdateListener {
-    override fun onViewUpdateAfter(msgItemView: View, msgRecord: Any) {
-        runCatching {
-            val elements = msgRecord.javaClass.methods.firstOrNull {
-                it.parameterTypes.isEmpty() && it.name == "getElements"
-            }?.invoke(msgRecord) as? Iterable<*> ?: return
-            elements.forEach { element ->
-                if (element == null) return@forEach
-                val className = element.javaClass.name
-                if (!className.contains("Ark", true) &&
-                    element.javaClass.methods.none { it.name.contains("Ark", true) }) return@forEach
-                val payload = TNTProtocolCapture.extractArkPayload(element)
-                if (payload.isNotBlank()) TNTProtocolCapture.recordStructured("ARK", "MsgRecord/$className", payload)
-            }
-        }.onFailure { android.util.Log.w("TNTProtocolCapture", "Ark extraction failed", it) }
-    }
 }
 
 object TNTProtocolCapture {
