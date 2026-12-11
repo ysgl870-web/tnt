@@ -2,6 +2,9 @@ package moe.ono.hooks.item.developer
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.util.Base64
 import android.graphics.Color
 import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
@@ -401,47 +404,131 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             .setNegativeButton("关闭", null).show()
     }
 
+    private fun decodeMqapiTarget(raw: String): String? = runCatching {
+        val encodedQuery = Uri.parse(raw).encodedQuery ?: return@runCatching null
+        // QQ sometimes percent-encodes the complete query string:
+        // mqapi://forward/url?src_type%3Dweb%26version%3D1%26url_prefix%3D...
+        val decodedQuery = Uri.decode(encodedQuery)
+        val prefix = Regex("(?:^|&)url_prefix=([^&]+)").find(decodedQuery)
+            ?.groupValues?.getOrNull(1) ?: return@runCatching null
+        val normalized = prefix.replace(' ', '+')
+        val bytes = runCatching {
+            Base64.decode(normalized, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        }.getOrElse {
+            Base64.decode(normalized, Base64.DEFAULT)
+        }
+        String(bytes, Charsets.UTF_8).takeIf { it.startsWith("https://") || it.startsWith("http://") }
+    }.getOrNull()
+
     private fun openOfficialDetail(context: Context, row: JSONObject) {
         val id = row.optString("id")
-        if (id.isBlank() || id == "0") return
+        if (!id.matches(Regex("[0-9]{1,12}"))) return
         val url = "https://club.vip.qq.com/openKuikly/vas_gxh_dress_detail" +
             "?open_kuikly_info=%7B%22bundle_name%22%3A%22vas_gxh_dress_detail%22%7D" +
             "&qqmc_config=vas_kuikly_config&page_name=vas_gxh_dress_detail&from=share" +
             "&kr_turbo_display=2_2143287&app_id=2&item_id=$id&bottom_nav_bar_immersive=1"
-        val web = WebView(context).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView, loadedUrl: String) {
-                    super.onPageFinished(view, loadedUrl)
-                    // QQ's Kuikly page is dynamic; collect the title and image URL when
-                    // exposed as document metadata, while keeping the live page visible.
-                    val script = "(function(){var m=function(s){var e=document.querySelector(s);return e?(e.content||e.src||''):'';};return JSON.stringify({title:document.title||m('meta[property=\"og:title\"]'),image:m('meta[property=\"og:image\"]')||m('meta[name=\"twitter:image\"]')||(document.querySelector('img')||{}).src||''});})()"
-                    evaluateJavascript(script) { raw ->
-                        runCatching {
-                            val decoded = org.json.JSONTokener(raw ?: "null").nextValue() as? String ?: return@runCatching
-                            val value = org.json.JSONObject(decoded)
-                            val title = value.optString("title").trim()
-                            val image = value.optString("image").trim()
-                            if (title.isNotBlank() && title != "QQ") row.put("name", title.take(60))
-                            if (image.startsWith("http")) row.put("imageUrl", image)
-                            row.put("detailUrl", url)
-                            val rows = read()
-                            for (i in 0 until rows.length()) {
-                                val item = rows.optJSONObject(i) ?: continue
-                                if (item.optString("id") == id) {
-                                    item.put("name", row.optString("name"))
-                                    item.put("imageUrl", row.optString("imageUrl"))
-                                    item.put("detailUrl", url)
-                                }
-                            }
-                            ConfigManager.getDefaultConfig().edit().putString(KEY, rows.toString()).apply()
+        val web = WebView(context)
+        var mqapiUnwrapped = false
+        web.settings.javaScriptEnabled = true
+        web.settings.domStorageEnabled = true
+        web.settings.loadsImagesAutomatically = true
+        web.settings.useWideViewPort = true
+        web.settings.loadWithOverviewMode = true
+        web.settings.userAgentString = web.settings.userAgentString + " QQ/Android TNT"
+        fun interceptNavigation(view: WebView, raw: String): Boolean {
+            val scheme = runCatching { Uri.parse(raw).scheme?.lowercase() }.getOrNull().orEmpty()
+            if (scheme == "http" || scheme == "https") return false
+            if (scheme == "mqapi" || scheme == "mqqapi") {
+                val target = decodeMqapiTarget(raw)
+                // The native QQ wrapper usually carries the real HTTPS URL in url_prefix.
+                // Load that URL directly instead of letting Android WebView throw
+                // ERR_UNKNOWN_URL_SCHEME. Guard against the wrapper pointing back to itself.
+                if (!mqapiUnwrapped && target != null && target != url) {
+                    mqapiUnwrapped = true
+                    view.loadUrl(target)
+                } else {
+                    Toast.makeText(context, "QQ 请求了内部跳转，已拦截异常 Scheme；可复制详情链接后在 QQ 浏览器打开", Toast.LENGTH_LONG).show()
+                }
+                return true
+            }
+            // Never pass unknown schemes back to WebView.
+            return true
+        }
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean =
+                interceptNavigation(view, request.url.toString())
+
+            @Suppress("DEPRECATION")
+            override fun shouldOverrideUrlLoading(view: WebView, rawUrl: String): Boolean =
+                interceptNavigation(view, rawUrl)
+
+            override fun onPageFinished(view: WebView, loadedUrl: String) {
+                super.onPageFinished(view, loadedUrl)
+                val script = """
+                    (function(){
+                      var meta=function(s){var e=document.querySelector(s);return e?(e.content||e.src||''):'';};
+                      var title=meta('meta[property="og:title"]')||meta('meta[name="twitter:title"]')||document.title||'';
+                      var images=[];
+                      document.querySelectorAll('img').forEach(function(e){
+                        var u=e.currentSrc||e.src||'';
+                        if(u && /^https?:/.test(u)) images.push({url:u,w:e.naturalWidth||e.width||0,h:e.naturalHeight||e.height||0,alt:e.alt||''});
+                      });
+                      document.querySelectorAll('*').forEach(function(e){
+                        var b=getComputedStyle(e).backgroundImage||'';
+                        var m=b.match(/url\(["']?(.*?)["']?\)/);
+                        if(m && m[1] && /^https?:/.test(m[1])) images.push({url:m[1],w:e.clientWidth||0,h:e.clientHeight||0,alt:''});
+                      });
+                      var text=(document.body&&document.body.innerText||'').slice(0,12000);
+                      return JSON.stringify({title:title,text:text,images:images});
+                    })()
+                """.trimIndent()
+                view.evaluateJavascript(script) { raw ->
+                    runCatching {
+                        val decoded = org.json.JSONTokener(raw ?: "null").nextValue() as? String ?: return@runCatching
+                        val data = JSONObject(decoded)
+                        val title = data.optString("title").trim()
+                        val body = data.optString("text")
+                        // Do not save generic QQ/SVIP landing-page titles as bubble names.
+                        val validTitle = title.takeIf {
+                            it.length in 2..48 && !it.equals("QQ", true) &&
+                                !it.contains("SVIP", true) && !it.contains("轻松聊出趣")
                         }
-                    }
+                        val images = data.optJSONArray("images") ?: JSONArray()
+                        var bestImage = ""
+                        var bestScore = 0
+                        for (i in 0 until images.length()) {
+                            val item = images.optJSONObject(i) ?: continue
+                            val imageUrl = item.optString("url")
+                            if (!imageUrl.startsWith("https://")) continue
+                            val w = item.optInt("w", 0)
+                            val h = item.optInt("h", 0)
+                            val score = (if (imageUrl.contains(id)) 1000 else 0) +
+                                (if (imageUrl.contains("gxh", true) || imageUrl.contains("bubble", true)) 300 else 0) +
+                                (if (w >= 80 && h >= 40) 100 else 0) +
+                                (if (w > 0 && h > 0) minOf(w * h / 10000, 100) else 0)
+                            if (score > bestScore) { bestScore = score; bestImage = imageUrl }
+                        }
+                        row.put("detailUrl", url)
+                        if (validTitle != null && (body.contains("气泡") || body.contains(id) || loadedUrl.contains("vas_gxh_dress_detail"))) {
+                            row.put("name", validTitle)
+                        }
+                        // Avoid caching unrelated QQ banners or the SVIP splash artwork.
+                        if (bestScore >= 300) row.put("imageUrl", bestImage)
+                        val rows = read()
+                        for (i in 0 until rows.length()) {
+                            val item = rows.optJSONObject(i) ?: continue
+                            if (item.optString("id") == id) {
+                                item.put("detailUrl", row.optString("detailUrl"))
+                                if (row.has("imageUrl")) item.put("imageUrl", row.optString("imageUrl"))
+                                if (row.optString("name") != "气泡 $id") item.put("name", row.optString("name"))
+                            }
+                        }
+                        ConfigManager.getDefaultConfig().edit().putString(KEY, rows.toString()).apply()
+                    }.onFailure { android.util.Log.w("TNTBubbleLibrary", "bubble metadata parse failed", it) }
                 }
             }
-            loadUrl(url)
         }
+        web.loadUrl(url)
         val width = (context.resources.displayMetrics.widthPixels * 0.92f).toInt()
         val height = (context.resources.displayMetrics.heightPixels * 0.72f).toInt()
         val webContainer = LinearLayout(context).apply {
@@ -456,16 +543,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("QQ 气泡详情", url))
                 Toast.makeText(context, "已复制官方详情链接", Toast.LENGTH_SHORT).show()
             }
+            .setOnDismissListener { web.stopLoading(); web.destroy() }
             .show()
-    }
-
-    private fun remove(id: String) {
-        val old = read()
-        val next = JSONArray()
-        for (i in 0 until old.length()) {
-            val row = old.optJSONObject(i) ?: continue
-            if (row.optString("id") != id) next.put(row)
-        }
-        ConfigManager.getDefaultConfig().edit().putString(KEY, next.toString()).apply()
     }
 }
