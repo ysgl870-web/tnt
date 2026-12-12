@@ -224,10 +224,6 @@ object TNTProtocolCapture {
         }
     }
 
-    private fun isCaptureEnabled(): Boolean = runCatching {
-        moe.ono.hooks._core.factory.HookItemFactory.getItem(TNTProtocolCaptureHook::class.java).isEnabled
-    }.getOrDefault(false)
-
     private fun decodeWup(bytes: ByteArray): String = runCatching {
         val proto = FunProtoData()
         proto.fromBytes(getUnpPackage(bytes))
