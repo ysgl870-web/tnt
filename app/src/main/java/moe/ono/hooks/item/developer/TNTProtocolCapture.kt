@@ -325,9 +325,9 @@ object TNTProtocolCapture {
                         .setPositiveButton("清空") { _, _ ->
                             clearRecords()
                             Toast.makeText(context, "协议记录已清空（本地备份同步删除）", Toast.LENGTH_SHORT).show()
-                        }.setNegativeButton("取消", null).show()
+                        }.setNegativeButton("取消", null).showTNTStarfield(context)
                 }
-            }.setNegativeButton("关闭", null).show()
+            }.setNegativeButton("关闭", null).showTNTStarfield(context)
     }
 
     private fun showDetail(context: Context, row: JSONObject) {
