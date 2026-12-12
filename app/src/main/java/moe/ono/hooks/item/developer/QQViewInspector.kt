@@ -309,20 +309,17 @@ private fun AlertDialog.Builder.showInspectorStyled(
         })
         window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        dialog.setOnShowListener {
-            val white = android.content.res.ColorStateList.valueOf(0xFFEAF2FF.toInt())
-            dialog.findViewById<TextView>(android.R.id.alertTitle)?.setTextColor(0xFFBFE8FF.toInt())
-            dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(0xFFD4DDF2.toInt())
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(0xFF78D8FF.toInt())
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(0xFFB8C8E8.toInt())
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(0xFFB88CFF.toInt())
-            dialog.listView?.let { list ->
-                list.divider = android.graphics.drawable.ColorDrawable(0x223D5C91)
-                list.dividerHeight = dp(context, 1)
-                list.setBackgroundColor(0xFF0E1730.toInt())
-                for (i in 0 until list.childCount) {
-                    (list.getChildAt(i) as? TextView)?.setTextColor(0xFFEAF2FF.toInt())
-                }
+        dialog.findViewById<TextView>(android.R.id.alertTitle)?.setTextColor(0xFFBFE8FF.toInt())
+        dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(0xFFD4DDF2.toInt())
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(0xFF78D8FF.toInt())
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(0xFFB8C8E8.toInt())
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(0xFFB88CFF.toInt())
+        dialog.listView?.let { list ->
+            list.divider = android.graphics.drawable.ColorDrawable(0x223D5C91)
+            list.dividerHeight = dp(context, 1)
+            list.setBackgroundColor(0xFF0E1730.toInt())
+            for (i in 0 until list.childCount) {
+                (list.getChildAt(i) as? TextView)?.setTextColor(0xFFEAF2FF.toInt())
             }
         }
         window.decorView.post {
