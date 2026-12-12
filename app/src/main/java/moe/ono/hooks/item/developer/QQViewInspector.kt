@@ -309,7 +309,7 @@ private fun AlertDialog.Builder.showInspectorStyled(
         })
         window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        dialog.findViewById<TextView>(android.R.id.alertTitle)?.setTextColor(0xFFBFE8FF.toInt())
+        dialog.findViewById<TextView>(context.resources.getIdentifier("alertTitle", "id", "android"))?.setTextColor(0xFFBFE8FF.toInt())
         dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(0xFFD4DDF2.toInt())
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(0xFF78D8FF.toInt())
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(0xFFB8C8E8.toInt())
