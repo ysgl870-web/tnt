@@ -25,7 +25,7 @@ internal fun AlertDialog.Builder.showTNTStarfield(context: Context): AlertDialog
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
     }
-    dialog.findViewById<TextView>(android.R.id.alertTitle)?.setTextColor(0xFFBFE8FF.toInt())
+    dialog.findViewById<TextView>(context.resources.getIdentifier("alertTitle", "id", "android"))?.setTextColor(0xFFBFE8FF.toInt())
     dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(0xFFD8E2F8.toInt())
     dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(0xFF78D8FF.toInt())
     dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(0xFFB8C8E8.toInt())
