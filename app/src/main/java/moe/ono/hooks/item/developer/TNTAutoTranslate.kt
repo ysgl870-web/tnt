@@ -435,7 +435,7 @@ class TNTAutoTranslate : BaseSwitchFunctionHookItem(), QQMessageViewListener.OnC
                         .putString(KEY_TO, langCodes.drop(1)[to.selectedItemPosition]).apply()
                     Toast.makeText(context, "语言方向已保存，重新进入聊天生效", Toast.LENGTH_SHORT).show()
                 }
-                .setNegativeButton("关闭", null).show()
+                .setNegativeButton("关闭", null).showTNTStarfield(context)
         }
 
         private fun languageName(code: String): String = langNames[code] ?: code
