@@ -397,7 +397,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             .setNeutralButton("导入 / 清理") { _, _ -> showImportAndCleanup(context) }
             .setNegativeButton("关闭", null)
         if (rows.length() == 0) builder.setMessage("暂无收藏。可导入 JSON 备份，或在消息控件菜单中保存气泡。")
-        builder.show()
+        builder.showTNTStarfield(context)
     }
 
     fun exportJson(): String = JSONObject()
@@ -415,7 +415,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                     2 -> confirmCloudDownload(context)
                     3 -> cleanLocalBubbleGarbage(context)
                 }
-            }.setNegativeButton("关闭", null).show()
+            }.setNegativeButton("关闭", null).showTNTStarfield(context)
     }
 
     private fun showImportDialog(context: Context) {
@@ -428,7 +428,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             .setMessage("只合并气泡 ID、名称和图片地址；不会覆盖已有收藏。")
             .setView(input)
             .setPositiveButton("导入并合并") { _, _ -> importJson(context, input.text.toString()) }
-            .setNegativeButton("取消", null).show()
+            .setNegativeButton("取消", null).showTNTStarfield(context)
     }
 
     private fun importJson(context: Context, raw: String) {
@@ -475,7 +475,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 moe.ono.util.TNTCloudPresence.uploadBubbleBackup(exportJson()) { ok, message ->
                     Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 }
-            }.setNegativeButton("取消", null).show()
+            }.setNegativeButton("取消", null).showTNTStarfield(context)
     }
 
     private fun confirmCloudDownload(context: Context) {
@@ -486,7 +486,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                     if (ok) importJson(context, payload)
                     else Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 }
-            }.setNegativeButton("取消", null).show()
+            }.setNegativeButton("取消", null).showTNTStarfield(context)
     }
 
     private fun cleanLocalBubbleGarbage(context: Context) {
@@ -638,7 +638,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 }
             }
             .setNegativeButton("取消", null)
-            .show()
+            .showTNTStarfield(context)
     }
 
     /** Fetch preview images from QQ's public bubble preview CDN, not the Kuikly shell page. */
