@@ -71,6 +71,8 @@ import moe.ono.hooks.item.chat.MessageEncryptor
 import moe.ono.hooks.item.chat.QQBubbleRedirect
 import moe.ono.hooks.item.chat.SelfMessageReactor
 import moe.ono.hooks.item.developer.QQPacketHelperEntry
+import moe.ono.hooks.item.developer.TNTUi
+import android.widget.LinearLayout
 import moe.ono.hooks.item.entertainment.FuckSport
 
 open class OUOSettingActivity : BaseActivity() {
@@ -415,6 +417,67 @@ open class OUOSettingActivity : BaseActivity() {
     }
 
     class SettingsFragmentNextStep(private val requestedZone: String) : PreferenceFragmentCompat() {
+
+        override fun onCreateView(
+            inflater: LayoutInflater,
+            container: ViewGroup?,
+            savedInstanceState: Bundle?
+        ): View {
+            val content = super.onCreateView(inflater, container, savedInstanceState)
+                ?: return super.onCreateView(inflater, container, savedInstanceState)!!
+            val ctx = requireContext()
+            val wrapper = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 12), 0)
+            }
+            val search = TNTUi.searchField(ctx, "搜索当前分区功能名称或说明")
+            wrapper.addView(search, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 48)
+            ).apply { bottomMargin = dp(ctx, 8) })
+            wrapper.addView(content, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            ))
+            search.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    preferenceScreen?.let { filterPreferenceTree(it, s?.toString().orEmpty()) }
+                }
+                override fun afterTextChanged(s: android.text.Editable?) = Unit
+            })
+            return wrapper
+        }
+
+        private fun dp(context: Context, value: Int): Int =
+            (value * context.resources.displayMetrics.density + 0.5f).toInt()
+
+        private fun filterPreferenceTree(group: PreferenceGroup, rawQuery: String): Boolean {
+            val query = rawQuery.trim().lowercase()
+            var anyVisible = false
+            for (index in 0 until group.preferenceCount) {
+                val preference = group.getPreference(index)
+                val ownMatch = query.isEmpty() ||
+                    preference.title?.toString()?.lowercase()?.contains(query) == true ||
+                    preference.summary?.toString()?.lowercase()?.contains(query) == true
+                val visible = if (preference is PreferenceGroup) {
+                    val childVisible = filterPreferenceTree(preference, query)
+                    if (query.isNotEmpty() && ownMatch) setDescendantsVisible(preference, true)
+                    query.isEmpty() || ownMatch || childVisible
+                } else {
+                    ownMatch
+                }
+                preference.isVisible = visible
+                anyVisible = anyVisible || visible
+            }
+            return anyVisible
+        }
+
+        private fun setDescendantsVisible(group: PreferenceGroup, visible: Boolean) {
+            for (index in 0 until group.preferenceCount) {
+                val child = group.getPreference(index)
+                child.isVisible = visible
+                if (child is PreferenceGroup) setDescendantsVisible(child, visible)
+            }
+        }
 
         /**
          * Build each row/group independently. One incompatible TNT hook must never
