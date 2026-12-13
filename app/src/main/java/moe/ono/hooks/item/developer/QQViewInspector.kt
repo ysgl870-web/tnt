@@ -166,7 +166,7 @@ private object QQInspectorAppearanceDialog {
             .setPositiveButton("保存") { _, _ ->
                 cfg.edit().putInt(ALPHA_KEY, seek.progress + 35).putInt(COLOR_KEY, color).apply()
                 Toast.makeText(context, "设置已保存，重新打开悬浮面板后生效", Toast.LENGTH_SHORT).show()
-            }.setNegativeButton("取消", null).showInspectorStyled(context)
+            }.setNegativeButton("取消", null).showInspectorStyled(activity)
     }
 }
 
