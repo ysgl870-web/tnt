@@ -1,0 +1,97 @@
+package moe.ono.hooks.item.developer
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/** Small, dependency-free UI primitives shared by TNT's in-process panels. */
+internal object TNTUi {
+    fun rounded(context: Context, fill: Int = TNTColors.cardBackground, stroke: Int = TNTColors.cardStroke, radiusDp: Int = 16): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpOf(context, radiusDp).toFloat()
+            setColor(fill)
+            setStroke(dpOf(context, 1), stroke)
+        }
+
+    fun ripple(context: Context, radiusDp: Int = 16): RippleDrawable =
+        RippleDrawable(
+            ColorStateList.valueOf(TNTColors.ripple),
+            rounded(context, TNTColors.cardBackground, TNTColors.cardStroke, radiusDp),
+            rounded(context, Color.WHITE, Color.TRANSPARENT, radiusDp)
+        )
+
+    fun card(context: Context, paddingDp: Int = 14): LinearLayout =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpOf(context, paddingDp), dpOf(context, paddingDp), dpOf(context, paddingDp), dpOf(context, paddingDp))
+            background = ripple(context)
+            isClickable = true
+            isFocusable = true
+        }
+
+    fun chip(context: Context, text: String): TextView =
+        TextView(context).apply {
+            this.text = text
+            textSize = 11f
+            setTextColor(TNTColors.accent)
+            setPadding(dpOf(context, 9), dpOf(context, 4), dpOf(context, 9), dpOf(context, 4))
+            background = rounded(context, 0x332F9DCE, 0x665FBCFF, 24)
+        }
+
+    fun searchField(context: Context, hint: String): EditText =
+        EditText(context).apply {
+            this.hint = hint
+            textSize = 14f
+            singleLine = true
+            setTextColor(TNTColors.textPrimary)
+            setHintTextColor(TNTColors.textMuted)
+            setPadding(dpOf(context, 14), 0, dpOf(context, 14), 0)
+            background = rounded(context, 0x33202F4A, 0x665FBCFF, 14)
+            minHeight = dpOf(context, 48)
+            contentDescription = hint
+        }
+
+    fun emptyState(context: Context, title: String, detail: String): LinearLayout =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dpOf(context, 20), dpOf(context, 28), dpOf(context, 20), dpOf(context, 28))
+            addView(TextView(context).apply {
+                text = title
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setTextColor(TNTColors.textPrimary)
+            }, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(TextView(context).apply {
+                text = detail
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(TNTColors.textMuted)
+                setPadding(0, dpOf(context, 8), 0, 0)
+            }, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+    fun listHeight(context: Context, count: Int, rowHeightDp: Int = 76, maxHeightDp: Int = 440): Int =
+        dpOf(context, (count.coerceAtLeast(1) * rowHeightDp).coerceIn(112, maxHeightDp))
+
+    fun label(context: Context, text: String, sizeSp: Float = 13f, color: Int = TNTColors.textPrimary, bold: Boolean = false): TextView =
+        TextView(context).apply {
+            this.text = text
+            textSize = sizeSp
+            setTextColor(color)
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+
+    fun spacer(context: Context, heightDp: Int): View = View(context).apply {
+        layoutParams = LinearLayout.LayoutParams(1, dpOf(context, heightDp))
+    }
+}
