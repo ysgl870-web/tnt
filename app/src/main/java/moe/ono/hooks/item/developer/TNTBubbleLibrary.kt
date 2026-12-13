@@ -728,21 +728,33 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             "https://zb.vip.qq.com/bubble?id=$id"
         )
         val cookieManager = runCatching { CookieManager.getInstance() }.getOrNull()
+        // WebView cookies are not always synchronized with QQ's native ticket manager.
+        // Prefer adding the host QQ p_skey/skey when available; never log or persist cookies.
+        val nativeCookie = runCatching { GetCookie.getCookie("vip.qq.com") }
+            .getOrNull()?.takeIf { it.contains("p_skey=") || it.contains("skey=") }
 
         fun cleanName(raw: String?): String? {
-            val value = raw.orEmpty()
+            val decoded = raw.orEmpty()
+                .replace(Regex("""\\u([0-9a-fA-F]{4})""")) {
+                    it.groupValues[1].toInt(16).toChar().toString()
+                }
                 .replace("&amp;", "&")
                 .replace("&quot;", "\"")
                 .replace("&#39;", "'")
+                .replace("&#x([0-9a-fA-F]+);".toRegex()) {
+                    it.groupValues[1].toInt(16).toChar().toString()
+                }
+                .replace("&#([0-9]+);".toRegex()) {
+                    it.groupValues[1].toInt().toChar().toString()
+                }
                 .replace(Regex("<[^>]*>"), "")
                 .replace(Regex("\\s+"), " ")
-                .trim(' ', '\t', '\r', '\n', '\u0000', '\"', '\'')
+                .trim(' ', '\t', '\r', '\n', '\u0000', '"', '\'')
                 .take(64)
-            return value.takeIf {
+            return decoded.takeIf {
                 it.length in 2..40 &&
                     !isGenericBubbleName(it) &&
                     !it.contains("http", true) &&
-                    !it.contains("登录") &&
                     !it.contains("QQ轻松聊出趣")
             }
         }
@@ -751,39 +763,38 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             val itemKeys = listOf(
                 "itemName", "item_name", "bubbleName", "bubble_name",
                 "vasName", "gxhName", "dressName", "itemTitle",
-                "goodsName", "goods_name", "productName", "product_name"
+                "goodsName", "goods_name", "productName", "product_name",
+                "dressTitle", "bubbleTitle", "resourceName"
             )
             for (key in itemKeys) {
                 val pattern = Regex(
-                    """(?is)["']$key["']\s*:\s*["']([^"'\\]{2,80})["']"""
+                    """(?is)["']$key["']\s*:\s*["']((?:\\.|[^"'\\]){2,80})["']"""
                 )
-                val value = cleanName(pattern.find(html)?.groupValues?.getOrNull(1))
-                if (value != null) return value
+                cleanName(pattern.find(html)?.groupValues?.getOrNull(1))?.let { return it }
             }
 
-            // Some responses only expose a generic "name"/"title" key. Restrict
-            // the search to the item_id's nearby payload to avoid page/login labels.
+            // Search a bounded window around the requested item ID to avoid taking
+            // the QQ login account name or generic page title as the product name.
             val idAt = html.indexOf(id)
             if (idAt >= 0) {
-                val from = (idAt - 12000).coerceAtLeast(0)
-                val to = (idAt + 12000).coerceAtMost(html.length)
-                val nearby = html.substring(from, to)
+                val nearby = html.substring((idAt - 16000).coerceAtLeast(0),
+                    (idAt + 16000).coerceAtMost(html.length))
                 for (key in listOf("name", "title", "item_name", "itemName")) {
                     val pattern = Regex(
-                        """(?is)["']$key["']\s*:\s*["']([^"'\\]{2,80})["']"""
+                        """(?is)["']$key["']\s*:\s*["']((?:\\.|[^"'\\]){2,80})["']"""
                     )
-                    val value = cleanName(pattern.find(nearby)?.groupValues?.getOrNull(1))
-                    if (value != null) return value
+                    cleanName(pattern.find(nearby)?.groupValues?.getOrNull(1))?.let { return it }
                 }
             }
 
-            val metaPatterns = listOf(
+            val markupPatterns = listOf(
+                Regex("""(?is)data-(?:item|bubble|dress)-name=["']([^"']{2,80})["']"""),
+                Regex("""(?is)<[^>]+(?:class|id)=["'][^"']*(?:item-name|dress-name|bubble-name)[^"']*["'][^>]*>([^<]{2,80})</"""),
                 Regex("""(?is)<meta[^>]+(?:property|name)=["']og:title["'][^>]+content=["']([^"']{2,80})["']"""),
                 Regex("""(?is)<title[^>]*>(.{2,80}?)</title>""")
             )
-            for (pattern in metaPatterns) {
-                val value = cleanName(pattern.find(html)?.groupValues?.getOrNull(1))
-                if (value != null) return value
+            for (pattern in markupPatterns) {
+                cleanName(pattern.find(html)?.groupValues?.getOrNull(1))?.let { return it }
             }
             return null
         }
@@ -791,25 +802,31 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         for (endpoint in endpoints) {
             val html = runCatching {
                 val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5500
-                    readTimeout = 7500
+                    connectTimeout = 6500
+                    readTimeout = 9000
                     instanceFollowRedirects = true
                     setRequestProperty(
                         "User-Agent",
                         "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 " +
-                            "(KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36"
+                            "(KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36 QQ/9.0"
                     )
                     setRequestProperty("Accept", "text/html,application/json,application/xhtml+xml,*/*")
                     setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9")
-                    setRequestProperty("Referer", "https://club.vip.qq.com/")
-                    val cookies = runCatching { cookieManager?.getCookie(endpoint) }.getOrNull()
-                        ?.takeIf { it.isNotBlank() }
-                    if (cookies != null) setRequestProperty("Cookie", cookies)
+                    setRequestProperty("Referer", "https://zb.vip.qq.com/")
+                    val webCookie = runCatching { cookieManager?.getCookie(endpoint) }
+                        .getOrNull().orEmpty()
+                    val mergedCookie = listOf(nativeCookie.orEmpty(), webCookie)
+                        .flatMap { it.split(';') }
+                        .map { it.trim() }
+                        .filter { it.contains('=') }
+                        .distinctBy { it.substringBefore('=').trim() }
+                        .joinToString("; ")
+                    if (mergedCookie.isNotBlank()) setRequestProperty("Cookie", mergedCookie)
                 }
                 try {
                     if (connection.responseCode !in 200..299) return@runCatching ""
                     connection.inputStream.bufferedReader(Charsets.UTF_8).use {
-                        it.readText().take(768 * 1024)
+                        it.readText().take(1024 * 1024)
                     }
                 } finally {
                     connection.disconnect()
