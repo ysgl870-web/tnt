@@ -424,7 +424,7 @@ open class OUOSettingActivity : BaseActivity() {
             savedInstanceState: Bundle?
         ): View {
             val content = super.onCreateView(inflater, container, savedInstanceState)
-                ?: return super.onCreateView(inflater, container, savedInstanceState)!!
+                ?: return LinearLayout(requireContext())
             val ctx = requireContext()
             val wrapper = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
@@ -644,7 +644,6 @@ open class OUOSettingActivity : BaseActivity() {
                         PreferenceCategory(ctx).apply {
                             key = "feature-group:" + zone + ":" + name
                             title = name
-                            summary = "本分组功能"
                             isEnabled = areaEnabled
                             areaGroups.add(this)
                             screen.addPreference(this)
