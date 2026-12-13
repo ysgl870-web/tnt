@@ -243,59 +243,74 @@ object TNTDirectLinkLab {
         val bundle = grabAndStore(activity)
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(18, 10, 18, 10)
+            setPadding(dpOf(activity, 16), dpOf(activity, 10), dpOf(activity, 16), dpOf(activity, 12))
         }
-        root.addView(TextView(activity).apply {
-            text = "当前页面：" + (bundle.pageUrl?.let { QQInspectorLinks.mask(it) } ?: "未识别到 WebView 地址")
-            textSize = 12f
-            setTextColor(TNTColors.textSecondary)
-            setTextIsSelectable(true)
-        })
+        val pageCard = TNTUi.card(activity, 12)
+        pageCard.addView(TNTUi.chip(activity, "CURRENT PAGE"))
+        pageCard.addView(TNTUi.label(
+            activity,
+            bundle.pageUrl?.let { QQInspectorLinks.mask(it) } ?: "未识别到 WebView 地址",
+            12f, TNTColors.textSecondary
+        ).apply { setPadding(0, dpOf(activity, 8), 0, 0) })
+        root.addView(pageCard, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpOf(activity, 12) })
 
         fun section(title: String, items: List<Item>) {
             if (items.isEmpty()) return
-            root.addView(TextView(activity).apply {
-                text = "$title（${items.size}）"
-                textSize = 12.5f
-                setPadding(0, 14, 0, 4)
-                setTextColor(TNTColors.accent)
+            root.addView(TNTUi.label(activity, "$title（${items.size}）", 13f, TNTColors.accent, true).apply {
+                setPadding(dpOf(activity, 2), dpOf(activity, 8), 0, dpOf(activity, 8))
             })
             items.forEach { item ->
-                root.addView(TextView(activity).apply {
-                    text = "[${item.category}] ${QQInspectorLinks.mask(item.url)}\n${item.source}"
-                    textSize = 11.5f
-                    setPadding(0, 6, 0, 6)
-                    setTextIsSelectable(true)
-                    setOnClickListener {
-                        copy(activity, "link", item.url)
-                    }
+                val card = TNTUi.card(activity, 13).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setOnClickListener { copy(activity, item.category, item.url) }
                     setOnLongClickListener {
                         QQInspectorLinks.extractUrls(item.url).firstOrNull()?.let { open(activity, it) }
                         true
                     }
+                    contentDescription = "${item.category} 链接，点按复制，长按打开"
+                }
+                card.addView(TNTUi.chip(activity, item.category))
+                card.addView(TNTUi.label(
+                    activity, QQInspectorLinks.mask(item.url), 12f, TNTColors.textPrimary
+                ).apply {
+                    setPadding(0, dpOf(activity, 9), 0, dpOf(activity, 6))
+                    maxLines = 3
+                    ellipsize = android.text.TextUtils.TruncateAt.END
                 })
+                card.addView(TNTUi.label(activity, "来源：${item.source}   ·   点按复制 / 长按打开", 10.5f, TNTColors.textMuted))
+                root.addView(card, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dpOf(activity, 8) })
             }
         }
 
         section("页面链接", bundle.pageLinks)
         section("弹窗 / 浮层链接", bundle.popupLinks)
         if (bundle.all.isEmpty()) {
-            root.addView(TextView(activity).apply {
-                text = "这个页面上没有抓到可识别链接。\n可以换到卡片详情、网页或弹窗界面再试一次，或者从剪贴板解析。"
-                textSize = 12f
-                setPadding(0, 16, 0, 0)
-                setTextColor(TNTColors.textMuted)
-            })
+            root.addView(TNTUi.emptyState(
+                activity, "当前页面没有可识别链接",
+                "可以进入卡片详情、网页或弹窗后重新扫描，也可以使用下方剪贴板解析。"
+            ))
         }
-        root.addView(TextView(activity).apply {
+        val clipboardAction = TextView(activity).apply {
             text = "⌁  从剪贴板解析链接"
-            textSize = 12f
+            textSize = 13f
             gravity = android.view.Gravity.CENTER
-            setPadding(0, 16, 0, 8)
             setTextColor(TNTColors.accent)
+            setPadding(0, dpOf(activity, 16), 0, dpOf(activity, 8))
+            minHeight = dpOf(activity, 48)
+            isClickable = true
+            isFocusable = true
             setOnClickListener { parseClipboard(activity) }
-        })
-        val scroll = ScrollView(activity).apply { addView(root) }
+        }
+        root.addView(clipboardAction)
+        val scroll = ScrollView(activity).apply {
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(root)
+        }
         AlertDialog.Builder(activity)
             .setTitle("页面直链 / 弹窗链接 · ${bundle.all.size}")
             .setView(scroll)
