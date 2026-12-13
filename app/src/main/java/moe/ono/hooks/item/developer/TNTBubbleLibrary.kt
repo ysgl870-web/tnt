@@ -546,6 +546,35 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 setPadding(0, 10, 0, 6)
             }
             addView(nameView)
+            addView(TextView(context).apply {
+                text = "✎  修改收藏名称"
+                textSize = 12f
+                setTextColor(0xFF9BD8FF.toInt())
+                setPadding(0, 0, 0, 8)
+                setOnClickListener {
+                    val input = EditText(context).apply {
+                        setSingleLine(true)
+                        setText(row.optString("name").takeUnless { isGenericBubbleName(it) }.orEmpty())
+                        hint = "输入气泡名称"
+                    }
+                    AlertDialog.Builder(context)
+                        .setTitle("修改气泡名称")
+                        .setView(input)
+                        .setPositiveButton("保存") { _, _ ->
+                            val value = input.text.toString().trim()
+                            if (value.isNotBlank() && !isGenericBubbleName(value)) {
+                                row.put("name", value.take(40))
+                                persistMetadata(row)
+                                nameView.text = value.take(40)
+                                Toast.makeText(context, "名称已保存到本地气泡库", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "名称不能为空或使用 QQ 登录页标题", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .setNegativeButton("取消", null)
+                        .showTNTStarfield(context)
+                }
+            })
             val image = ImageView(context).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 adjustViewBounds = true
