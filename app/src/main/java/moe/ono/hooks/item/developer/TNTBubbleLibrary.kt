@@ -885,7 +885,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         val lines = decoded.replace("\\n", "\n")
             .replace("\\t", " ")
             .split('\n')
-            .map { it.replace(Regex("\\s+"), " ").trim(' ', '\\t', '\\r', '\\u0000', '-', ':', '：') }
+            .map { it.replace(Regex("\\s+"), " ").trim(' ', '\t', '\r', '\u0000', '-', ':', '：') }
             .filter { it.isNotEmpty() }
         fun valid(value: String): Boolean =
             value.length in 2..32 &&
