@@ -620,9 +620,9 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         val id = row.optString("id")
         val preview = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 16, 24, 16)
+            setPadding(dpOf(context, 24), dpOf(context, 16), dpOf(context, 24), dpOf(context, 16))
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF172A46.toInt(), 0xFF315B88.toInt())).apply { cornerRadius = 18f }
+                intArrayOf(0xFF172A46.toInt(), 0xFF315B88.toInt())).apply { cornerRadius = dpOf(context, 18).toFloat() }
             addView(TextView(context).apply {
                 text = "TNT BUBBLE PREVIEW"
                 textSize = 10f
@@ -632,14 +632,14 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 text = row.optString("name")
                 textSize = 18f
                 setTextColor(Color.WHITE)
-                setPadding(0, 10, 0, 6)
+                setPadding(0, dpOf(context, 10), 0, dpOf(context, 6))
             }
             addView(nameView)
             addView(TextView(context).apply {
                 text = "✎  修改收藏名称"
                 textSize = 12f
                 setTextColor(0xFF9BD8FF.toInt())
-                setPadding(0, 0, 0, 8)
+                setPadding(0, 0, 0, dpOf(context, 8))
                 setOnClickListener {
                     val input = EditText(context).apply {
                         setSingleLine(true)
@@ -668,14 +668,14 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 adjustViewBounds = true
                 background = GradientDrawable().apply {
-                    cornerRadius = 12f
+                    cornerRadius = dpOf(context, 12).toFloat()
                     setColor(0x33202A3A)
                 }
             }
             addView(image, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (context.resources.displayMetrics.density * 150).toInt()
-            ).apply { bottomMargin = 10 })
+                dpOf(context, 150)
+            ).apply { bottomMargin = dpOf(context, 10) })
             loadBubbleImage(context, row, image, nameView)
             addView(TextView(context).apply {
                 text = "气泡 ID  ·  $id"
@@ -686,7 +686,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 text = "查看官方气泡详情与图片  ↗"
                 textSize = 13f
                 setTextColor(0xFF9BD8FF.toInt())
-                setPadding(0, 14, 0, 2)
+                setPadding(0, dpOf(context, 14), 0, dpOf(context, 2))
                 setOnClickListener { openOfficialDetail(context, row) }
             })
         }
