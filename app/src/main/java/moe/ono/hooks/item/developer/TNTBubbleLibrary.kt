@@ -11,6 +11,8 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
+import android.widget.BaseAdapter
+import android.widget.ListView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -380,16 +382,104 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
 
     fun show(context: Context) {
         val rows = read()
-        val labels = (0 until rows.length()).map { i ->
-            val row = rows.getJSONObject(i)
-            "◉  ${row.optString("name")}\\nID：${row.optString("id")}"
-        }.toTypedArray()
-        val builder = AlertDialog.Builder(context)
-            .setTitle("TNT 气泡库 · ${rows.length()} 个")
-            .setItems(labels) { _, which ->
-                val row = rows.optJSONObject(which) ?: return@setItems
-                showDetail(context, row)
+        val filtered = ArrayList<JSONObject>()
+        for (i in 0 until rows.length()) rows.optJSONObject(i)?.let(filtered::add)
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpOf(context, 18), dpOf(context, 10), dpOf(context, 18), dpOf(context, 8))
+        }
+        val search = TNTUi.searchField(context, "搜索气泡名称或 ID")
+        root.addView(search, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dpOf(context, 48)
+        ))
+        val countLabel = TNTUi.label(context, "共 ${rows.length()} 个收藏", 11f, TNTColors.textMuted)
+        countLabel.setPadding(dpOf(context, 3), dpOf(context, 9), 0, dpOf(context, 8))
+        root.addView(countLabel)
+
+        val empty = TNTUi.emptyState(context, "还没有匹配的气泡", "收藏气泡后会显示在这里；也可以导入 JSON 备份。")
+        val list = ListView(context).apply {
+            divider = android.graphics.drawable.ColorDrawable(0x334C6C99)
+            dividerHeight = dpOf(context, 7)
+            clipToPadding = false
+            setPadding(0, dpOf(context, 2), 0, dpOf(context, 2))
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        root.addView(list, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, TNTUi.listHeight(context, filtered.size)
+        ))
+        root.addView(empty, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dpOf(context, 150)
+        ))
+
+        val adapter = object : BaseAdapter() {
+            override fun getCount(): Int = filtered.size
+            override fun getItem(position: Int): JSONObject = filtered[position]
+            override fun getItemId(position: Int): Long = getItem(position).optString("id").toLongOrNull() ?: position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                val row = getItem(position)
+                val item = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(dpOf(context, 14), dpOf(context, 12), dpOf(context, 12), dpOf(context, 12))
+                    background = TNTUi.ripple(context, 14)
+                    isClickable = true
+                    isFocusable = true
+                }
+                val textColumn = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                textColumn.addView(TNTUi.label(
+                    context, row.optString("name").ifBlank { "气泡 ${row.optString("id")}" },
+                    14f, TNTColors.textPrimary, true
+                ))
+                textColumn.addView(TNTUi.chip(context, "ID  ${row.optString("id")}").apply {
+                    setPadding(dpOf(context, 8), dpOf(context, 3), dpOf(context, 8), dpOf(context, 3))
+                }, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dpOf(context, 7) })
+                item.addView(textColumn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                item.addView(TNTUi.label(context, "›", 26f, TNTColors.textMuted))
+                return item
             }
+        }
+        list.adapter = adapter
+        fun refresh(query: String) {
+            val needle = query.trim().lowercase()
+            filtered.clear()
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                if (needle.isEmpty() || row.optString("name").lowercase().contains(needle) ||
+                    row.optString("id").contains(needle)) filtered.add(row)
+            }
+            adapter.notifyDataSetChanged()
+            countLabel.text = "显示 ${filtered.size} / ${rows.length()} 个收藏"
+            list.visibility = if (filtered.isEmpty()) View.GONE else View.VISIBLE
+            empty.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
+            list.layoutParams = list.layoutParams.apply {
+                height = if (filtered.isEmpty()) dpOf(context, 150) else TNTUi.listHeight(context, filtered.size)
+            }
+        }
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = refresh(s?.toString().orEmpty())
+            override fun afterTextChanged(s: android.text.Editable?) = Unit
+        })
+        list.setOnItemClickListener { _, _, position, _ ->
+            filtered.getOrNull(position)?.let { showDetail(context, it) }
+        }
+        list.setOnItemLongClickListener { _, _, position, _ ->
+            val id = filtered.getOrNull(position)?.optString("id").orEmpty()
+            if (id.isNotBlank()) {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("TNT 气泡 ID", id))
+                Toast.makeText(context, "已复制气泡 ID：$id", Toast.LENGTH_SHORT).show()
+            }
+            true
+        }
+        refresh("")
+
+        AlertDialog.Builder(context)
+            .setTitle("TNT 气泡库 · ${rows.length()} 个")
+            .setView(root)
             .setPositiveButton("导出 JSON") { _, _ ->
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                 clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("TNT 气泡库", exportJson()))
@@ -397,8 +487,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             }
             .setNeutralButton("导入 / 清理") { _, _ -> showImportAndCleanup(context) }
             .setNegativeButton("关闭", null)
-        if (rows.length() == 0) builder.setMessage("暂无收藏。可导入 JSON 备份，或在消息控件菜单中保存气泡。")
-        builder.showTNTStarfield(context)
+            .showTNTStarfield(context)
     }
 
     fun exportJson(): String = JSONObject()
