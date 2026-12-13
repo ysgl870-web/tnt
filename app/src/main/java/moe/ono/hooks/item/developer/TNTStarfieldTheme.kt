@@ -49,7 +49,8 @@ internal fun AlertDialog.Builder.showTNTStarfield(context: Context): AlertDialog
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        window.setDimAmount(0.58f)\n        window.statusBarColor = 0xFF111C35.toInt()
+        window.setDimAmount(0.58f)
+        window.statusBarColor = 0xFF111C35.toInt()
         window.navigationBarColor = 0xFF111C35.toInt()
     }
     dialog.window?.decorView?.post {
