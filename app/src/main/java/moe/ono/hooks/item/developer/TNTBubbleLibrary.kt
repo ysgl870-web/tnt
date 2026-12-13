@@ -856,7 +856,12 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                         }
                     }
                 }
-                web.loadUrl("https://zb.vip.qq.com/bubble?id=$id")
+                web.loadUrl(
+                    "https://club.vip.qq.com/openKuikly/vas_gxh_dress_detail" +
+                        "?open_kuikly_info=%7B%22bundle_name%22%3A%22vas_gxh_dress_detail%22%7D" +
+                        "&qqmc_config=vas_kuikly_config&page_name=vas_gxh_dress_detail&from=share" +
+                        "&kr_turbo_display=2_2143287&app_id=2&item_id=$id&bottom_nav_bar_immersive=1"
+                )
             }.onFailure { latch.countDown() }
         }
 
@@ -877,15 +882,40 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             val json = org.json.JSONObject(org.json.JSONTokener(raw).nextValue().toString())
             listOf(json.optString("t"), json.optString("b")).joinToString("\n")
         }.getOrNull() ?: return null
-        val lines = decoded.replace("\\n", "\n").split('\n').map { it.trim() }.filter { it.isNotEmpty() }
-        for (line in lines.take(40)) {
-            if (line.length !in 2..20) continue
-            if (line.contains("登录") || line.contains("http") || line.contains("￥") ||
-                line.contains("QQ") || line.any { it.isDigit() }) continue
-            if (!line.any { it.code > 0x4E00 }) continue
-            return line
+        val lines = decoded.replace("\\n", "\n")
+            .replace("\\t", " ")
+            .split('\n')
+            .map { it.replace(Regex("\\s+"), " ").trim(' ', '\\t', '\\r', '\\u0000', '-', ':', '：') }
+            .filter { it.isNotEmpty() }
+        fun valid(value: String): Boolean =
+            value.length in 2..32 &&
+                value.any { it.code > 0x4E00 } &&
+                !value.contains("登录") &&
+                !value.contains("统一") &&
+                !value.contains("安全验证") &&
+                !value.contains("SVIP", true) &&
+                !value.contains("QQ轻松聊出趣") &&
+                !value.contains("http", true) &&
+                !value.contains("立即开通") &&
+                !value.contains("确认") &&
+                !value.contains("取消") &&
+                !value.contains("返回") &&
+                !value.contains("客服") &&
+                !value.contains("我的装扮")
+        // Prefer values explicitly paired with a product-name label in the rendered Kuikly page.
+        for (index in lines.indices) {
+            val line = lines[index]
+            if (line.contains("气泡名称") || line.contains("商品名称") || line.contains("装扮名称")) {
+                val sameLine = line.substringAfter("：", "").substringAfter(":", "").trim()
+                if (valid(sameLine)) return sameLine
+                for (next in index + 1..minOf(index + 2, lines.lastIndex)) {
+                    if (valid(lines[next])) return lines[next]
+                }
+            }
         }
-        return null
+        // The Kuikly page may render the product title without a field label. Ignore
+        // navigation/login text and accept a short Chinese product title; digits are allowed.
+        return lines.firstOrNull { valid(it) }
     }
 
     private fun persistMetadata(updated: JSONObject) {
