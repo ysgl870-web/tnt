@@ -43,6 +43,8 @@ class MainActivity : AppCompatTransferActivity() {
     private val startTime = System.nanoTime().toFloat()
     private val mHandler = Handler(Looper.getMainLooper())
     private lateinit var binding: ActivityMainBinding
+    private var isActivityResumed = false
+    private var bgEffectRunning = false
 
     private val mHostAppPackages = setOf(
         PackageConstants.PACKAGE_NAME_QQ,
@@ -50,7 +52,7 @@ class MainActivity : AppCompatTransferActivity() {
 
     private val runnableBgEffect = object : Runnable {
         override fun run() {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (bgEffectRunning && isActivityResumed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 mBgEffectPainter.setAnimTime(((System.nanoTime() - startTime) / 1.0E9f) % 62.831852f)
                 mBgEffectPainter.setResolution(floatArrayOf(mBgEffectView.width.toFloat(), mBgEffectView.height.toFloat()))
                 mBgEffectPainter.updateMaterials()
@@ -91,6 +93,36 @@ class MainActivity : AppCompatTransferActivity() {
             updateActivationStatus()
         }
         super.onResume()
+        isActivityResumed = true
+        startBgEffect()
+    }
+
+    override fun onPause() {
+        isActivityResumed = false
+        stopBgEffect()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        stopBgEffect()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && ::mBgEffectView.isInitialized) {
+            mBgEffectView.setRenderEffect(null)
+        }
+        mHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private fun startBgEffect() {
+        if (!isActivityResumed || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            !::mBgEffectPainter.isInitialized || bgEffectRunning) return
+        bgEffectRunning = true
+        mHandler.removeCallbacks(runnableBgEffect)
+        mHandler.post(runnableBgEffect)
+    }
+
+    private fun stopBgEffect() {
+        bgEffectRunning = false
+        mHandler.removeCallbacks(runnableBgEffect)
     }
 
     private fun updateActivationStatus() {
@@ -152,11 +184,6 @@ class MainActivity : AppCompatTransferActivity() {
     * Hyper OS 2.0 !
     * */
     private fun setHyperBackground(){
-        binding.cvActivationStatus.transitionAlpha = 0.8F
-        binding.cvBuildInfo.transitionAlpha = 0.7F
-        binding.cvOuompub.transitionAlpha = 0.85F
-        binding.cvGithub.transitionAlpha = 0.85F
-
         DynamicColors.applyToActivitiesIfAvailable(application)
 
         val contentView = findViewById<ViewGroup>(android.R.id.content)
@@ -171,7 +198,7 @@ class MainActivity : AppCompatTransferActivity() {
                 mBgEffectPainter.showRuntimeShader(applicationContext, mBgEffectView, binding.topAppBar, getResources().getBoolean(R.bool.is_night_mode))
             }
 
-            mHandler.post(runnableBgEffect)
+            startBgEffect()
         }
     }
 
