@@ -186,10 +186,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="20dp"
-                app:cardBackgroundColor="@color/card_bg"
+                app:cardBackgroundColor="@color/tnt_card_surface"
                 app:cardCornerRadius="20dp"
                 app:cardElevation="0dp"
-                app:strokeColor="@color/drawable_bg"
+                app:strokeColor="@color/tnt_card_stroke"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
@@ -221,7 +221,7 @@
                         android:layout_height="1dp"
                         android:layout_marginTop="14dp"
                         android:layout_marginBottom="12dp"
-                        android:background="@color/drawable_bg" />
+                        android:background="@color/tnt_card_stroke" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -294,7 +294,9 @@
                         android:layout_width="38dp"
                         android:layout_height="38dp"
                         android:padding="7dp"
-                        android:src="@drawable/ic_github" />
+                        android:src="@drawable/ic_github"
+                        android:background="@drawable/bg_tnt_icon_tile"
+                        android:contentDescription="GitHub 源码入口" />
 
                     <LinearLayout
                         android:layout_width="0dp"
@@ -355,7 +357,9 @@
                         android:layout_width="38dp"
                         android:layout_height="38dp"
                         android:padding="7dp"
-                        android:src="@drawable/ic_telegram" />
+                        android:src="@drawable/ic_telegram"
+                        android:background="@drawable/bg_tnt_icon_tile"
+                        android:contentDescription="Telegram 社区入口" />
 
                     <LinearLayout
                         android:layout_width="0dp"
