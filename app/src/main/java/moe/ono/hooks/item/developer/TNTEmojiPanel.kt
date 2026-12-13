@@ -89,7 +89,7 @@ object TNTEmojiPanel {
         }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
 
         // The archive's metadata is bundled as gzip/base64 text to keep the source payload compact.
-        runCatching {
+        return runCatching {
             val encoded = context.assets.open("face_config.json.gz.b64")
                 .bufferedReader().use { it.readText() }
             val compressed = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
