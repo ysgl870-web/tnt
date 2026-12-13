@@ -326,6 +326,7 @@ private fun AlertDialog.Builder.showInspectorStyled(
             if (window.decorView.height > maxHeight) {
                 window.setLayout(width, maxHeight)
             }
+            enforceTNTDialogContrast(dialog)
         }
     }
     return dialog
