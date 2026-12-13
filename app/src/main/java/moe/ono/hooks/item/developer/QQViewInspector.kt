@@ -1209,7 +1209,7 @@ private class MorphMenuHandleView(
         contentDescription = "展开 TNT 控件工具面板"
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 14f * density
+            cornerRadius = dpOf(context, 14).toFloat()
             setColor(0xF0182740.toInt())
             setStroke((1f * density).toInt().coerceAtLeast(1), 0x9958BDEB.toInt())
         }
@@ -2028,7 +2028,7 @@ private class InspectorOverlay private constructor(
                 val count = targets.size
                 selectedViews.clear(); boxes.setSelectedViews(emptyList()); refresh()
                 showInspectorToast("已处理 ${count} 个控件，可使用恢复控件还原")
-            }.show()
+            }.showInspectorStyled(activity)
     }
 
     private fun togglePickMode() {
@@ -2389,7 +2389,7 @@ private class InspectorOverlay private constructor(
                 }
             }
             .setNegativeButton("关闭", null)
-            .show()
+            .showInspectorStyled(activity)
     }
 
     private fun showGroupedLinks(rows: List<JSONObject>, category: String) {
@@ -2418,7 +2418,7 @@ private class InspectorOverlay private constructor(
                 copyText(activity, category, JSONArray().apply { rows.forEach { put(JSONObject(it.toString())) } }.toString(2))
             }
             .setNegativeButton("返回") { _, _ -> showLinkCategories(QQInspectorLinks.readAll()) }
-            .show()
+            .showInspectorStyled(activity)
     }
 
     private fun showLinkCaptureEvents(category: String, url: String, events: List<JSONObject>) {
@@ -2439,7 +2439,7 @@ private class InspectorOverlay private constructor(
             .setPositiveButton("复制完整内容") { _, _ -> copyText(activity, category, url) }
             .setNeutralButton("返回") { _, _ -> showGroupedLinks(QQInspectorLinks.readAll().filter { linkCategory(it.optString("kind")) == category }, category) }
             .setNegativeButton("关闭", null)
-            .show()
+            .showInspectorStyled(activity)
     }
 
     private fun showLinkCaptureDetail(category: String, url: String, row: JSONObject) {
@@ -2546,7 +2546,7 @@ private class InspectorOverlay private constructor(
             .setTitle("链接捕获详情")
             .setView(scroll)
             .setNegativeButton("关闭", null)
-            .show()
+            .showInspectorStyled(activity)
         scroll.animate().alpha(1f).translationY(0f).setDuration(220L)
             .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
     }
@@ -2558,7 +2558,7 @@ private class InspectorOverlay private constructor(
             .setPositiveButton("复制上级链接") { _, _ -> copyText(activity, "上级页面链接", parentUrl) }
             .setNeutralButton("优先在 QQ 中打开") { _, _ -> openHistoryUrl(parentUrl, preferQQ = true) }
             .setNegativeButton("关闭", null)
-            .show()
+            .showInspectorStyled(activity)
     }
 
     private fun showLinkRow(row: JSONObject?) {
@@ -3075,10 +3075,10 @@ private class InspectorOverlay private constructor(
                                     .setMessage(if (text.isBlank()) "（空）" else text)
                                     .setPositiveButton("复制") { _, _ -> copyText(activity, "QQ控件文本", text) }
                                     .setNegativeButton("关闭", null)
-                                    .show()
+                                    .showInspectorStyled(activity)
                             }
                             .setNegativeButton("不读取", null)
-                            .show()
+                            .showInspectorStyled(activity)
                     }
                     else -> {
                         val label = actions[which]
