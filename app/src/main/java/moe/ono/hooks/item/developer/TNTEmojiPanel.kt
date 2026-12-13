@@ -78,31 +78,37 @@ object TNTEmojiPanel {
         }
     }.getOrDefault(emptyList())
 
+    private fun readFaceConfig(context: Context): String? {
+        runCatching {
+            context.createPackageContext("com.tencent.mobileqq", Context.CONTEXT_IGNORE_SECURITY)
+                .assets.open(ASSET).bufferedReader().use { it.readText() }
+        }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+
+        runCatching {
+            context.assets.open(ASSET).bufferedReader().use { it.readText() }
+        }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+
+        // The archive's metadata is bundled as gzip/base64 text to keep the source payload compact.
+        runCatching {
+            val encoded = context.assets.open("face_config.json.gz.b64")
+                .bufferedReader().use { it.readText() }
+            val compressed = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+            java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(compressed))
+                .bufferedReader().use { it.readText() }
+        }.getOrNull()
+    }
+
     private fun assetList(context: Context): List<Emoji> {
-        // The source ZIP does not contain a bundled face_config.json. Prefer the QQ host APK's
-        // asset when present, then fall back to a module-bundled copy for builds that add one.
-        val streams = sequence {
-            yield(runCatching {
-                context.createPackageContext("com.tencent.mobileqq", Context.CONTEXT_IGNORE_SECURITY)
-                    .assets.open(ASSET)
-            }.getOrNull())
-            yield(runCatching { context.assets.open(ASSET) }.getOrNull())
-        }
-        for (stream in streams) {
-            if (stream == null) continue
-            val parsed = runCatching {
-                val json = stream.bufferedReader().use { it.readText() }
-                val array = JSONObject(json).optJSONArray("sysface") ?: JSONArray()
-                (0 until array.length()).mapNotNull { index ->
-                    val row = array.optJSONObject(index) ?: return@mapNotNull null
-                    val serverId = row.optString("QSid").toIntOrNull() ?: return@mapNotNull null
-                    val localId = row.optString("AQLid").toIntOrNull() ?: serverId
-                    Emoji(localId, serverId, row.optString("QDes").removePrefix("/"), row.optString("EMCode"), null)
-                }
-            }.getOrDefault(emptyList())
-            if (parsed.isNotEmpty()) return parsed
-        }
-        return emptyList()
+        val json = readFaceConfig(context) ?: return emptyList()
+        return runCatching {
+            val array = JSONObject(json).optJSONArray("sysface") ?: JSONArray()
+            (0 until array.length()).mapNotNull { index ->
+                val row = array.optJSONObject(index) ?: return@mapNotNull null
+                val serverId = row.optString("QSid").toIntOrNull() ?: return@mapNotNull null
+                val localId = row.optString("AQLid").toIntOrNull() ?: serverId
+                Emoji(localId, serverId, row.optString("QDes").removePrefix("/"), row.optString("EMCode"), null)
+            }
+        }.getOrDefault(emptyList())
     }
 
     fun show(context: Context) {
@@ -160,7 +166,7 @@ object TNTEmojiPanel {
 
     /** QQ's Unicode emoji table (165 entries in face_config.json) - sent as plain text. */
     private fun unicodeList(context: Context): List<Pair<String, String>> = runCatching {
-        val json = context.assets.open(ASSET).bufferedReader().use { it.readText() }
+        val json = readFaceConfig(context) ?: return emptyList()
         val array = JSONObject(json).optJSONArray("emoji") ?: JSONArray()
         (0 until array.length()).mapNotNull { index ->
             val row = array.optJSONObject(index) ?: return@mapNotNull null
