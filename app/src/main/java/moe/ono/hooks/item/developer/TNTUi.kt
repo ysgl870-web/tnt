@@ -51,7 +51,7 @@ internal object TNTUi {
         EditText(context).apply {
             this.hint = hint
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
             setTextColor(TNTColors.textPrimary)
             setHintTextColor(TNTColors.textMuted)
             setPadding(dpOf(context, 14), 0, dpOf(context, 14), 0)
