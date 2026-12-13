@@ -735,7 +735,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 .replace("&quot;", "\"")
                 .replace("&#39;", "'")
                 .replace(Regex("<[^>]*>"), "")
-                .replace(Regex("\\s+"), " ")
+                .replace(Regex("\s+"), " ")
                 .trim(' ', '\t', '\r', '\n', '\u0000', '\"', '\'')
                 .take(64)
             return value.takeIf {
@@ -755,7 +755,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             )
             for (key in itemKeys) {
                 val pattern = Regex(
-                    """(?is)["']$key["']\\s*:\\s*["']([^"'\\\\]{2,80})["']"""
+                    """(?is)["']$key["']\s*:\s*["']([^"'\\]{2,80})["']"""
                 )
                 val value = cleanName(pattern.find(html)?.groupValues?.getOrNull(1))
                 if (value != null) return value
@@ -770,7 +770,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 val nearby = html.substring(from, to)
                 for (key in listOf("name", "title", "item_name", "itemName")) {
                     val pattern = Regex(
-                        """(?is)["']$key["']\\s*:\\s*["']([^"'\\\\]{2,80})["']"""
+                        """(?is)["']$key["']\s*:\s*["']([^"'\\]{2,80})["']"""
                     )
                     val value = cleanName(pattern.find(nearby)?.groupValues?.getOrNull(1))
                     if (value != null) return value
