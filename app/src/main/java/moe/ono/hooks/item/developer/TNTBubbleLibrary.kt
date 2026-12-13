@@ -55,7 +55,7 @@ class TNTBubbleSaver : BaseSwitchFunctionHookItem() {
 
 object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     private val messageViews = WeakHashMap<View, MsgRecord>()
-    private val imageLoader = Executors.newSingleThreadExecutor()
+    private val imageLoader = Executors.newFixedThreadPool(3)
 
     override fun onViewUpdateAfter(msgItemView: View, msgRecord: Any) {
         val record = msgRecord as? MsgRecord ?: return
@@ -406,7 +406,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             overScrollMode = View.OVER_SCROLL_NEVER
         }
         root.addView(list, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, TNTUi.listHeight(context, filtered.size)
+            LinearLayout.LayoutParams.MATCH_PARENT, TNTUi.listHeight(context, filtered.size, rowHeightDp = 92, maxHeightDp = 480)
         ))
         root.addView(empty, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dpOf(context, 150)
@@ -477,7 +477,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             list.visibility = if (filtered.isEmpty()) View.GONE else View.VISIBLE
             empty.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
             list.layoutParams = list.layoutParams.apply {
-                height = if (filtered.isEmpty()) dpOf(context, 150) else TNTUi.listHeight(context, filtered.size)
+                height = if (filtered.isEmpty()) dpOf(context, 150) else TNTUi.listHeight(context, filtered.size, rowHeightDp = 92, maxHeightDp = 480)
             }
         }
         search.addTextChangedListener(object : android.text.TextWatcher {
