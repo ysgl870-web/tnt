@@ -95,6 +95,19 @@ class QQMessageViewListener : ApiHookItem() {
         }
 
 
+        // Keep the "current chat" fresh even when the DexKit target search was never run;
+        // every panel that sends something (emoji, links, repeat) reads it.
+        try {
+            val chatType = msgRecord.chatType
+            if (peerUid.isNotBlank() && chatType >= 0 &&
+                (peerUid != moe.ono.util.Session.cPeerUID || chatType != moe.ono.util.Session.cChatType)
+            ) {
+                moe.ono.util.Session.setCurrentPeerID(peerUid)
+                moe.ono.util.Session.setCurrentChatType(chatType)
+            }
+        } catch (ignored: Throwable) {
+        }
+
         ONOConf.setInt("ChatScrollMemory", peerUid, msgSeq.toInt())
     }
 
