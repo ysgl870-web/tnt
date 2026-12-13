@@ -46,7 +46,7 @@ class GetCookie : BaseSwitchFunctionHookItem() {
 
                 val cookieMap: MutableMap<String, String> = HashMap()
 
-                Logger.d("PSkey: $pskey skey: $skey pt4Token: $pt4Token")
+                Logger.d("QQ cookie ticket acquired (values redacted)")
 
                 cookieMap["uin"] = p_uin
                 cookieMap["p_uin"] = p_uin
@@ -114,7 +114,7 @@ class GetCookie : BaseSwitchFunctionHookItem() {
 //                    cookieMap["superkey"] = superkey
 //                }
                 if (pt4Token != null) {
-                    cookieMap["pt4Token "] = pt4Token
+                    cookieMap["pt4Token"] = pt4Token
                 }
 
                 val cookie = buildString {
