@@ -1682,8 +1682,9 @@ private class InspectorOverlay private constructor(
         addRow("文/A  自动翻译设置" to { TNTAutoTranslate.showSettings(activity) },
             "◉  气泡重定向 · 已收藏 " + TNTBubbleLibrary.count() + " 个" to { TNTBubbleLibrary.show(activity) },
             colors = intArrayOf(0xFF155D91.toInt(), 0xFF55408D.toInt()))
-        addRow("☺  表情面板" to { TNTEmojiPanel.show(activity) },
-            colors = intArrayOf(0xFF4A3B91.toInt(), 0xFF4A3B91.toInt()))
+        addRow("◈  字体库 · ${TNTFontLibrary.count()} 个" to { TNTFontLibrary.show(activity) },
+            "☺  表情面板" to { TNTEmojiPanel.show(activity) },
+            colors = intArrayOf(0xFF1E5C7A.toInt(), 0xFF4A3B91.toInt()))
 
         addSection("LINK LAB  /  链接与协议", "链接分类、协议包本地抓取与跳转")
         addRow("◈  链接分类记录" to { showLinkHistory() },
