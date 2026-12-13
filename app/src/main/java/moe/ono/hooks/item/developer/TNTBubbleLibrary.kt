@@ -94,7 +94,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         }
         val immediateId = extractBubbleId(record).takeIf { it.isNotBlank() && it != "0" }
         if (immediateId != null) {
-            add(context, immediateId, "气泡 $immediateId")
+            add(context, immediateId, localBubbleName(immediateId) ?: "气泡 #$immediateId")
             Toast.makeText(context, "已自动保存气泡 ID：$immediateId，可在悬浮窗气泡重定向中查看", Toast.LENGTH_LONG).show()
             return
         }
@@ -128,7 +128,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             Toast.makeText(pending.context, "已收到当前消息，但其中没有可识别的气泡 ID", Toast.LENGTH_LONG).show()
             return
         }
-        add(pending.context, id, "气泡 $id")
+        add(pending.context, id, localBubbleName(id) ?: "气泡 #$id")
         pendingSave = null
         Toast.makeText(pending.context, "已自动保存气泡 ID：$id，可在悬浮窗气泡重定向中查看", Toast.LENGTH_LONG).show()
     }
@@ -746,123 +746,144 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
      * title was sometimes mistaken for the bubble name. Read the QQ WebView
      * cookies, inspect item-specific JSON fields first, and reject login shells.
      */
+    /**
+     * Resolve the bubble display name.
+     *
+     * QQ keeps no public name table, and the mall detail page is a script-rendered shell that
+     * only answers a real WebView with the account ticket. Three sources are tried in order:
+     * local downloaded bubble resources, a real WebView on the detail page, then null.
+     */
     private fun fetchBubbleName(id: String): String? {
         if (!id.matches(Regex("[0-9]{1,12}"))) return null
-        val encodedInfo = "%7B%22bundle_name%22%3A%22vas_gxh_dress_detail%22%7D"
-        val endpoints = listOf(
-            "https://club.vip.qq.com/openKuikly/vas_gxh_dress_detail?open_kuikly_info=$encodedInfo" +
-                "&qqmc_config=vas_kuikly_config&page_name=vas_gxh_dress_detail&from=share" +
-                "&kr_turbo_display=2_2143287&app_id=2&item_id=$id&bottom_nav_bar_immersive=1",
-            "https://zb.vip.qq.com/mall/item-detail?appid=2&itemid=$id",
-            "https://zb.vip.qq.com/bubble?id=$id"
-        )
-        val cookieManager = runCatching { CookieManager.getInstance() }.getOrNull()
-        // WebView cookies are not always synchronized with QQ's native ticket manager.
-        // Prefer adding the host QQ p_skey/skey when available; never log or persist cookies.
-        val nativeCookie = runCatching { GetCookie.getCookie("vip.qq.com") }
-            .getOrNull()?.takeIf { it.contains("p_skey=") || it.contains("skey=") }
+        localBubbleName(id)?.let { return it }
+        webViewBubbleName(id)?.let { return it }
+        return null
+    }
 
-        fun cleanName(raw: String?): String? {
-            val decoded = raw.orEmpty()
-                .replace(Regex("""\\u([0-9a-fA-F]{4})""")) {
-                    it.groupValues[1].toInt(16).toChar().toString()
-                }
-                .replace("&amp;", "&")
-                .replace("&quot;", "\"")
-                .replace("&#39;", "'")
-                .replace("&#x([0-9a-fA-F]+);".toRegex()) {
-                    it.groupValues[1].toInt(16).toChar().toString()
-                }
-                .replace("&#([0-9]+);".toRegex()) {
-                    it.groupValues[1].toInt().toChar().toString()
-                }
-                .replace(Regex("<[^>]*>"), "")
-                .replace(Regex("\\s+"), " ")
-                .trim(' ', '\t', '\r', '\n', '\u0000', '"', '\'')
-                .take(64)
-            return decoded.takeIf {
-                it.length in 2..40 &&
-                    !isGenericBubbleName(it) &&
-                    !it.contains("http", true) &&
-                    !it.contains("QQ轻松聊出趣")
+    private fun nameFromJson(text: String, id: String): String? {
+        val patterns = listOf(
+            Regex("""(?i)["'](?:itemName|item_name|bubbleName|bubble_name|dressName|name|title)["']\s*[:=]\s*["']([^"'\\]{2,40})["']"""),
+            Regex("""(?i)(?:itemName|bubbleName|name|title)\s*=\s*["']([^"'\\]{2,40})["']""")
+        )
+        for (pattern in patterns) {
+            pattern.findAll(text.take(300_000)).forEach { match ->
+                val value = match.groupValues[1].trim()
+                if (value.length in 2..24 &&
+                    !value.contains("http", true) &&
+                    !value.contains("QQ轻松聊出趣") &&
+                    !value.contains("手机统一登录") &&
+                    !isGenericBubbleName(value) &&
+                    value.any { it.code > 0x4E00 }
+                ) return value
             }
         }
+        return null
+    }
 
-        fun findName(html: String): String? {
-            val itemKeys = listOf(
-                "itemName", "item_name", "bubbleName", "bubble_name",
-                "vasName", "gxhName", "dressName", "itemTitle",
-                "goodsName", "goods_name", "productName", "product_name",
-                "dressTitle", "bubbleTitle", "resourceName"
-            )
-            for (key in itemKeys) {
-                val pattern = Regex(
-                    """(?is)["']$key["']\s*:\s*["']((?:\\.|[^"'\\]){2,80})["']"""
-                )
-                cleanName(pattern.find(html)?.groupValues?.getOrNull(1))?.let { return it }
-            }
+    /** QQ process context, for reading the host app's own data dir. */
+    private fun appContext(): Context? {
+        val runtime = runCatching { moe.ono.util.AppRuntimeHelper.getAppRuntime() }.getOrNull() ?: return null
+        return runCatching {
+            runtime.javaClass.getMethod("getApplication").invoke(runtime) as? Context
+        }.getOrNull() ?: runCatching {
+            Class.forName("android.app.ActivityThread")
+                .getMethod("currentApplication").invoke(null) as? Context
+        }.getOrNull()
+    }
 
-            // Search a bounded window around the requested item ID to avoid taking
-            // the QQ login account name or generic page title as the product name.
-            val idAt = html.indexOf(id)
-            if (idAt >= 0) {
-                val nearby = html.substring((idAt - 16000).coerceAtLeast(0),
-                    (idAt + 16000).coerceAtMost(html.length))
-                for (key in listOf("name", "title", "item_name", "itemName")) {
-                    val pattern = Regex(
-                        """(?is)["']$key["']\s*:\s*["']((?:\\.|[^"'\\]){2,80})["']"""
-                    )
-                    cleanName(pattern.find(nearby)?.groupValues?.getOrNull(1))?.let { return it }
+    /** QQ downloads bubble resources under its own data dir; those files carry the real name. */
+    private fun localBubbleName(id: String): String? {
+        val context = runCatching { ContextUtils.getCurrentActivity() }.getOrNull()
+            ?: runCatching { appContext() }.getOrNull()
+        val dataRoot = context?.filesDir?.parentFile?.takeIf { it.isDirectory }
+            ?: File("/data/user/0/com.tencent.mobileqq").takeIf { it.canRead() }
+            ?: return null
+
+        val roots = listOf("files/vas", "files/QQ_VAS", "cache/vas", "files/bubble", "files/vas_bubble")
+            .map { File(dataRoot, it) }
+            .filter { it.isDirectory }
+        if (roots.isEmpty()) return null
+
+        var budget = 1200
+        fun scan(dir: File, depth: Int): String? {
+            if (budget-- <= 0 || depth > 5) return null
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: return null
+            for (child in children) {
+                if (budget <= 0) return null
+                val name = child.name
+                if (child.isDirectory && name.contains(id)) {
+                    runCatching { child.listFiles() }.getOrNull()?.take(24)?.forEach { file ->
+                        if (file.isFile && file.length() in 1..262144L &&
+                            (file.name.endsWith(".json") || file.name.endsWith(".cfg") || file.name.endsWith(".txt"))
+                        ) {
+                            val text = runCatching { file.readText() }.getOrNull().orEmpty()
+                            nameFromJson(text, id)?.let { return it }
+                        }
+                    }
                 }
-            }
-
-            val markupPatterns = listOf(
-                Regex("""(?is)data-(?:item|bubble|dress)-name=["']([^"']{2,80})["']"""),
-                Regex("""(?is)<[^>]+(?:class|id)=["'][^"']*(?:item-name|dress-name|bubble-name)[^"']*["'][^>]*>([^<]{2,80})</"""),
-                Regex("""(?is)<meta[^>]+(?:property|name)=["']og:title["'][^>]+content=["']([^"']{2,80})["']"""),
-                Regex("""(?is)<title[^>]*>(.{2,80}?)</title>""")
-            )
-            for (pattern in markupPatterns) {
-                cleanName(pattern.find(html)?.groupValues?.getOrNull(1))?.let { return it }
+                if (child.isDirectory) scan(child, depth + 1)?.let { return it }
             }
             return null
         }
+        for (root in roots) scan(root, 0)?.let { return it }
+        return null
+    }
 
-        for (endpoint in endpoints) {
-            val html = runCatching {
-                val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6500
-                    readTimeout = 9000
-                    instanceFollowRedirects = true
-                    setRequestProperty(
-                        "User-Agent",
-                        "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 " +
-                            "(KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36 QQ/9.0"
-                    )
-                    setRequestProperty("Accept", "text/html,application/json,application/xhtml+xml,*/*")
-                    setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9")
-                    setRequestProperty("Referer", "https://zb.vip.qq.com/")
-                    val webCookie = runCatching { cookieManager?.getCookie(endpoint) }
-                        .getOrNull().orEmpty()
-                    val mergedCookie = listOf(nativeCookie.orEmpty(), webCookie)
-                        .flatMap { it.split(';') }
-                        .map { it.trim() }
-                        .filter { it.contains('=') }
-                        .distinctBy { it.substringBefore('=').trim() }
-                        .joinToString("; ")
-                    if (mergedCookie.isNotBlank()) setRequestProperty("Cookie", mergedCookie)
-                }
-                try {
-                    if (connection.responseCode !in 200..299) return@runCatching ""
-                    connection.inputStream.bufferedReader(Charsets.UTF_8).use {
-                        it.readText().take(1024 * 1024)
+    /** Loads the QQ mall detail page in a real WebView so the script-rendered name shows up. */
+    private fun webViewBubbleName(id: String): String? {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return null
+        val activity = runCatching { ContextUtils.getCurrentActivity() }.getOrNull() ?: return null
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val holder = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        var webRef: WebView? = null
+
+        activity.runOnUiThread {
+            runCatching {
+                val web = WebView(activity)
+                webRef = web
+                val settings = web.settings
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.userAgentString = settings.userAgentString + " QQ/9.3"
+                web.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                web.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String) {
+                        view.evaluateJavascript(
+                            "(function(){try{return JSON.stringify({t:document.title||'',b:(document.body?document.body.innerText:'').slice(0,4000)})}catch(e){return ''}})()"
+                        ) { value ->
+                            holder.set(parseRenderedName(value))
+                            latch.countDown()
+                        }
                     }
-                } finally {
-                    connection.disconnect()
                 }
-            }.getOrDefault("")
-            if (html.isBlank()) continue
-            findName(html)?.let { return it }
+                web.loadUrl("https://zb.vip.qq.com/bubble?id=$id")
+            }.onFailure { latch.countDown() }
+        }
+
+        runCatching { latch.await(12, java.util.concurrent.TimeUnit.SECONDS) }
+        activity.runOnUiThread {
+            runCatching {
+                webRef?.stopLoading()
+                (webRef?.parent as? android.view.ViewGroup)?.removeView(webRef)
+                webRef?.destroy()
+            }
+        }
+        return holder.get()
+    }
+
+    private fun parseRenderedName(raw: String?): String? {
+        if (raw.isNullOrBlank() || raw == "null") return null
+        val decoded = runCatching {
+            val json = org.json.JSONObject(org.json.JSONTokener(raw).nextValue().toString())
+            listOf(json.optString("t"), json.optString("b")).joinToString("\n")
+        }.getOrNull() ?: return null
+        val lines = decoded.replace("\\n", "\n").split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+        for (line in lines.take(40)) {
+            if (line.length !in 2..20) continue
+            if (line.contains("登录") || line.contains("http") || line.contains("￥") ||
+                line.contains("QQ") || line.any { it.isDigit() }) continue
+            if (!line.any { it.code > 0x4E00 }) continue
+            return line
         }
         return null
     }

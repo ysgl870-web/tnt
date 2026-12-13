@@ -327,6 +327,7 @@ private fun AlertDialog.Builder.showInspectorStyled(
                 window.setLayout(width, maxHeight)
             }
             enforceTNTDialogContrast(dialog)
+            enforceReadableContent(dialog.window?.decorView)
         }
     }
     return dialog
@@ -1681,11 +1682,17 @@ private class InspectorOverlay private constructor(
         addRow("文/A  自动翻译设置" to { TNTAutoTranslate.showSettings(activity) },
             "◉  气泡重定向 · 已收藏 " + TNTBubbleLibrary.count() + " 个" to { TNTBubbleLibrary.show(activity) },
             colors = intArrayOf(0xFF155D91.toInt(), 0xFF55408D.toInt()))
+        addRow("◈  字体库 · " + TNTFontLibrary.count() + " 个" to { TNTFontLibrary.show(activity) },
+            "☺  表情面板" to { TNTEmojiPanel.show(activity) },
+            colors = intArrayOf(0xFF1E5C7A.toInt(), 0xFF4A3B91.toInt()))
 
         addSection("LINK LAB  /  链接与协议", "链接分类、协议包本地抓取与跳转")
         addRow("◈  链接分类记录" to { showLinkHistory() },
             "⇄  Scheme / URL 跳板" to { QQInspectorBridgeDialog.show(activity) },
             colors = intArrayOf(0xFF51418E.toInt(), 0xFF1D5C91.toInt()))
+        addRow("⌁  页面直链 / 弹窗链接" to { TNTDirectLinkLab.show(activity) },
+            "▤  直链历史 · " + TNTDirectLinkLab.history().length() + " 条" to { TNTDirectLinkLab.showHistory(activity) },
+            colors = intArrayOf(0xFF155D91.toInt(), 0xFF343E82.toInt()))
         addRow("⌁  协议保存查看" to { TNTProtocolCapture.show(activity) },
             (if (TNTProtocolCapture.isCaptureEnabled()) "◉  协议抓取：已开启" else "○  协议抓取：已关闭") to {
                 val enabled = TNTProtocolCapture.toggleCapture()
@@ -1835,6 +1842,9 @@ private class InspectorOverlay private constructor(
                 }
             }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 36)))
+
+        // Labels without an explicit colour would otherwise render dark-on-dark.
+        enforceReadableContent(toolbar)
     }
 
     private fun showSameClassFollowManager() {
@@ -2329,16 +2339,19 @@ private class InspectorOverlay private constructor(
     }
 
     private fun saveCurrentLinks() {
+        // Explicit user action: scan even when the inspector master switch is off.
+        val bundle = TNTDirectLinkLab.grabAndStore(activity)
         val activityLinks = QQInspectorLinks.captureActivity(activity)
         val visibleNodes = InspectorTree.collect(activity)
         val imageUrls = visibleNodes.flatMap { it.imageLinks }.toSet()
         val cardPayloads = visibleNodes.flatMap { it.cardJsons }.toSet()
-        val discovered = (activityLinks + visibleNodes.flatMap { it.directLinks + it.links })
+        val discovered = (bundle.all.map { it.url } + activityLinks +
+            visibleNodes.flatMap { it.directLinks + it.links })
             .filterNot { it in imageUrls || it in cardPayloads }
             .distinct()
         val known = QQInspectorLinks.readAll().map { it.optString("url") }.toSet()
         val newLinks = discovered.filterNot { it in known }
-        newLinks.forEach { QQInspectorLinks.add("MANUAL_SAVE", it, "手动保存当前页面") }
+        newLinks.forEach { QQInspectorLinks.add("MANUAL_SAVE", it, "手动保存当前页面", force = true) }
         val total = QQInspectorLinks.readAll().size
         showInspectorToast(
             "已更新当前页记录：链接 ${discovered.size}（新增 ${newLinks.size}）· 图片 ${imageUrls.size} · JSON ${cardPayloads.size} · 历史 ${total}"
@@ -3881,22 +3894,52 @@ internal object QQInspectorLinks {
     }
 
     fun currentPageUrl(activity: Activity): String? = runCatching {
-        val root = activity.findViewById<ViewGroup>(android.R.id.content) ?: return@runCatching activity.intent?.dataString
         var found: String? = null
-        var scanned = 0
-        fun walk(view: View) {
-            if (found != null || scanned++ > 360) return
-            val className = view.javaClass.name
-            if (view is WebView || className.contains("webview", true) || className.contains("x5", true)) {
-                found = runCatching {
+
+        fun probe(view: View) {
+            if (found != null) return
+            if (view is WebView || view.javaClass.name.contains("webview", true) ||
+                view.javaClass.name.contains("x5", true) || view.javaClass.name.contains("tweb", true)) {
+                val url = runCatching {
                     view.javaClass.methods.firstOrNull { it.name == "getUrl" && it.parameterTypes.isEmpty() }
                         ?.invoke(view)?.toString()
                 }.getOrNull()
+                if (url != null && sanitize(url) != null) found = url
             }
-            if (found == null && view is ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
         }
-        walk(root)
-        found?.takeIf { sanitize(it) != null } ?: activity.intent?.dataString?.takeIf { sanitize(it) != null }
+
+        fun walk(view: View, depth: Int) {
+            if (found != null || depth > 40) return
+            probe(view)
+            if (found == null && view is ViewGroup) {
+                for (i in 0 until minOf(view.childCount, 80)) walk(view.getChildAt(i), depth + 1)
+            }
+        }
+
+        // The page can live in a popup / floating window, not only inside the activity content.
+        activity.findViewById<ViewGroup>(android.R.id.content)?.let { walk(it, 0) }
+        if (found == null) {
+            runCatching {
+                val cls = Class.forName("android.view.WindowManagerGlobal")
+                val instance = cls.getMethod("getInstance").invoke(null)
+                val field = cls.getDeclaredField("mViews").apply { isAccessible = true }
+                @Suppress("UNCHECKED_CAST")
+                (field.get(instance) as? List<View>)?.forEach { walk(it, 0) }
+            }
+        }
+
+        if (found == null) {
+            val intent = activity.intent
+            intent?.dataString?.takeIf { sanitize(it) != null }?.let { found = it }
+            runCatching {
+                intent?.extras?.keySet()?.take(60)?.forEach { key ->
+                    if (found != null) return@forEach
+                    if (!Regex("(url|link|scheme|jump|web|target|redirect)", RegexOption.IGNORE_CASE).containsMatchIn(key)) return@forEach
+                    (intent.extras?.get(key) as? String)?.trim()?.takeIf { looksLikeLink(it) }?.let { found = it }
+                }
+            }
+        }
+        found
     }.getOrNull()
 
     private fun hookActivityNavigation() {
