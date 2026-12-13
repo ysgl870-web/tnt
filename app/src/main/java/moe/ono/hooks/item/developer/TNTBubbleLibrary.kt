@@ -17,6 +17,7 @@ import android.widget.TextView
 import android.widget.Toast
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.CookieManager
 import com.tencent.qqnt.kernel.nativeinterface.MsgRecord
 import moe.ono.hooks.base.api.QQMessageViewListener
 import java.util.WeakHashMap
@@ -708,33 +709,114 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         }
     }
 
-    /** Best-effort title lookup; never replace the ID label with a generic QQ/SVIP title. */
+    /**
+     * Resolve the real dress name from QQ's item-detail payload.
+     *
+     * The previous implementation fetched the public page without QQ's WebView
+     * cookies. Tencent then returned the generic "手机统一登录" shell and its
+     * title was sometimes mistaken for the bubble name. Read the QQ WebView
+     * cookies, inspect item-specific JSON fields first, and reject login shells.
+     */
     private fun fetchBubbleName(id: String): String? {
-        val urls = listOf(
+        if (!id.matches(Regex("[0-9]{1,12}"))) return null
+        val encodedInfo = "%7B%22bundle_name%22%3A%22vas_gxh_dress_detail%22%7D"
+        val endpoints = listOf(
+            "https://club.vip.qq.com/openKuikly/vas_gxh_dress_detail?open_kuikly_info=$encodedInfo" +
+                "&qqmc_config=vas_kuikly_config&page_name=vas_gxh_dress_detail&from=share" +
+                "&kr_turbo_display=2_2143287&app_id=2&item_id=$id&bottom_nav_bar_immersive=1",
             "https://zb.vip.qq.com/mall/item-detail?appid=2&itemid=$id",
             "https://zb.vip.qq.com/bubble?id=$id"
         )
-        for (endpoint in urls) {
+        val cookieManager = runCatching { CookieManager.getInstance() }.getOrNull()
+
+        fun cleanName(raw: String?): String? {
+            val value = raw.orEmpty()
+                .replace("&amp;", "&")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace(Regex("<[^>]*>"), "")
+                .replace(Regex("\\s+"), " ")
+                .trim(' ', '\\t', '\\r', '\\n', '\\u0000', '\\"', '\\'')
+                .take(64)
+            return value.takeIf {
+                it.length in 2..40 &&
+                    !isGenericBubbleName(it) &&
+                    !it.contains("http", true) &&
+                    !it.contains("登录") &&
+                    !it.contains("QQ轻松聊出趣")
+            }
+        }
+
+        fun findName(html: String): String? {
+            val itemKeys = listOf(
+                "itemName", "item_name", "bubbleName", "bubble_name",
+                "vasName", "gxhName", "dressName", "itemTitle",
+                "goodsName", "goods_name", "productName", "product_name"
+            )
+            for (key in itemKeys) {
+                val pattern = Regex(
+                    """(?is)["']$key["']\\s*:\\s*["']([^"'\\\\]{2,80})["']"""
+                )
+                val value = cleanName(pattern.find(html)?.groupValues?.getOrNull(1))
+                if (value != null) return value
+            }
+
+            // Some responses only expose a generic "name"/"title" key. Restrict
+            // the search to the item_id's nearby payload to avoid page/login labels.
+            val idAt = html.indexOf(id)
+            if (idAt >= 0) {
+                val from = (idAt - 12000).coerceAtLeast(0)
+                val to = (idAt + 12000).coerceAtMost(html.length)
+                val nearby = html.substring(from, to)
+                for (key in listOf("name", "title", "item_name", "itemName")) {
+                    val pattern = Regex(
+                        """(?is)["']$key["']\\s*:\\s*["']([^"'\\\\]{2,80})["']"""
+                    )
+                    val value = cleanName(pattern.find(nearby)?.groupValues?.getOrNull(1))
+                    if (value != null) return value
+                }
+            }
+
+            val metaPatterns = listOf(
+                Regex("""(?is)<meta[^>]+(?:property|name)=["']og:title["'][^>]+content=["']([^"']{2,80})["']"""),
+                Regex("""(?is)<title[^>]*>(.{2,80}?)</title>""")
+            )
+            for (pattern in metaPatterns) {
+                val value = cleanName(pattern.find(html)?.groupValues?.getOrNull(1))
+                if (value != null) return value
+            }
+            return null
+        }
+
+        for (endpoint in endpoints) {
             val html = runCatching {
                 val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 4500
-                    readTimeout = 6000
+                    connectTimeout = 5500
+                    readTimeout = 7500
                     instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                    setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 " +
+                            "(KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36"
+                    )
+                    setRequestProperty("Accept", "text/html,application/json,application/xhtml+xml,*/*")
+                    setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9")
+                    setRequestProperty("Referer", "https://club.vip.qq.com/")
+                    val cookies = runCatching { cookieManager?.getCookie(endpoint) }.getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                    if (cookies != null) setRequestProperty("Cookie", cookies)
                 }
                 try {
                     if (connection.responseCode !in 200..299) return@runCatching ""
-                    connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().take(512 * 1024) }
-                } finally { connection.disconnect() }
+                    connection.inputStream.bufferedReader(Charsets.UTF_8).use {
+                        it.readText().take(768 * 1024)
+                    }
+                } finally {
+                    connection.disconnect()
+                }
             }.getOrDefault("")
             if (html.isBlank()) continue
-            // The page title belongs to QQ's login shell on some devices; never use it as product metadata.
-            val jsonName = Regex("""(?i)["'](?:itemName|item_name|bubbleName|bubble_name|vasName|gxhName|dressName|itemTitle)["']\s*:\s*["']([^"']{2,48})["']""")
-                .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
-            if (jsonName.isNotBlank() && !isGenericBubbleName(jsonName)) return jsonName
-            val metaName = Regex("""(?i)<meta[^>]+(?:property|name)=["'](?:og:title|twitter:title|description)["'][^>]+content=["']([^"']{2,48})["']""")
-                .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
-            if (metaName.isNotBlank() && !isGenericBubbleName(metaName)) return metaName
+            findName(html)?.let { return it }
         }
         return null
     }
