@@ -705,7 +705,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 }
             }
             .setNeutralButton("删除收藏") { _, _ -> remove(id); Toast.makeText(context, "已删除", Toast.LENGTH_SHORT).show() }
-            .setNegativeButton("关闭", null).show()
+            .setNegativeButton("关闭", null).showTNTStarfield(context)
     }
 
     /**
