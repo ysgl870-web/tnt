@@ -421,23 +421,45 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 val item = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = android.view.Gravity.CENTER_VERTICAL
-                    setPadding(dpOf(context, 14), dpOf(context, 12), dpOf(context, 12), dpOf(context, 12))
+                    setPadding(dpOf(context, 12), dpOf(context, 10), dpOf(context, 12), dpOf(context, 10))
                     background = TNTUi.ripple(context, 14)
-                    isClickable = true
-                    isFocusable = true
+                    // The ListView owns row clicks. A clickable child consumes the event and
+                    // prevents setOnItemClickListener from opening the detail screen.
+                    isClickable = false
+                    isFocusable = false
+                    isFocusableInTouchMode = false
                 }
+                val id = row.optString("id")
+                val thumbnail = ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    contentDescription = "气泡 ${id} 预览图"
+                    background = GradientDrawable().apply {
+                        cornerRadius = dpOf(context, 12).toFloat()
+                        setColor(0x33202A3A)
+                        setStroke(dpOf(context, 1), 0x665FBCFF)
+                    }
+                }
+                item.addView(thumbnail, LinearLayout.LayoutParams(
+                    dpOf(context, 60), dpOf(context, 60)
+                ).apply { marginEnd = dpOf(context, 12) })
+
                 val textColumn = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-                textColumn.addView(TNTUi.label(
-                    context, row.optString("name").ifBlank { "气泡 ${row.optString("id")}" },
+                val nameView = TNTUi.label(
+                    context,
+                    row.optString("name").takeUnless { isGenericBubbleName(it) } ?: "气泡 #$id",
                     14f, TNTColors.textPrimary, true
-                ))
-                textColumn.addView(TNTUi.chip(context, "ID  ${row.optString("id")}").apply {
+                )
+                textColumn.addView(nameView)
+                textColumn.addView(TNTUi.chip(context, "ID  $id").apply {
                     setPadding(dpOf(context, 8), dpOf(context, 3), dpOf(context, 8), dpOf(context, 3))
                 }, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { topMargin = dpOf(context, 7) })
                 item.addView(textColumn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 item.addView(TNTUi.label(context, "›", 26f, TNTColors.textMuted))
+                // List previews load cached/CDN images only; script-rendered name resolution is
+                // deferred until the user opens the detail view to avoid one WebView per row.
+                loadBubbleImage(context, row, thumbnail, nameView, resolveName = false)
                 return item
             }
         }
@@ -629,7 +651,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 setTextColor(0xFF9BD8FF.toInt())
             })
             val nameView = TextView(context).apply {
-                text = row.optString("name")
+                text = row.optString("name").takeUnless { isGenericBubbleName(it) } ?: "气泡 #$id"
                 textSize = 18f
                 setTextColor(Color.WHITE)
                 setPadding(0, dpOf(context, 10), 0, dpOf(context, 6))
@@ -761,21 +783,23 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     }
 
     /** Fetch preview images from QQ's public bubble preview CDN, not the Kuikly shell page. */
-    private fun loadBubbleImage(context: Context, row: JSONObject, target: ImageView, nameTarget: TextView) {
+    private fun loadBubbleImage(context: Context, row: JSONObject, target: ImageView, nameTarget: TextView, resolveName: Boolean = true) {
         val id = row.optString("id")
         if (!id.matches(Regex("[0-9]{1,12}"))) return
         imageLoader.execute {
-            if (isGenericBubbleName(row.optString("name"))) {
-                val fallbackName = "气泡 $id"
-                row.put("name", fallbackName)
-                persistMetadata(row)
-                nameTarget.post { if (nameTarget.isAttachedToWindow) nameTarget.text = fallbackName }
-            }
-            val fetchedName = fetchBubbleName(id)
-            if (!fetchedName.isNullOrBlank()) {
-                row.put("name", fetchedName)
-                persistMetadata(row)
-                nameTarget.post { if (nameTarget.isAttachedToWindow) nameTarget.text = fetchedName }
+            if (resolveName) {
+                if (isGenericBubbleName(row.optString("name"))) {
+                    val fallbackName = "气泡 #$id"
+                    row.put("name", fallbackName)
+                    persistMetadata(row)
+                    nameTarget.post { if (nameTarget.isAttachedToWindow) nameTarget.text = fallbackName }
+                }
+                val fetchedName = fetchBubbleName(id)
+                if (!fetchedName.isNullOrBlank()) {
+                    row.put("name", fetchedName)
+                    persistMetadata(row)
+                    nameTarget.post { if (nameTarget.isAttachedToWindow) nameTarget.text = fetchedName }
+                }
             }
             val imageFile = runCatching {
                 val dir = localDataDir()?.let { File(it, "bubble_images") } ?: return@runCatching null
