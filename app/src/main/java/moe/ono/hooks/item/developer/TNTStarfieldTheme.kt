@@ -2,10 +2,8 @@ package moe.ono.hooks.item.developer
 
 import android.app.AlertDialog
 import android.content.Context
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.ViewGroup
-import android.widget.EditText
 import android.widget.TextView
 
 /** Consistent midnight/nebula styling with readable system-dialog foregrounds. */
