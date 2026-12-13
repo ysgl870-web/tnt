@@ -18,7 +18,7 @@
 
         <Preference
             app:key="聊天增强区"
-            app:icon="@drawable/ic_twotone_message_24"
+            app:icon="@drawable/ic_sticker"
             app:title="聊天增强区"
             app:summary="消息复读、时间标记、语音参数与聊天交互" />
 
@@ -36,7 +36,7 @@
 
         <Preference
             app:key="本地工具区"
-            app:icon="@drawable/ic_baseline_developer_mode_24"
+            app:icon="@drawable/ic_baseline_checklist_24"
             app:title="本地工具区"
             app:summary="本地配置导出与文件工具" />
     </PreferenceCategory>
@@ -97,10 +97,12 @@
         <Preference
             app:key="github"
             app:icon="@drawable/ic_github"
+            app:title="GitHub 源码"
             app:summary="@string/github" />
         <Preference
             app:key="telegram"
             app:icon="@drawable/ic_telegram"
+            app:title="Telegram 频道"
             app:summary="Telegram: @ouom_pub" />
     </PreferenceCategory>
 </PreferenceScreen>
