@@ -108,7 +108,7 @@ class MainActivity : AppCompatTransferActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && ::mBgEffectView.isInitialized) {
             mBgEffectView.setRenderEffect(null)
         }
-        mHandler.removeCallbacksAndMessages(null)
+        mHandler.removeCallbacks(runnableBgEffect)
         super.onDestroy()
     }
 
