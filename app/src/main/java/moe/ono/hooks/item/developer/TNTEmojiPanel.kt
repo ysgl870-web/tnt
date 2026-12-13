@@ -78,16 +78,32 @@ object TNTEmojiPanel {
         }
     }.getOrDefault(emptyList())
 
-    private fun assetList(context: Context): List<Emoji> = runCatching {
-        val json = context.assets.open(ASSET).bufferedReader().use { it.readText() }
-        val array = JSONObject(json).optJSONArray("sysface") ?: JSONArray()
-        (0 until array.length()).mapNotNull { index ->
-            val row = array.optJSONObject(index) ?: return@mapNotNull null
-            val serverId = row.optString("QSid").toIntOrNull() ?: return@mapNotNull null
-            val localId = row.optString("AQLid").toIntOrNull() ?: serverId
-            Emoji(localId, serverId, row.optString("QDes").removePrefix("/"), row.optString("EMCode"), null)
+    private fun assetList(context: Context): List<Emoji> {
+        // The source ZIP does not contain a bundled face_config.json. Prefer the QQ host APK's
+        // asset when present, then fall back to a module-bundled copy for builds that add one.
+        val streams = sequence {
+            yield(runCatching {
+                context.createPackageContext("com.tencent.mobileqq", Context.CONTEXT_IGNORE_SECURITY)
+                    .assets.open(ASSET)
+            }.getOrNull())
+            yield(runCatching { context.assets.open(ASSET) }.getOrNull())
         }
-    }.getOrDefault(emptyList())
+        for (stream in streams) {
+            if (stream == null) continue
+            val parsed = runCatching {
+                val json = stream.bufferedReader().use { it.readText() }
+                val array = JSONObject(json).optJSONArray("sysface") ?: JSONArray()
+                (0 until array.length()).mapNotNull { index ->
+                    val row = array.optJSONObject(index) ?: return@mapNotNull null
+                    val serverId = row.optString("QSid").toIntOrNull() ?: return@mapNotNull null
+                    val localId = row.optString("AQLid").toIntOrNull() ?: serverId
+                    Emoji(localId, serverId, row.optString("QDes").removePrefix("/"), row.optString("EMCode"), null)
+                }
+            }.getOrDefault(emptyList())
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return emptyList()
+    }
 
     fun show(context: Context) {
         val list = emojiList(context)
