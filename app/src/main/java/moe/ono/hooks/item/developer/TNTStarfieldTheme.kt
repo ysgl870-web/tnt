@@ -18,7 +18,10 @@ internal object TNTColors {
     const val textMuted = 0xFF9AB0CF.toInt()
     const val accent = 0xFF8BDFFF.toInt()
     const val accentWarm = 0xFFD0B5FF.toInt()
-    const val cardBackground = 0x33FFFFFF
+    const val success = 0xFF42C99A.toInt()
+    const val danger = 0xFFFF7D89.toInt()
+    const val ripple = 0x557ACBFF
+    const val cardBackground = 0x332A4568
     const val cardStroke = 0x665FBCFF
     const val panelTop = 0xFF172746.toInt()
     const val panelBottom = 0xFF111C35.toInt()
@@ -38,14 +41,14 @@ internal fun AlertDialog.Builder.showTNTStarfield(context: Context): AlertDialog
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(0xFF172746.toInt(), 0xFF111C35.toInt(), 0xFF211B3D.toInt())
         ).apply {
-            cornerRadius = dpOf(context, 18).toFloat()
+            cornerRadius = dpOf(context, 24).toFloat()
             setStroke(dpOf(context, 1), 0x995FBCFF.toInt())
         })
         window.setLayout(
             (context.resources.displayMetrics.widthPixels * .92f).toInt().coerceAtMost(dpOf(context, 520)),
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
-        window.statusBarColor = 0xFF111C35.toInt()
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)\n        window.setDimAmount(0.58f)\n        window.statusBarColor = 0xFF111C35.toInt()
         window.navigationBarColor = 0xFF111C35.toInt()
     }
     dialog.window?.decorView?.post {
