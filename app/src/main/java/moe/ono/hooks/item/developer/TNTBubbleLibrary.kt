@@ -736,7 +736,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 .replace("&#39;", "'")
                 .replace(Regex("<[^>]*>"), "")
                 .replace(Regex("\\s+"), " ")
-                .trim(' ', '\\t', '\\r', '\\n', '\\u0000', '\\"', '\\'')
+                .trim(' ', '\t', '\r', '\n', '\u0000', '\"', '\'')
                 .take(64)
             return value.takeIf {
                 it.length in 2..40 &&
