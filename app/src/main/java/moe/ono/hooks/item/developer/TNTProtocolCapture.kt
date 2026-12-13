@@ -335,7 +335,7 @@ object TNTProtocolCapture {
         val hex = row.optString("hex")
         val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 12, 24, 8)
+            setPadding(dpOf(context, 24), dpOf(context, 12), dpOf(context, 24), dpOf(context, 8))
             addView(TextView(context).apply {
                 text = "方向：${row.optString("direction")}\n命令：${row.optString("command")}\n时间：${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(row.optLong("time")))}\n长度：${row.optInt("size")} 字节${if (row.optBoolean("truncated")) "（HEX 已截断）" else ""}"
                 textSize = 13f
@@ -343,7 +343,7 @@ object TNTProtocolCapture {
             if (decoded.isNotBlank()) {
                 addView(TextView(context).apply {
                     text = "解码 JSON / Ark 数据"
-                    setTypeface(Typeface.DEFAULT, Typeface.BOLD); textSize = 12f; setPadding(0, 12, 0, 6)
+                    setTypeface(Typeface.DEFAULT, Typeface.BOLD); textSize = 12f; setPadding(0, dpOf(context, 12), 0, dpOf(context, 6))
                 })
                 addView(TextView(context).apply {
                     text = decoded; setTypeface(Typeface.MONOSPACE); textSize = 11f
@@ -352,7 +352,7 @@ object TNTProtocolCapture {
             }
             addView(TextView(context).apply {
                 text = "PROTOBUF HEX"; setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-                textSize = 11f; setPadding(0, 14, 0, 6)
+                textSize = 11f; setPadding(0, dpOf(context, 14), 0, dpOf(context, 6))
             })
             addView(TextView(context).apply {
                 text = hex.chunked(96).joinToString("\n"); setTypeface(Typeface.MONOSPACE)
@@ -374,7 +374,7 @@ object TNTProtocolCapture {
                     copy(context, "protocol-json", if (decoded.isNotBlank()) decoded else row.toString(2))
                 }
             }
-            .setNegativeButton("关闭", null).show()
+            .setNegativeButton("关闭", null).showTNTStarfield(context)
     }
 
     private fun toAssistantPayload(row: JSONObject): String? {
