@@ -317,7 +317,15 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i) ?: continue
             if (row.optString("id") == id) {
-                row.put("name", name).put("updatedAt", System.currentTimeMillis())
+                // Keep a user-edited or previously resolved display name when a duplicate
+                // message is saved again; generic fallback labels may be upgraded.
+                val oldName = row.optString("name")
+                if (isGenericBubbleName(oldName) && !isGenericBubbleName(name)) {
+                    row.put("name", name).put("nameCustom", false)
+                } else if (oldName.isBlank()) {
+                    row.put("name", name)
+                }
+                row.put("updatedAt", System.currentTimeMillis())
                 persist(rows)
                 return
             }
@@ -674,7 +682,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                         .setPositiveButton("保存") { _, _ ->
                             val value = input.text.toString().trim()
                             if (value.isNotBlank() && !isGenericBubbleName(value)) {
-                                row.put("name", value.take(40))
+                                row.put("name", value.take(40)).put("nameCustom", true)
                                 persistMetadata(row)
                                 nameView.text = value.take(40)
                                 Toast.makeText(context, "名称已保存到本地气泡库", Toast.LENGTH_SHORT).show()
@@ -787,7 +795,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         val id = row.optString("id")
         if (!id.matches(Regex("[0-9]{1,12}"))) return
         imageLoader.execute {
-            if (resolveName) {
+            if (resolveName && !row.optBoolean("nameCustom", false)) {
                 if (isGenericBubbleName(row.optString("name"))) {
                     val fallbackName = "气泡 #$id"
                     row.put("name", fallbackName)
