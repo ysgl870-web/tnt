@@ -4,6 +4,8 @@
 .gradle/
 local.properties
 *.iml
+app/ono.jks
+app/signing.properties
 
 # OS generated files
 .DS_Store

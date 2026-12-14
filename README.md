@@ -87,6 +87,26 @@ chmod +x gradlew
 
 APK 输出名：`TNT-Module-<version>.apk`。如未提供发布签名密钥，沿用 ONO 的 PR 构建策略使用 Debug 签名；正式发布请配置你自己的签名密钥。
 
+### 配置可覆盖安装的签名
+
+Android 只允许用同一签名证书覆盖安装。下面的密钥可让你之后自己构建的 APK 互相覆盖安装；如果手机上已有的 TNT 是由其他证书（包括另一台机器生成的 Debug 签名）签名，首次更换证书仍需先卸载旧版，或改用原来那把密钥。
+
+首次创建并保存一把长期使用的密钥（请备份 `app/ono.jks`，丢失后无法用新密钥覆盖安装）：
+
+```bash
+keytool -genkeypair -v -keystore app/ono.jks -alias key0 \
+  -keyalg RSA -keysize 2048 -validity 10000
+cp app/signing.properties.example app/signing.properties
+```
+
+按提示设置密钥库密码和密钥密码，并将它们分别填入 `app/signing.properties` 的 `KEYSTORE_PASSWORD`、`KEY_PASSWORD`。然后正常构建：
+
+```bash
+./gradlew --no-daemon assembleRelease
+```
+
+`app/ono.jks` 和 `app/signing.properties` 已加入 Git 忽略规则。需要在 GitHub Actions 中生成相同签名的 APK 时，将同一密钥库的 Base64 内容及密码保存为仓库 Actions Secrets：`KEYSTORE_B64`、`KEYSTORE_PASSWORD`、`KEY_PASSWORD`（alias 固定为 `key0`）。可用 `base64 -w0 app/ono.jks` 生成 `KEYSTORE_B64` 的值。没有配置这些 Secrets 时 CI 仍可产出 Debug 测试包，但它不保证能覆盖其他构建机或正式发布的安装包。
+
 ## TNT 构建中心
 
 `tnt-next/ono-base` 已纳入 GitHub Actions：向该分支提交代码后会执行 Release 构建，并上传名为 `tnt-next-apk` 的 APK 产物（测试签名）。选择「源码构建」：

@@ -3,6 +3,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.io.ByteArrayOutputStream
+import java.util.Properties
 import java.util.concurrent.TimeUnit
 
 plugins {
@@ -21,17 +22,33 @@ android {
     val buildUUID = UUID.randomUUID()
     println("buildUUID: $buildUUID")
 
-    // CI validates app/ono.jks before invoking Gradle; if it is invalid or absent,
-    // release falls back to the standard debug signing config below so CI can still produce a test APK.
+    val localSigningProperties = Properties().apply {
+        val propertiesFile = file("signing.properties")
+        if (propertiesFile.isFile) {
+            propertiesFile.inputStream().use(::load)
+        }
+    }
+    fun signingProperty(name: String): String? =
+        (project.findProperty(name) as String?)
+            ?: System.getenv(name)
+            ?: localSigningProperties.getProperty(name)
+
     signingConfigs {
         create("release") {
-            val storePath = project.findProperty("KEYSTORE_FILE") as String? ?: "ono.jks"
+            val storePath = signingProperty("KEYSTORE_FILE") ?: "ono.jks"
             val resolved = file(storePath)
             if (resolved.exists()) {
+                val storePass = signingProperty("KEYSTORE_PASSWORD")
+                val alias = signingProperty("KEY_ALIAS")
+                val keyPass = signingProperty("KEY_PASSWORD")
+                check(!storePass.isNullOrBlank() && !alias.isNullOrBlank() && !keyPass.isNullOrBlank()) {
+                    "Release keystore exists, but KEYSTORE_PASSWORD, KEY_ALIAS, or KEY_PASSWORD is missing. " +
+                        "Set them in app/signing.properties or as Gradle properties/environment variables."
+                }
                 storeFile = resolved
-                storePassword = project.findProperty("KEYSTORE_PASSWORD") as String? ?: ""
-                keyAlias = project.findProperty("KEY_ALIAS") as String? ?: "key0"
-                keyPassword = project.findProperty("KEY_PASSWORD") as String? ?: ""
+                storePassword = storePass
+                keyAlias = alias
+                keyPassword = keyPass
             } else {
                 println("🔐 Release keystore not found at '${resolved.path}'. Will fallback for PR/builds without secrets.")
             }

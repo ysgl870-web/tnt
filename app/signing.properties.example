@@ -1,0 +1,6 @@
+# Copy this file to signing.properties and fill in the values.
+# Keep signing.properties and the keystore private; neither belongs in Git.
+KEYSTORE_FILE=ono.jks
+KEYSTORE_PASSWORD=
+KEY_ALIAS=key0
+KEY_PASSWORD=
