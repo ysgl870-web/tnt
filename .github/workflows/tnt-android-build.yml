@@ -50,7 +50,45 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Decode and validate release keystore
+        id: keystore
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: key0
+        run: |
+          set -euo pipefail
+          if [[ -z "${KEYSTORE_B64:-}" && -z "${KEYSTORE_PASSWORD:-}" && -z "${KEY_PASSWORD:-}" ]]; then
+            echo "::warning::Release signing secrets are not configured; this is a debug-signed test APK and may not overwrite APKs signed with another key."
+            echo "valid=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -z "${KEYSTORE_B64:-}" || -z "${KEYSTORE_PASSWORD:-}" || -z "${KEY_PASSWORD:-}" ]]; then
+            echo "::error::Configure KEYSTORE_B64, KEYSTORE_PASSWORD, and KEY_PASSWORD together."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > app/ono.jks
+          test -s app/ono.jks
+          keytool -list -keystore app/ono.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          echo "valid=true" >> "$GITHUB_OUTPUT"
+
       - name: Build release APK
+        if: steps.keystore.outputs.valid == 'true'
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon clean assembleRelease \
+            -PKEYSTORE_FILE=ono.jks \
+            -PKEYSTORE_PASSWORD="$KEYSTORE_PASSWORD" \
+            -PKEY_ALIAS=key0 \
+            -PKEY_PASSWORD="$KEY_PASSWORD"
+
+      - name: Build test APK with debug signing
+        if: steps.keystore.outputs.valid != 'true'
         run: |
           chmod +x ./gradlew
           ./gradlew --no-daemon clean assembleRelease
