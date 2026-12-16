@@ -634,8 +634,9 @@ object TNTCloudPresence {
     private fun postJson(endpoint: String, token: String?, payload: JSONObject): JSONObject {
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 5000
-            readTimeout = 5000
+            // Bubble backups may contain hundreds of entries; avoid failing on a slow mobile connection.
+            connectTimeout = 15000
+            readTimeout = 20000
             doOutput = true
             instanceFollowRedirects = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
