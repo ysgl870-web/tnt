@@ -327,7 +327,54 @@ object TNTProtocolCapture {
                             Toast.makeText(context, "协议记录已清空（本地备份同步删除）", Toast.LENGTH_SHORT).show()
                         }.setNegativeButton("取消", null).showTNTStarfield(context)
                 }
-            }.setNegativeButton("关闭", null).showTNTStarfield(context)
+            }
+            .setNeutralButton("按分类查看") { _, _ -> showCategories(context, rows) }
+            .setNegativeButton("关闭", null).showTNTStarfield(context)
+    }
+
+    private fun categoryOf(command: String): String {
+        val value = command.lowercase(java.util.Locale.ROOT)
+        return when {
+            value.contains("ark") || value.contains("struct") -> "卡片 / Ark"
+            value.contains("bubble") || value.contains("vas") || value.contains("gxh") -> "气泡 / 装扮"
+            value.contains("profile") || value.contains("friend") -> "好友 / 资料"
+            value.contains("group") -> "群组"
+            value.contains("setting") || value.contains("config") -> "设置 / 配置"
+            value.contains("search") || value.contains("query") -> "查询 / 搜索"
+            else -> "其他协议"
+        }
+    }
+
+    private fun showCategories(context: Context, rows: JSONArray) {
+        val groups = (0 until rows.length()).mapNotNull { index ->
+            rows.optJSONObject(index)?.let { index to it }
+        }.groupBy { categoryOf(it.second.optString("command")) }
+        val categories = groups.keys.sorted()
+        if (categories.isEmpty()) {
+            Toast.makeText(context, "暂无协议记录", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(context).setTitle("协议分类")
+            .setItems(categories.map { "$it（${groups[it]?.size ?: 0}）" }.toTypedArray()) { _, which ->
+                val category = categories[which]
+                val items = groups[category].orEmpty()
+                val labels = items.map { (_, row) ->
+                    val time = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.getDefault())
+                        .format(java.util.Date(row.optLong("time")))
+                    "$time · ${row.optString("direction")} · ${row.optString("command")}"
+                }
+                AlertDialog.Builder(context).setTitle(category)
+                    .setItems(labels.toTypedArray()) { _, index ->
+                        items.getOrNull(index)?.second?.let { showDetail(context, it) }
+                    }
+                    .setPositiveButton("导出本分类") { _, _ ->
+                        val export = JSONArray().apply { items.forEach { put(JSONObject(it.second.toString())) } }
+                        copy(context, category, export.toString(2))
+                    }
+                    .setNegativeButton("返回") { _, _ -> show(context) }
+                    .showTNTStarfield(context)
+            }
+            .setNegativeButton("关闭", null).showTNTStarfield(context)
     }
 
     private fun showDetail(context: Context, row: JSONObject) {
