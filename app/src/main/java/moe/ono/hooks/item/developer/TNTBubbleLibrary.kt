@@ -746,7 +746,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     private fun openOfficialDetail(context: Context, row: JSONObject) {
         val id = row.optString("id")
         if (!id.matches(Regex("[0-9]{1,12}"))) return
-        val legacyUrl = "https://zb.vip.qq.com/mall/item-detail?appid=2&itemid=$id&_nav_titleclr=000000&_nav_txtclr=000000"
+        val legacyUrl = "https://zb.vip.qq.com/v2/pages/newDetailPage?appid=2&itemid=$id"
         val kuiklyUrl = "https://club.vip.qq.com/openKuikly/vas_gxh_dress_detail" +
             "?open_kuikly_info=%7B%22bundle_name%22%3A%22vas_gxh_dress_detail%22%7D" +
             "&qqmc_config=vas_kuikly_config&page_name=vas_gxh_dress_detail&from=share" +
@@ -978,10 +978,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                     }
                 }
                 web.loadUrl(
-                    "https://club.vip.qq.com/openKuikly/vas_gxh_dress_detail" +
-                        "?open_kuikly_info=%7B%22bundle_name%22%3A%22vas_gxh_dress_detail%22%7D" +
-                        "&qqmc_config=vas_kuikly_config&page_name=vas_gxh_dress_detail&from=share" +
-                        "&kr_turbo_display=2_2143287&app_id=2&item_id=$id&bottom_nav_bar_immersive=1"
+                    "https://zb.vip.qq.com/v2/pages/newDetailPage?appid=2&itemid=$id"
                 )
             }.onFailure { latch.countDown() }
         }
