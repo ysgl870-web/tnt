@@ -2345,16 +2345,35 @@ private class InspectorOverlay private constructor(
         val visibleNodes = InspectorTree.collect(activity)
         val imageUrls = visibleNodes.flatMap { it.imageLinks }.toSet()
         val cardPayloads = visibleNodes.flatMap { it.cardJsons }.toSet()
+        // Keep each content type instead of filtering images / card JSON out of the save action.
+        // Signed image URLs are stored in full so they remain usable when copied or reopened.
         val discovered = (bundle.all.map { it.url } + activityLinks +
-            visibleNodes.flatMap { it.directLinks + it.links })
-            .filterNot { it in imageUrls || it in cardPayloads }
-            .distinct()
+            visibleNodes.flatMap { it.directLinks + it.links }).distinct()
         val known = QQInspectorLinks.readAll().map { it.optString("url") }.toSet()
-        val newLinks = discovered.filterNot { it in known }
-        newLinks.forEach { QQInspectorLinks.add("MANUAL_SAVE", it, "手动保存当前页面", force = true) }
+        var newLinks = 0
+        var newImages = 0
+        var newCards = 0
+        discovered.filterNot { it in imageUrls || it in cardPayloads }.forEach { url ->
+            if (url !in known) {
+                QQInspectorLinks.add("MANUAL_SAVE", url, "手动保存当前页面", force = true)
+                newLinks++
+            }
+        }
+        imageUrls.forEach { url ->
+            if (url !in known) {
+                QQInspectorLinks.add("MANUAL_SAVE_IMAGE", url, "手动保存当前页面/图片", full = true, force = true)
+                newImages++
+            }
+        }
+        cardPayloads.forEach { payload ->
+            if (payload !in known) {
+                QQInspectorLinks.add("MANUAL_SAVE_CARD_JSON", payload, "手动保存当前页面/卡片", full = true, force = true)
+                newCards++
+            }
+        }
         val total = QQInspectorLinks.readAll().size
         showInspectorToast(
-            "已更新当前页记录：链接 ${discovered.size}（新增 ${newLinks.size}）· 图片 ${imageUrls.size} · JSON ${cardPayloads.size} · 历史 ${total}"
+            "已保存当前页：链接新增 $newLinks · 图片新增 $newImages · 卡片 JSON 新增 $newCards · 历史 $total"
         )
     }
 
