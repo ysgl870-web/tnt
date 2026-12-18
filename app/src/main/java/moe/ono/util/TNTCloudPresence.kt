@@ -16,6 +16,7 @@ import android.widget.TextView
 import android.widget.Toast
 import moe.ono.BuildConfig
 import moe.ono.config.ConfigManager
+import moe.ono.hooks.item.developer.TNTColors
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -208,13 +209,13 @@ object TNTCloudPresence {
             setPadding(dp(20), dp(18), dp(20), dp(16))
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF142B49.toInt(), 0xFF263F68.toInt())
+                intArrayOf(TNTColors.paperBright, TNTColors.paper)
             ).apply { cornerRadius = dp(18).toFloat() }
         }
         card.addView(TextView(activity).apply {
             text = "TNT  OFFICIAL NOTICE"
             textSize = 10f; letterSpacing = .16f
-            setTextColor(0xFF78D7FF.toInt())
+            setTextColor(TNTColors.accent)
         })
         card.addView(TextView(activity).apply {
             text = payload.optString("announcement_title").ifBlank { "TNT 官方公告" }
@@ -224,18 +225,18 @@ object TNTCloudPresence {
         })
         card.addView(TextView(activity).apply {
             text = "官方通知 · 请仔细阅读以下内容"
-            textSize = 11f; setTextColor(0xFFB5CBE4.toInt())
+            textSize = 11f; setTextColor(TNTColors.textMuted)
         })
         val bodyCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(13), dp(14), dp(13))
             background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat(); setColor(0x1FFFFFFF)
-                setStroke(dp(1), 0x4469C8F3)
+                cornerRadius = dp(12).toFloat(); setColor(TNTColors.paperRaised)
+                setStroke(dp(1), TNTColors.paperLine)
             }
             addView(TextView(activity).apply {
                 text = body
-                textSize = 14f; setTextColor(0xFFF0F6FF.toInt())
+                textSize = 14f; setTextColor(TNTColors.textSecondary)
                 setLineSpacing(dp(4).toFloat(), 1.05f)
                 setTextIsSelectable(true)
             })
