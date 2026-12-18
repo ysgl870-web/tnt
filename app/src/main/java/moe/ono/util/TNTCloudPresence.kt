@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.DialogInterface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -43,6 +44,35 @@ object TNTCloudPresence {
     private const val PREF_NOTICE = "tnt_cloud_notices"
     private const val HEARTBEAT_MS = 60_000L
     private val main = Handler(Looper.getMainLooper())
+    private fun applySignalDialog(dialog: android.app.AlertDialog, context: Context) {
+        val density = context.resources.displayMetrics.density
+        fun dp(value: Int) = (value * density + .5f).toInt()
+        dialog.window?.let { window ->
+            window.setBackgroundDrawable(GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(TNTColors.paperBright)
+                setStroke(dp(1), TNTColors.paperLine)
+            })
+            window.setLayout(
+                (context.resources.displayMetrics.widthPixels * .94f).toInt().coerceAtMost(dp(540)),
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            window.setDimAmount(.28f)
+        }
+        val titleId = context.resources.getIdentifier("alertTitle", "id", "android")
+        dialog.findViewById<TextView>(titleId)?.setTextColor(TNTColors.ink)
+        dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(TNTColors.textSecondary)
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.setTextColor(TNTColors.accent)
+        dialog.getButton(DialogInterface.BUTTON_NEGATIVE)?.setTextColor(TNTColors.textMuted)
+        dialog.getButton(DialogInterface.BUTTON_NEUTRAL)?.setTextColor(TNTColors.accentWarm)
+        dialog.listView?.let { list ->
+            list.setBackgroundColor(TNTColors.paperBright)
+            list.divider = android.graphics.drawable.ColorDrawable(TNTColors.paperLine)
+            list.dividerHeight = dp(1)
+            list.setCacheColorHint(TNTColors.paperBright)
+        }
+    }
+
     @Volatile private var installed = false
     @Volatile private var startedActivities = 0
     @Volatile private var sendingPresence = false
@@ -251,11 +281,13 @@ object TNTCloudPresence {
         card.addView(scroll, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(280)
         ).apply { topMargin = dp(16) })
-        android.app.AlertDialog.Builder(activity)
+        val dialog = android.app.AlertDialog.Builder(activity)
             .setView(card)
             .setPositiveButton("我知道了") { _, _ -> prefs.edit().putString("seen_revision", revision).apply() }
             .setNegativeButton("稍后再看", null)
-            .show()
+            .create()
+        dialog.show()
+        applySignalDialog(dialog, activity)
     }
 
     private fun ensurePrivacyChoice(activity: Activity) {
@@ -266,7 +298,7 @@ object TNTCloudPresence {
             if (activity.isFinishing || activity.isDestroyed || privacyDialogShowing) return@post
             privacyDialogShowing = true
             try {
-                android.app.AlertDialog.Builder(activity)
+                val dialog = android.app.AlertDialog.Builder(activity)
                     .setTitle("TNT 云端数据说明")
                     .setMessage("默认启用 QQ 使用情况统计。继续后，TNT 会上传当前 QQ 号、模块版本、随机设备标识和 QQ 前台在线心跳，用于展示使用人数及在线人数。不会上传聊天记录、好友、Cookie 或定位。你可以随时在 TNT 功能中心关闭同步并删除绑定。")
                     .setPositiveButton("继续并启用统计") { _, _ ->
@@ -283,7 +315,9 @@ object TNTCloudPresence {
                     }
                     .setOnDismissListener { privacyDialogShowing = false }
                     .setCancelable(false)
-                    .show()
+                    .create()
+                dialog.show()
+                applySignalDialog(dialog, activity)
             } catch (failure: Throwable) {
                 privacyDialogShowing = false
                 android.util.Log.w("TNT-Cloud", "Cannot show privacy notice; skipped safely", failure)
@@ -303,11 +337,13 @@ object TNTCloudPresence {
             val target = foregroundActivity.get()?.takeUnless { it.isFinishing || it.isDestroyed }
                 ?: activity.takeUnless { it.isFinishing || it.isDestroyed } ?: return@post
             runCatching {
-                android.app.AlertDialog.Builder(target)
+                val dialog = android.app.AlertDialog.Builder(target)
                     .setTitle("TNT 使用声明")
                     .setMessage("请勿将本模块用于任何违法违规行为。使用者应对自己的操作和行为承担全部责任；相关行为与作者无关。\\n\\n当前未连接 TNT 云端，显示的是本地默认公告。")
                     .setPositiveButton("我已知晓") { _, _ -> prefs.edit().putString("seen_revision", revision).apply() }
-                    .setCancelable(true).show()
+                    .setCancelable(true).create()
+                dialog.show()
+                applySignalDialog(dialog, target)
             }.onFailure { error ->
                 android.util.Log.w("TNT-Cloud", "Cannot show offline disclaimer", error)
             }
@@ -448,6 +484,7 @@ object TNTCloudPresence {
             }
         }
         dialog.show()
+        applySignalDialog(dialog, context)
     }
 
     private fun sendPresence(status: String) {
