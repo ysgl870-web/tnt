@@ -2341,42 +2341,103 @@ private class InspectorOverlay private constructor(
     }
 
     private fun saveCurrentLinks() {
-        // Explicit user action: scan even when the inspector master switch is off.
-        val bundle = TNTDirectLinkLab.grabAndStore(activity)
-        val activityLinks = QQInspectorLinks.captureActivity(activity)
-        val visibleNodes = InspectorTree.collect(activity)
-        val imageUrls = visibleNodes.flatMap { it.imageLinks }.toSet()
-        val cardPayloads = visibleNodes.flatMap { it.cardJsons }.toSet()
-        // Keep each content type instead of filtering images / card JSON out of the save action.
-        // Signed image URLs are stored in full so they remain usable when copied or reopened.
-        val discovered = (bundle.all.map { it.url } + activityLinks +
-            visibleNodes.flatMap { it.directLinks + it.links }).distinct()
-        val known = QQInspectorLinks.readAll().map { it.optString("url") }.toSet()
-        var newLinks = 0
-        var newImages = 0
-        var newCards = 0
-        discovered.filterNot { it in imageUrls || it in cardPayloads }.forEach { url ->
-            if (url !in known) {
-                QQInspectorLinks.add("MANUAL_SAVE", url, "手动保存当前页面", force = true)
-                newLinks++
+        if (activity.isFinishing || activity.isDestroyed) return
+        showInspectorToast("正在收集当前页面链接、图片和卡片数据…")
+
+        // Each source is isolated: a failed WebView/Activity probe must not cancel the other sources.
+        val bundleLinks = runCatching {
+            TNTDirectLinkLab.grabAndStore(activity).all.map { it.url }
+        }.onFailure {
+            Logger.w("TNT save-page direct-link probe failed: ${it.javaClass.simpleName}")
+        }.getOrDefault(emptyList())
+
+        val activityLinks = runCatching { QQInspectorLinks.captureActivity(activity) }
+            .onFailure {
+                Logger.w("TNT save-page Activity probe failed: ${it.javaClass.simpleName}")
+            }.getOrDefault(emptyList())
+
+        val visibleNodes = runCatching { InspectorTree.collect(activity) }
+            .onFailure {
+                Logger.w("TNT save-page view-tree probe failed: ${it.javaClass.simpleName}")
+            }.getOrDefault(emptyList())
+
+        val intentUrl = activity.intent?.dataString.orEmpty()
+        val parentUrl = intentUrl.takeIf { it.isNotBlank() }
+
+        fun persistResults(web: QQInspectorLinks.WebDocumentResult) {
+            if (activity.isFinishing || activity.isDestroyed) return
+            val links = (bundleLinks + activityLinks +
+                listOf(intentUrl) +
+                visibleNodes.flatMap { it.directLinks + it.links } +
+                web.links).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+
+            val images = (visibleNodes.flatMap { it.imageLinks } + web.images)
+                .map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            val cards = (visibleNodes.flatMap { it.cardJsons } + web.cards)
+                .map { it.trim() }.filter { it.isNotBlank() }.distinct()
+
+            val known = QQInspectorLinks.readAll().mapNotNull { row ->
+                val url = row.optString("url")
+                if (url.isBlank()) null else {
+                    val kind = when {
+                        QQInspectorLinks.isImageKind(row.optString("kind")) -> "IMAGE"
+                        QQInspectorLinks.isCardJsonKind(row.optString("kind")) -> "CARD_JSON"
+                        else -> "LINK"
+                    }
+                    "$kind|$url"
+                }
+            }.toMutableSet()
+
+            var newLinks = 0
+            var newImages = 0
+            var newCards = 0
+            fun save(kind: String, category: String, value: String, source: String, location: String = "") {
+                val key = "$category|$value"
+                if (value.isBlank() || !known.add(key)) return
+                val full = category != "LINK"
+                QQInspectorLinks.add(
+                    kind, value, source,
+                    full = full,
+                    force = true,
+                    parentUrl = parentUrl,
+                    location = location.takeIf { it.isNotBlank() }
+                )
+                when (category) {
+                    "IMAGE" -> newImages++
+                    "CARD_JSON" -> newCards++
+                    else -> newLinks++
+                }
             }
-        }
-        imageUrls.forEach { url ->
-            if (url !in known) {
-                QQInspectorLinks.add("MANUAL_SAVE_IMAGE", url, "手动保存当前页面/图片", full = true, force = true)
-                newImages++
+
+            links.filterNot { candidate ->
+                candidate in images || candidate in cards
+            }.forEach { save("MANUAL_SAVE", "LINK", it, "手动保存当前页面") }
+
+            images.forEach { url ->
+                val location = web.imageLocations[url].orEmpty()
+                save("MANUAL_SAVE_IMAGE", "IMAGE", url, "手动保存当前页面/图片", location)
             }
-        }
-        cardPayloads.forEach { payload ->
-            if (payload !in known) {
-                QQInspectorLinks.add("MANUAL_SAVE_CARD_JSON", payload, "手动保存当前页面/卡片", full = true, force = true)
-                newCards++
+            cards.forEach { payload ->
+                save("MANUAL_SAVE_CARD_JSON", "CARD_JSON", payload, "手动保存当前页面/卡片")
             }
+
+            val total = QQInspectorLinks.readAll().size
+            val detail = if (newLinks + newImages + newCards == 0) {
+                "当前页面未发现新内容；已检查 ${visibleNodes.size} 个控件，历史共 ${total} 条"
+            } else {
+                "已保存当前页：链接 +$newLinks · 图片 +$newImages · 卡片 JSON +$newCards · 历史 $total"
+            }
+            showInspectorToast(detail)
         }
-        val total = QQInspectorLinks.readAll().size
-        showInspectorToast(
-            "已保存当前页：链接新增 $newLinks · 图片新增 $newImages · 卡片 JSON 新增 $newCards · 历史 $total"
-        )
+
+        runCatching {
+            QQInspectorLinks.scanVisibleWebDocuments(activity) { web ->
+                persistResults(web)
+            }
+        }.onFailure {
+            Logger.w("TNT save-page WebView scan failed: ${it.javaClass.simpleName}")
+            persistResults(QQInspectorLinks.WebDocumentResult(emptyList(), emptyList(), emptyList()))
+        }
     }
 
     /** 链接记录按图片直链 / 卡片 JSON / 跳转链接分类，同一内容合并显示捕获次数。 */
