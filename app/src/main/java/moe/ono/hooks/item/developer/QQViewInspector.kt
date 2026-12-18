@@ -2361,13 +2361,17 @@ private class InspectorOverlay private constructor(
                 Logger.w("TNT save-page view-tree probe failed: ${it.javaClass.simpleName}")
             }.getOrDefault(emptyList())
 
+        // QQ's internal browser often keeps the real URL on its WebView rather than
+        // Activity.intent.data. Include that URL so "保存页面" records the page itself too.
         val intentUrl = activity.intent?.dataString.orEmpty()
-        val parentUrl = intentUrl.takeIf { it.isNotBlank() }
+        val currentUrl = QQInspectorLinks.currentPageUrl(activity).orEmpty()
+        val parentUrl = currentUrl.takeIf { it.isNotBlank() }
+            ?: intentUrl.takeIf { it.isNotBlank() }
 
         fun persistResults(web: QQInspectorLinks.WebDocumentResult) {
             if (activity.isFinishing || activity.isDestroyed) return
             val links = (bundleLinks + activityLinks +
-                listOf(intentUrl) +
+                listOf(intentUrl, currentUrl) +
                 visibleNodes.flatMap { it.directLinks + it.links } +
                 web.links).map { it.trim() }.filter { it.isNotBlank() }.distinct()
 
