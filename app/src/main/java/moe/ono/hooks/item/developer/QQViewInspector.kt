@@ -306,22 +306,22 @@ private fun AlertDialog.Builder.showInspectorStyled(
             .coerceAtLeast(dp(context, 260))
         window.setBackgroundDrawable(GradientDrawable().apply {
             cornerRadius = dp(context, 20).toFloat()
-            setColor(0xFF0B1023.toInt())
-            setStroke(dp(context, 1), 0x995D8DDB.toInt())
+            setColor(TNTColors.paper)
+            setStroke(dp(context, 1), TNTColors.paperLine)
         })
         window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        dialog.findViewById<TextView>(context.resources.getIdentifier("alertTitle", "id", "android"))?.setTextColor(0xFFBFE8FF.toInt())
-        dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(0xFFD4DDF2.toInt())
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(0xFF78D8FF.toInt())
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(0xFFB8C8E8.toInt())
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(0xFFB88CFF.toInt())
+        dialog.findViewById<TextView>(context.resources.getIdentifier("alertTitle", "id", "android"))?.setTextColor(TNTColors.ink)
+        dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(TNTColors.textSecondary)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(TNTColors.accent)
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(TNTColors.textMuted)
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(TNTColors.accentWarm)
         dialog.listView?.let { list ->
-            list.divider = android.graphics.drawable.ColorDrawable(0x223D5C91)
+            list.divider = android.graphics.drawable.ColorDrawable(TNTColors.paperLine)
             list.dividerHeight = dp(context, 1)
-            list.setBackgroundColor(0xFF0E1730.toInt())
+            list.setBackgroundColor(TNTColors.paperBright)
             for (i in 0 until list.childCount) {
-                (list.getChildAt(i) as? TextView)?.setTextColor(0xFFEAF2FF.toInt())
+                (list.getChildAt(i) as? TextView)?.setTextColor(TNTColors.ink)
             }
         }
         window.decorView.post {
@@ -1576,10 +1576,10 @@ private class InspectorOverlay private constructor(
             setPadding(dp(activity, 12), dp(activity, 11), dp(activity, 12), dp(activity, 11))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xF51B2450.toInt(), 0xF51A3C70.toInt(), 0xF5232455.toInt())
+                intArrayOf(TNTColors.paperBright, TNTColors.paper, TNTColors.paperRaised)
             ).apply {
                 cornerRadius = dp(activity, 16).toFloat()
-                setStroke(dp(activity, 1), 0x995FBCFF.toInt())
+                setStroke(dp(activity, 1), TNTColors.paperLine)
             }
             elevation = dp(activity, 5).toFloat()
         }
@@ -1591,14 +1591,14 @@ private class InspectorOverlay private constructor(
         titleBlock.addView(TextView(activity).apply {
             text = "TNT  /  BLACK SHELL"
             textSize = 14f
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(TNTColors.ink)
             typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
             letterSpacing = 0.055f
         })
         titleBlock.addView(TextView(activity).apply {
             text = "实时页面探测 · 按住标题拖动"
             textSize = 10f
-            setTextColor(0xFFB9E9FF.toInt())
+            setTextColor(TNTColors.textMuted)
             setPadding(0, dp(activity, 3), 0, 0)
         })
         titleRow.addView(titleBlock, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -1606,13 +1606,13 @@ private class InspectorOverlay private constructor(
             text = "● LIVE"
             textSize = 9f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(0xFFB9FFF0.toInt())
+            setTextColor(TNTColors.success)
             gravity = Gravity.CENTER
             setPadding(dp(activity, 8), dp(activity, 5), dp(activity, 8), dp(activity, 5))
             background = GradientDrawable().apply {
                 cornerRadius = dp(activity, 20).toFloat()
-                setColor(0x443CE4C2)
-                setStroke(dp(activity, 1), 0x9959E8CD.toInt())
+                setColor(0x223F8A5B)
+                setStroke(dp(activity, 1), 0x663F8A5B)
             }
         })
         header.addView(titleRow)
@@ -1633,14 +1633,14 @@ private class InspectorOverlay private constructor(
             line.addView(TextView(activity).apply {
                 text = title; textSize = 10f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setTextColor(0xFF9EDFFF.toInt()); letterSpacing = 0.08f
+                setTextColor(TNTColors.accent); letterSpacing = 0.08f
             })
-            line.addView(View(activity).apply { setBackgroundColor(0x665FBCFF) },
+            line.addView(View(activity).apply { setBackgroundColor(TNTColors.paperLine) },
                 LinearLayout.LayoutParams(0, dp(activity, 1), 1f).apply { marginStart = dp(activity, 8) })
             section.addView(line)
             section.addView(TextView(activity).apply {
                 text = subtitle; textSize = 9f
-                setTextColor(0xFFA8B9D8.toInt())
+                setTextColor(TNTColors.textMuted)
                 setPadding(0, dp(activity, 3), 0, 0)
             })
             toolbar.addView(section, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -1648,7 +1648,7 @@ private class InspectorOverlay private constructor(
             })
         }
 
-        fun addRow(vararg items: Pair<String, () -> Unit>, colors: IntArray = intArrayOf(0xFF173B70.toInt(), 0xFF3B347B.toInt())) {
+        fun addRow(vararg items: Pair<String, () -> Unit>, colors: IntArray = intArrayOf(TNTColors.accent, TNTColors.ink)) {
             val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             items.forEachIndexed { index, item ->
                 val button = toolButton(item.first, item.second, colors)
@@ -1876,7 +1876,7 @@ private class InspectorOverlay private constructor(
         val toastView = TextView(activity).apply {
             text = "$message  ×"
             textSize = 13f
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(TNTColors.ink)
             gravity = Gravity.CENTER
             setPadding(dp(activity, 18), dp(activity, 11), dp(activity, 18), dp(activity, 11))
             background = GradientDrawable().apply { cornerRadius = dp(activity, 22).toFloat(); setColor(0xEE172B43.toInt()); setStroke(dp(activity, 1), 0xFF55BDEB.toInt()) }
@@ -1911,7 +1911,7 @@ private class InspectorOverlay private constructor(
         setHorizontallyScrolling(false)
         setLineSpacing(dp(activity, 2).toFloat(), 1f)
         breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
-        setTextColor(0xFFFFFFFF.toInt())
+        setTextColor(TNTColors.ink)
         val shape = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
             intArrayOf(colors[0], colors.getOrElse(1) { colors[0] })
@@ -2553,7 +2553,7 @@ private class InspectorOverlay private constructor(
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 includeFontPadding = false
                 setHorizontallyScrolling(false)
-                setTextColor(0xFFFFFFFF.toInt())
+                setTextColor(TNTColors.ink)
                 isClickable = true
                 isFocusable = true
                 elevation = dp(activity, 3).toFloat()
