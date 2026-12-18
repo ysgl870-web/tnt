@@ -43,7 +43,7 @@ internal object QQInspectorBridgeDialog {
         root.addView(TextView(context).apply {
             text = "支持 http/https、intent://、mqqapi://、QQ Scheme、URL 编码与 Base64 嵌套参数"
             textSize = 12f
-            setTextColor(0xFFB9D0E3.toInt())
+            setTextColor(TNTColors.textMuted)
             setLineSpacing(dp(2).toFloat(), 1f)
         })
         val input = EditText(context).apply {
@@ -69,8 +69,8 @@ internal object QQInspectorBridgeDialog {
             setPadding(dp(12), dp(12), dp(12), dp(12))
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
-                setColor(0xFF1B344D.toInt())
-                setStroke(dp(1), 0x553C9EC5)
+                setColor(TNTColors.paperRaised)
+                setStroke(dp(1), 0x33F54510)
             }
         }
         val detail = TextView(context).apply {
@@ -80,13 +80,13 @@ internal object QQInspectorBridgeDialog {
             setHorizontallyScrolling(false)
             breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
             setLineSpacing(dp(2).toFloat(), 1f)
-            setTextColor(0xFFD2E6F5.toInt())
+            setTextColor(TNTColors.ink)
             setPadding(dp(4), dp(10), dp(4), dp(4))
         }
         root.addView(TextView(context).apply {
             text = "转换输出"
             textSize = 13f
-            setTextColor(0xFF78D9F7.toInt())
+            setTextColor(TNTColors.accent)
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setPadding(0, dp(12), 0, dp(6))
         })
@@ -94,7 +94,7 @@ internal object QQInspectorBridgeDialog {
         root.addView(TextView(context).apply {
             text = "解析详情"
             textSize = 13f
-            setTextColor(0xFF78D9F7.toInt())
+            setTextColor(TNTColors.accent)
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setPadding(0, dp(12), 0, dp(6))
         })
@@ -120,11 +120,11 @@ internal object QQInspectorBridgeDialog {
             includeFontPadding = false
             setHorizontallyScrolling(false)
             minHeight = dp(48)
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(TNTColors.paperBright)
             setPadding(dp(6), dp(8), dp(6), dp(8))
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(0xFF087DBB.toInt(), 0xFF1456A0.toInt())
+                intArrayOf(TNTColors.accent, TNTColors.accentWarm)
             ).apply { cornerRadius = dp(10).toFloat() }
             setOnClickListener { action() }
         }
@@ -174,8 +174,8 @@ internal object QQInspectorBridgeDialog {
             val height = (metrics.heightPixels * .86f).toInt().coerceAtMost(dp(720))
             window.setBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = dp(22).toFloat()
-                setColor(0xFF14263B.toInt())
-                setStroke(dp(1), 0x9957D6F5.toInt())
+                setColor(TNTColors.paperBright)
+                setStroke(dp(1), TNTColors.paperLine.toInt())
             })
             window.setLayout(width, height)
             window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)

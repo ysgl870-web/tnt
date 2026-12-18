@@ -449,10 +449,16 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         root.addView(cloudActions, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpOf(context, 8) })
+        root.addView(TNTUi.label(
+            context,
+            if (moe.ono.util.TNTCloudPresence.isEnabled()) "云端授权已开启 · 首次同步会自动绑定设备"
+            else "云端同步未授权 · 请先在「TNT 云端与更新」中启用授权",
+            11f, TNTColors.textMuted
+        ).apply { setPadding(dpOf(context, 3), 0, 0, dpOf(context, 8)) })
 
         val empty = TNTUi.emptyState(context, "还没有匹配的气泡", "收藏气泡后会显示在这里；也可以导入 JSON 备份。")
         val list = ListView(context).apply {
-            divider = android.graphics.drawable.ColorDrawable(0x334C6C99)
+            divider = android.graphics.drawable.ColorDrawable(TNTColors.paperLine)
             dividerHeight = dpOf(context, 7)
             clipToPadding = false
             setPadding(0, dpOf(context, 2), 0, dpOf(context, 2))
@@ -488,8 +494,8 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                     contentDescription = "气泡 ${id} 预览图"
                     background = GradientDrawable().apply {
                         cornerRadius = dpOf(context, 12).toFloat()
-                        setColor(0x33202A3A)
-                        setStroke(dpOf(context, 1), 0x665FBCFF)
+                        setColor(TNTColors.paperRaised)
+                        setStroke(dpOf(context, 1), TNTColors.paperLine)
                     }
                 }
                 item.addView(thumbnail, LinearLayout.LayoutParams(
@@ -697,23 +703,23 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             orientation = LinearLayout.VERTICAL
             setPadding(dpOf(context, 24), dpOf(context, 16), dpOf(context, 24), dpOf(context, 16))
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF172A46.toInt(), 0xFF315B88.toInt())).apply { cornerRadius = dpOf(context, 18).toFloat() }
+                intArrayOf(TNTColors.paperBright, TNTColors.paper)).apply { cornerRadius = dpOf(context, 18).toFloat() }
             addView(TextView(context).apply {
                 text = "TNT BUBBLE PREVIEW"
                 textSize = 10f
-                setTextColor(0xFF9BD8FF.toInt())
+                setTextColor(TNTColors.accent)
             })
             val nameView = TextView(context).apply {
                 text = row.optString("name").takeUnless { isGenericBubbleName(it) } ?: "气泡 #$id"
                 textSize = 18f
-                setTextColor(Color.WHITE)
+                setTextColor(TNTColors.ink)
                 setPadding(0, dpOf(context, 10), 0, dpOf(context, 6))
             }
             addView(nameView)
             addView(TextView(context).apply {
                 text = "✎  修改收藏名称"
                 textSize = 12f
-                setTextColor(0xFF9BD8FF.toInt())
+                setTextColor(TNTColors.accent)
                 setPadding(0, 0, 0, dpOf(context, 8))
                 setOnClickListener {
                     val input = EditText(context).apply {
@@ -744,7 +750,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 adjustViewBounds = true
                 background = GradientDrawable().apply {
                     cornerRadius = dpOf(context, 12).toFloat()
-                    setColor(0x33202A3A)
+                    setColor(TNTColors.paperRaised)
                 }
             }
             addView(image, LinearLayout.LayoutParams(
@@ -755,12 +761,12 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             addView(TextView(context).apply {
                 text = "气泡 ID  ·  $id"
                 textSize = 13f
-                setTextColor(0xFFDCEBFF.toInt())
+                setTextColor(TNTColors.textSecondary)
             })
             addView(TextView(context).apply {
                 text = "查看官方气泡详情与图片  ↗"
                 textSize = 13f
-                setTextColor(0xFF9BD8FF.toInt())
+                setTextColor(TNTColors.accent)
                 setPadding(0, dpOf(context, 14), 0, dpOf(context, 2))
                 setOnClickListener { openOfficialDetail(context, row) }
             })

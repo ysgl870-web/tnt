@@ -59,30 +59,30 @@ internal object QQInspectorDiagnostics {
             setPadding(dp(14), dp(13), dp(14), dp(13))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF123C61.toInt(), 0xFF126F91.toInt(), 0xFF1B3E68.toInt())
+                intArrayOf(TNTColors.paperBright, TNTColors.paper, TNTColors.paperRaised)
             ).apply {
                 cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), 0x9957D6F5.toInt())
+                setStroke(dp(1), TNTColors.paperLine.toInt())
             }
         }
         header.addView(TextView(activity).apply {
-            text = "TNT  /  BLACK SHELL"
+            text = "TNT  /  SIGNAL CONSOLE"
             textSize = 13f
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(TNTColors.ink)
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
             letterSpacing = .06f
         })
         header.addView(TextView(activity).apply {
             text = "PAGE DIAGNOSTICS · 本机只读诊断"
             textSize = 10f
-            setTextColor(0xFFBCEEFF.toInt())
+            setTextColor(TNTColors.accent)
             setPadding(0, dp(4), 0, 0)
         })
         root.addView(header)
         val body = TextView(activity).apply {
             text = report
             textSize = 12f
-            setTextColor(0xFF243B50.toInt())
+            setTextColor(TNTColors.ink)
             setTextIsSelectable(true)
             setHorizontallyScrolling(false)
             breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
@@ -116,8 +116,8 @@ internal object QQInspectorDiagnostics {
             val metrics = activity.resources.displayMetrics
             window.setBackgroundDrawable(GradientDrawable().apply {
                 cornerRadius = dp(22).toFloat()
-                setColor(0xFFF7FAFD.toInt())
-                setStroke(dp(1), 0x9957BFE5.toInt())
+                setColor(TNTColors.paperBright)
+                setStroke(dp(1), TNTColors.paperLine.toInt())
             })
             window.setLayout(
                 (metrics.widthPixels * .92f).toInt().coerceAtMost(dp(520)),

@@ -597,38 +597,72 @@ object TNTCloudPresence {
     }
 
     /** Manual, per-action bubble-library backup. This never runs automatically. */
+    /** Obtain a device token on demand. The lifecycle heartbeat may still be racing the first button tap. */
+    private fun ensureBubbleBackupToken(config: ConfigManager): String {
+        if (!isEnabled()) throw IOException("请先在 TNT 云端设置中启用云端授权")
+        val existing = config.getStringOrDefault(KEY_CLIENT_TOKEN, "")
+        if (existing.isNotBlank()) return existing
+        val account = runCatching {
+            val longUin = AppRuntimeHelper.getLongAccountUin()
+            if (longUin >= 1000L) longUin else AppRuntimeHelper.getAccount()?.trim()?.toLongOrNull() ?: -1L
+        }.getOrDefault(-1L)
+        if (account < 1000L) throw IOException("QQ 账号信息尚未就绪，请稍后重试")
+        val deviceId = config.getStringOrDefault(KEY_DEVICE, "").ifBlank {
+            UUID.randomUUID().toString().also { config.edit().putString(KEY_DEVICE, it).apply() }
+        }
+        val payload = JSONObject()
+            .put("consent", true)
+            .put("qq", account.toString())
+            .put("nickname", config.getStringOrDefault(KEY_NICK, ""))
+            .put("device_id", deviceId)
+            .put("module_version", BuildConfig.VERSION_NAME)
+        val response = postJson(configuredBaseUrl() + "/api.php?action=bind", null, payload)
+        val token = response.optString("client_token")
+        if (token.isBlank()) throw IOException("云端绑定未返回授权令牌，请检查云端服务版本")
+        config.edit()
+            .putString(KEY_CLIENT_TOKEN, token)
+            .putString(KEY_BIND_CODE, response.optString("verification_code"))
+            .putString(KEY_SYNC_STATUS, "设备已绑定，等待云端验证")
+            .apply()
+        return token
+    }
+
+    /** Manual bubble backup upload. It waits for first-time device binding instead of failing early. */
     @JvmStatic
     fun uploadBubbleBackup(json: String, callback: (Boolean, String) -> Unit) {
         if (!isEnabled()) { callback(false, "请先在云端设置中启用云端授权"); return }
         val config = ConfigManager.getDefaultConfig()
-        val token = config.getStringOrDefault(KEY_CLIENT_TOKEN, "")
-        if (token.isBlank()) { callback(false, "当前设备尚未完成云端绑定"); return }
-        Thread {
+        Thread({
             try {
+                val token = ensureBubbleBackupToken(config)
                 val root = JSONObject(json)
                 val bubbles = root.optJSONArray("bubbles") ?: throw IOException("气泡备份格式无效")
-                val response = postJson(configuredBaseUrl() + "/api.php?action=bubble_backup_upload",
-                    token, JSONObject().put("bubbles", bubbles))
-                main.post { callback(true, "已上传 ${response.optInt("count")} 个气泡") }
+                if (bubbles.length() == 0) throw IOException("本地气泡库为空，已阻止空数据覆盖云端备份")
+                val response = postJson(
+                    configuredBaseUrl() + "/api.php?action=bubble_backup_upload",
+                    token, JSONObject().put("bubbles", bubbles)
+                )
+                main.post { callback(true, "已上传 " + response.optInt("count") + " 个气泡") }
             } catch (error: Throwable) {
-                main.post { callback(false, error.message ?: "上传失败") }
+                val message = error.message ?: "上传失败"
+                config.edit().putString(KEY_SYNC_ERROR, message.take(120)).apply()
+                main.post { callback(false, message) }
             }
-        }.start()
+        }, "TNT-Bubble-Upload").start()
     }
 
-    /** Download is also user-triggered; caller decides whether to merge the returned data. */
+    /** Download is user-triggered; the returned list is merged by the caller. */
     @JvmStatic
     fun downloadBubbleBackup(callback: (Boolean, String, String) -> Unit) {
         if (!isEnabled()) { callback(false, "", "请先在云端设置中启用云端授权"); return }
         val config = ConfigManager.getDefaultConfig()
-        val token = config.getStringOrDefault(KEY_CLIENT_TOKEN, "")
-        if (token.isBlank()) { callback(false, "", "当前设备尚未完成云端绑定"); return }
-        Thread {
+        Thread({
             try {
+                val token = ensureBubbleBackupToken(config)
                 val connection = (URL(configuredBaseUrl() + "/api.php?action=bubble_backup_download").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
-                    connectTimeout = 8000
-                    readTimeout = 12000
+                    connectTimeout = 10000
+                    readTimeout = 15000
                     setRequestProperty("Accept", "application/json")
                     setRequestProperty("Authorization", "Bearer " + token)
                 }
@@ -637,17 +671,24 @@ object TNTCloudPresence {
                     val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                     val body = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                     val json = JSONObject(body)
-                    if (code !in 200..299 || !json.optBoolean("ok", false))
-                        throw IOException(json.optString("error").ifBlank { "HTTP $code" })
+                    if (code !in 200..299 || !json.optBoolean("ok", false)) {
+                        val reason = json.optString("error").ifBlank { "HTTP " + code }
+                        if (code == 401 || code == 403) throw IOException(reason + "；请确认云端设备验证状态")
+                        throw IOException(reason)
+                    }
                     json
-                } finally { connection.disconnect() }
+                } finally {
+                    connection.disconnect()
+                }
                 val bubbles = result.optJSONObject("backup")?.optJSONArray("bubbles") ?: org.json.JSONArray()
                 val payload = JSONObject().put("format", "TNT-BUBBLES").put("version", 1).put("bubbles", bubbles).toString()
-                main.post { callback(true, payload, "云端有 ${bubbles.length()} 个气泡") }
+                main.post { callback(true, payload, "云端有 " + bubbles.length() + " 个气泡") }
             } catch (error: Throwable) {
-                main.post { callback(false, "", error.message ?: "下载失败") }
+                val message = error.message ?: "下载失败"
+                config.edit().putString(KEY_SYNC_ERROR, message.take(120)).apply()
+                main.post { callback(false, "", message) }
             }
-        }.start()
+        }, "TNT-Bubble-Download").start()
     }
 
     private fun getJson(endpoint: String): JSONObject {

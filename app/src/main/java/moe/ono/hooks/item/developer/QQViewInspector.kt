@@ -1087,7 +1087,7 @@ private class InspectorEntryView(
         paint.style = Paint.Style.FILL
         paint.shader = android.graphics.LinearGradient(
             0f, 0f, w, h,
-            intArrayOf(0xFF142D55.toInt(), 0xFF075A9D.toInt(), 0xFF102447.toInt()),
+            intArrayOf(TNTColors.paperBright, TNTColors.paperRaised, TNTColors.paper),
             null, android.graphics.Shader.TileMode.CLAMP
         )
         canvas.drawRoundRect(bounds, 17f * density, 17f * density, paint)
@@ -1095,27 +1095,27 @@ private class InspectorEntryView(
 
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 1.5f * density
-        paint.color = 0xFF64D8FF.toInt()
+        paint.color = TNTColors.accent
         canvas.drawRoundRect(bounds, 17f * density, 17f * density, paint)
 
         // Subtle orbital ring and corner glints.
         paint.strokeWidth = 1.2f * density
-        paint.color = 0x8869D9FF.toInt()
+        paint.color = 0x44F54510
         canvas.drawCircle(w * .5f, h * .48f, 18f * density, paint)
         paint.style = Paint.Style.FILL
-        paint.color = 0xFFBDEFFF.toInt()
+        paint.color = TNTColors.ink
         canvas.drawCircle(w * .79f, h * .22f, 2.1f * density, paint)
 
-        paint.color = 0xFFFFFFFF.toInt()
+        paint.color = TNTColors.ink
         paint.textAlign = Paint.Align.CENTER
         paint.typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
         paint.textSize = 17f * density
-        paint.setShadowLayer(4f * density, 0f, 1f * density, 0xAA55CFFF.toInt())
+        paint.setShadowLayer(4f * density, 0f, 1f * density, TNTColors.paperLine)
         val baseline = h * .57f - (paint.ascent() + paint.descent()) / 2f
         canvas.drawText("TNT", w * .5f, baseline, paint)
         paint.clearShadowLayer()
 
-        paint.color = 0xFF73DFFF.toInt()
+        paint.color = TNTColors.accent
         val dotY = h * .79f
         canvas.drawCircle(w * .38f, dotY, 1.5f * density, paint)
         canvas.drawCircle(w * .5f, dotY, 1.5f * density, paint)
@@ -1192,7 +1192,7 @@ private class MorphMenuHandleView(
 ) : View(context) {
     private val density = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
+        color = TNTColors.ink
         style = Paint.Style.STROKE
         strokeWidth = 2.6f * density
         strokeCap = Paint.Cap.ROUND
@@ -1212,8 +1212,8 @@ private class MorphMenuHandleView(
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpOf(context, 14).toFloat()
-            setColor(0xF0182740.toInt())
-            setStroke((1f * density).toInt().coerceAtLeast(1), 0x9958BDEB.toInt())
+            setColor(TNTColors.paperBright)
+            setStroke((1f * density).toInt().coerceAtLeast(1), TNTColors.paperLine)
         }
         elevation = 16f * density
         visibility = View.GONE
@@ -1294,8 +1294,8 @@ private class StarfieldPanelDrawable(
         if (w <= 0f || h <= 0f) return
         val alpha = (alphaPercent.coerceIn(35, 100) * 255 / 100)
         val base = 0xFF000000.toInt() or (baseRgb and 0x00FFFFFF)
-        val top = blend(base, 0xFF17264C.toInt(), .48f)
-        val bottom = blend(base, 0xFF080D1D.toInt(), .38f)
+        val top = blend(base, TNTColors.paperRaised, .48f)
+        val bottom = blend(base, TNTColors.paperBright, .38f)
         paint.style = Paint.Style.FILL
         paint.shader = android.graphics.LinearGradient(
             0f, 0f, w, h, intArrayOf(withAlpha(top, alpha), withAlpha(bottom, alpha)),
@@ -1304,17 +1304,17 @@ private class StarfieldPanelDrawable(
         canvas.drawRoundRect(android.graphics.RectF(b), 18f, 18f, paint)
         paint.shader = android.graphics.RadialGradient(
             w * .78f, h * .12f, maxOf(w, h) * .75f,
-            intArrayOf(0x443E77D8, 0x001B2D66),
+            intArrayOf(0x22F54510, 0x00F54510),
             null, android.graphics.Shader.TileMode.CLAMP
         )
         canvas.drawRoundRect(android.graphics.RectF(b), 18f, 18f, paint)
         paint.shader = null
         stars.forEachIndexed { index, point ->
             paint.color = when (index % 4) {
-                0 -> 0xBFEAFBFF.toInt()
-                1 -> 0xA6A7C9FF.toInt()
-                2 -> 0x99FFFFFF.toInt()
-                else -> 0xA67DEBFF.toInt()
+                0 -> 0xAA6B665A.toInt()
+                1 -> 0x886B665A.toInt()
+                2 -> 0x996B665A.toInt()
+                else -> 0x887F7767.toInt()
             }
             paint.alpha = paint.alpha * alpha / 255
             val radius = if (index % 5 == 0) 1.65f else .9f
@@ -1323,7 +1323,7 @@ private class StarfieldPanelDrawable(
         paint.alpha = 255
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 1.1f
-        paint.color = 0x995FBCFF.toInt()
+        paint.color = TNTColors.paperLine
         canvas.drawRoundRect(android.graphics.RectF(b).apply { inset(.6f, .6f) }, 18f, 18f, paint)
     }
 
@@ -1589,7 +1589,7 @@ private class InspectorOverlay private constructor(
         }
         val titleBlock = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         titleBlock.addView(TextView(activity).apply {
-            text = "TNT  /  BLACK SHELL"
+            text = "TNT  /  SIGNAL CONSOLE"
             textSize = 14f
             setTextColor(TNTColors.ink)
             typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
@@ -1669,32 +1669,35 @@ private class InspectorOverlay private constructor(
 
         addSection("LIVE SCAN  /  实时扫描", "仅提取当前页面可见控件与 WebView 数据")
         addRow("✦  扫描当前页面" to { scanCurrentPage() },
-            colors = intArrayOf(0xFF145B91.toInt(), 0xFF4A3B91.toInt()))
+            colors = intArrayOf(TNTColors.accent, TNTColors.ink))
         addRow("↻  刷新控件树" to { refresh() }, "▦  控件列表 · ${nodes.size}" to { showList() })
         addRow("▧  图片 / JSON 数据" to { pullCardData() }, "⌁  保存页面链接" to { saveCurrentLinks() })
         addRow("▤  控件收集库 · " + QQInspectorCollectedControls.count() to { showCollectedControls(null) },
             "✦  自定义控件" to {
                 val target = nodes.firstOrNull { it.view in selectedViews }?.view
                 if (target == null) showCollectedControls(null) else showCollectedControls(target)
-            }, colors = intArrayOf(0xFF2877B8.toInt(), 0xFF7357D8.toInt()))
+            }, colors = intArrayOf(TNTColors.accent, TNTColors.ink))
         addRow("⌕  快速查找控件" to { searchControls() }, "◎  页面诊断" to { QQInspectorDiagnostics.show(activity) },
-            colors = intArrayOf(0xFF145B78.toInt(), 0xFF343E82.toInt()))
+            colors = intArrayOf(TNTColors.accentWarm, TNTColors.ink))
+
+        addSection("AUTO POKE  /  自动拍一拍", "按当前群成员匹配目标，限制次数与发送间隔")
+        addRow("☝  自动拍一拍配置" to { TNTAutoPoke.showSettings(activity) }, colors = intArrayOf(TNTColors.accent, TNTColors.ink))
 
         addSection("TRANSLATION & BUBBLES  /  翻译与气泡", "本地 AI 识别翻译 · 重定向气泡收藏")
         addRow("文/A  自动翻译设置" to { TNTAutoTranslate.showSettings(activity) },
             "◉  气泡重定向 · 已收藏 " + TNTBubbleLibrary.count() + " 个" to { TNTBubbleLibrary.show(activity) },
-            colors = intArrayOf(0xFF155D91.toInt(), 0xFF55408D.toInt()))
+            colors = intArrayOf(TNTColors.accent, TNTColors.ink))
         addRow("◈  字体库 · ${TNTFontLibrary.count()} 个" to { TNTFontLibrary.show(activity) },
             "☺  表情面板" to { TNTEmojiPanel.show(activity) },
-            colors = intArrayOf(0xFF1E5C7A.toInt(), 0xFF4A3B91.toInt()))
+            colors = intArrayOf(TNTColors.accentWarm, TNTColors.ink))
 
         addSection("LINK LAB  /  链接与协议", "链接分类、协议包本地抓取与跳转")
         addRow("◈  链接分类记录" to { showLinkHistory() },
             "⇄  Scheme / URL 跳板" to { QQInspectorBridgeDialog.show(activity) },
-            colors = intArrayOf(0xFF51418E.toInt(), 0xFF1D5C91.toInt()))
+            colors = intArrayOf(TNTColors.ink, TNTColors.accent))
         addRow("⌁  页面直链 / 弹窗链接" to { TNTDirectLinkLab.show(activity) },
             "▤  直链历史 · " + TNTDirectLinkLab.history().length() + " 条" to { TNTDirectLinkLab.showHistory(activity) },
-            colors = intArrayOf(0xFF155D91.toInt(), 0xFF343E82.toInt()))
+            colors = intArrayOf(TNTColors.accent, TNTColors.ink))
         addRow("⌁  协议保存查看" to { TNTProtocolCapture.show(activity) },
             (if (TNTProtocolCapture.isCaptureEnabled()) "◉  协议抓取：已开启" else "○  协议抓取：已关闭") to {
                 val enabled = TNTProtocolCapture.toggleCapture()
@@ -1704,12 +1707,12 @@ private class InspectorOverlay private constructor(
                 showInspectorToast(if (enabled) "协议抓取已开启：仅记录符合条件的结构化请求，不保存普通聊天消息" else "协议抓取已关闭")
                 buildToolbar()
             },
-            colors = intArrayOf(0xFF155D91.toInt(), 0xFF343E82.toInt()))
+            colors = intArrayOf(TNTColors.accent, TNTColors.ink))
 
         addSection("INTERFACE STATE  /  界面状态", "顶栏、底栏颜色透明度与悬浮面板同步")
         addRow("▤  顶栏 / 底栏控制" to { QQInterfaceStateDialog.show(activity) },
             "◉  悬浮窗外观" to { QQInspectorAppearanceDialog.show(activity) },
-            colors = intArrayOf(0xFF155C83.toInt(), 0xFF33437F.toInt()))
+            colors = intArrayOf(TNTColors.accent, TNTColors.ink))
 
         addSection("RANDOM CONTROL  /  随机控件", "随机修改当前页面控件参数；使用同一份抓取区配置")
         addRow("⚄  随机参数配置" to {
@@ -1726,7 +1729,7 @@ private class InspectorOverlay private constructor(
             boxes.setNodes(nodes)
             buildToolbar()
             showInspectorToast("已还原上次随机修改的 $count 个控件")
-        }, colors = intArrayOf(0xFF51418E.toInt(), 0xFF294F87.toInt()))
+        }, colors = intArrayOf(TNTColors.ink, TNTColors.ink))
 
         if (positionEditTarget != null) {
             addSection("POSITION CONTROL  /  精细位置控制", "控件内部拖动移动；四角锚点拖动调整宽高")
@@ -1734,7 +1737,7 @@ private class InspectorOverlay private constructor(
                 tag = "tnt.position.summary"
                 text = "正在读取控件位置…"
                 textSize = 10f
-                setTextColor(0xFFD6F0FF.toInt())
+                setTextColor(TNTColors.paperLine)
                 setPadding(dp(activity, 6), dp(activity, 5), dp(activity, 6), dp(activity, 8))
             })
             addRow("↑  上移" to { adjustPosition(dyDp = -1) }, "↓  下移" to { adjustPosition(dyDp = 1) })
@@ -1749,7 +1752,7 @@ private class InspectorOverlay private constructor(
                     val count = QQInspectorGeometry.restoreAll()
                     finishPositionControl()
                     showInspectorToast("已还原 $count 个控件的位置与大小")
-                }, colors = intArrayOf(0xFF167D9E.toInt(), 0xFF9A4B64.toInt()))
+                }, colors = intArrayOf(TNTColors.accent, TNTColors.accentWarm))
         }
 
         if (QQInspectorGeometry.activeFollowCount() > 0) {
@@ -1759,7 +1762,7 @@ private class InspectorOverlay private constructor(
                     val count = QQInspectorGeometry.clearAllSameClassFollows(restorePeers = true)
                     buildToolbar()
                     showInspectorToast("已取消 $count 组同类跟随规则")
-                }, colors = intArrayOf(0xFF416EA6.toInt(), 0xFF9B4C50.toInt()))
+                }, colors = intArrayOf(TNTColors.accent, TNTColors.accentWarm))
         }
 
         addSection("VIEW CONTROL  /  控件操作", "点选控件后可查看、交换、顶替或调整位置")
@@ -1771,7 +1774,7 @@ private class InspectorOverlay private constructor(
                 boxes.setPickMode(false)
                 buildToolbar()
                 showInspectorToast("已取消控件选择操作")
-            }, colors = intArrayOf(0xFF9B4C50.toInt(), 0xFF70415F.toInt()))
+            }, colors = intArrayOf(TNTColors.accentWarm, TNTColors.inkRaised))
         }
         if (pendingCollectedRecord != null) {
             addRow("取消自定义控件选择" to {
@@ -1781,33 +1784,33 @@ private class InspectorOverlay private constructor(
                 boxes.setPickMode(false)
                 buildToolbar()
                 showInspectorToast("已取消自定义控件替换")
-            }, colors = intArrayOf(0xFF9B4C50.toInt(), 0xFF70415F.toInt()))
+            }, colors = intArrayOf(TNTColors.accentWarm, TNTColors.inkRaised))
         }
         addRow((if (pickMode) "●  点选模式：开" else "○  点选模式：关") to { togglePickMode() },
             (if (multiSelect) "▣  多选：开 · ${selectedViews.size}" else "▢  多选模式：关") to { toggleMultiSelect() },
-            colors = intArrayOf(0xFF087DBB.toInt(), 0xFF15518C.toInt()))
+            colors = intArrayOf(TNTColors.accent, TNTColors.accent))
         addRow((if (bordersVisible) "▣  控件边框：显示" else "□  控件边框：隐藏") to { toggleBorders() },
             "↶  恢复隐藏 / 移除" to { restoreControls() },
-            colors = intArrayOf(0xFF167D9E.toInt(), 0xFF195A84.toInt()))
+            colors = intArrayOf(TNTColors.accent, TNTColors.accent))
         if (selectedViews.isNotEmpty()) {
             addRow("▦  批量操作 · ${selectedViews.size}" to { showBatchActions() },
-                colors = intArrayOf(0xFFB46B24.toInt(), 0xFF9B4C50.toInt()))
+                colors = intArrayOf(TNTColors.accentWarm, TNTColors.accentWarm))
         }
         addRow("⌫  清除持续规则" to { clearPersistentRules() },
             "▤  复制控件结构" to { copyTree() },
-            colors = intArrayOf(0xFF426C88.toInt(), 0xFF36527D.toInt()))
+            colors = intArrayOf(TNTColors.textMuted, TNTColors.ink))
 
         addSection("SESSION  /  会话", "操作只影响当前 QQ 页面与 TNT 本地设置")
         addRow("⤵  收起悬浮面板" to { setPanelExpanded(false) },
             "⏻  关闭悬浮探测" to { close() },
-            colors = intArrayOf(0xFF4C6176.toInt(), 0xFF3C4B60.toInt()))
+            colors = intArrayOf(TNTColors.textMuted, TNTColors.ink))
         addRow("⚙  停用探测功能" to { disableFeature() },
-            colors = intArrayOf(0xFF9A4B64.toInt(), 0xFF70415F.toInt()))
+            colors = intArrayOf(TNTColors.accentWarm, TNTColors.inkRaised))
 
         toolbar.addView(TextView(activity).apply {
             text = "↘  拖动这里调整面板大小"
             textSize = 10f; gravity = Gravity.CENTER
-            setTextColor(0xFFBDEBFF.toInt())
+            setTextColor(TNTColors.paperLine)
             setPadding(dp(activity, 8), dp(activity, 10), dp(activity, 8), dp(activity, 8))
             setOnTouchListener { _, event ->
                 val lp = toolbarScroll.layoutParams as? FrameLayout.LayoutParams ?: return@setOnTouchListener false
@@ -1879,7 +1882,7 @@ private class InspectorOverlay private constructor(
             setTextColor(TNTColors.ink)
             gravity = Gravity.CENTER
             setPadding(dp(activity, 18), dp(activity, 11), dp(activity, 18), dp(activity, 11))
-            background = GradientDrawable().apply { cornerRadius = dp(activity, 22).toFloat(); setColor(0xEE172B43.toInt()); setStroke(dp(activity, 1), 0xFF55BDEB.toInt()) }
+            background = GradientDrawable().apply { cornerRadius = dp(activity, 22).toFloat(); setColor(TNTColors.paperBright); setStroke(dp(activity, 1), TNTColors.accent) }
             elevation = dp(activity, 10).toFloat()
             setOnClickListener { rootView.removeView(this) }
         }
@@ -1901,7 +1904,7 @@ private class InspectorOverlay private constructor(
         }
     }
 
-    private fun toolButton(label: String, action: () -> Unit, colors: IntArray = intArrayOf(0xFF087DBB.toInt(), 0xFF1456A0.toInt())) = TextView(activity).apply {
+    private fun toolButton(label: String, action: () -> Unit, colors: IntArray = intArrayOf(TNTColors.accent, TNTColors.ink)) = TextView(activity).apply {
         text = label
         textSize = 10.5f
         gravity = Gravity.CENTER
@@ -2241,7 +2244,7 @@ private class InspectorOverlay private constructor(
             val body = TextView(activity).apply {
                 text = report
                 textSize = 12.5f
-                setTextColor(0xFF172B43.toInt())
+                setTextColor(TNTColors.ink)
                 setTextIsSelectable(true)
                 setHorizontallyScrolling(false)
                 breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
@@ -2314,7 +2317,7 @@ private class InspectorOverlay private constructor(
                 val body = TextView(activity).apply {
                     text = combined
                     textSize = 12.5f
-                    setTextColor(0xFF172B43.toInt())
+                    setTextColor(TNTColors.ink)
                     setTextIsSelectable(true)
                     setHorizontallyScrolling(false)
                     breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
@@ -2368,7 +2371,7 @@ private class InspectorOverlay private constructor(
         val parentUrl = currentUrl.takeIf { it.isNotBlank() }
             ?: intentUrl.takeIf { it.isNotBlank() }
 
-        fun persistResults(web: QQInspectorLinks.WebDocumentResult) {
+        fun persistResults(web: QQInspectorLinks.WebDocumentResult, showResult: Boolean = true) {
             if (activity.isFinishing || activity.isDestroyed) return
             val links = (bundleLinks + activityLinks +
                 listOf(intentUrl, currentUrl) +
@@ -2431,8 +2434,13 @@ private class InspectorOverlay private constructor(
             } else {
                 "已保存当前页：链接 +$newLinks · 图片 +$newImages · 卡片 JSON +$newCards · 历史 $total"
             }
-            showInspectorToast(detail)
+            if (showResult) showInspectorToast(detail)
         }
+
+        // Persist local Activity/View results before waiting for asynchronous WebView JavaScript.
+        // Some QQ browser pages never complete evaluateJavascript, so the baseline must not be lost.
+        val emptyWebResult = QQInspectorLinks.WebDocumentResult(emptyList(), emptyList(), emptyList())
+        persistResults(emptyWebResult, showResult = false)
 
         runCatching {
             QQInspectorLinks.scanVisibleWebDocuments(activity) { web ->
@@ -2541,7 +2549,7 @@ private class InspectorOverlay private constructor(
             panel.addView(TextView(activity).apply {
                 text = value
                 textSize = if (heading) 14f else 12f
-                setTextColor(if (heading) 0xFF18334A.toInt() else 0xFF526575.toInt())
+                setTextColor(if (heading) TNTColors.paperRaised else TNTColors.textMuted)
                 setHorizontallyScrolling(false)
                 breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
                 setLineSpacing(dp(activity, 2).toFloat(), 1f)
@@ -2563,7 +2571,7 @@ private class InspectorOverlay private constructor(
                 elevation = dp(activity, 3).toFloat()
                 background = GradientDrawable(
                     GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(0xFF087DBB.toInt(), 0xFF1456A0.toInt())
+                    intArrayOf(TNTColors.accent, 0xFF1456A0.toInt())
                 ).apply {
                     cornerRadius = dp(activity, 12).toFloat()
                     setStroke(dp(activity, 1), 0x995DD7FF.toInt())
@@ -2599,8 +2607,8 @@ private class InspectorOverlay private constructor(
                     contentDescription = "当前页面图片预览"
                     background = GradientDrawable().apply {
                         cornerRadius = dp(activity, 12).toFloat()
-                        setColor(0xFFE7EFF7.toInt())
-                        setStroke(dp(activity, 1), 0xFFB9D2E4.toInt())
+                        setColor(TNTColors.paperBright)
+                        setStroke(dp(activity, 1), TNTColors.textMuted)
                     }
                     setPadding(dp(activity, 6), dp(activity, 6), dp(activity, 6), dp(activity, 6))
                 }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 190)).apply {
@@ -2703,8 +2711,8 @@ private class InspectorOverlay private constructor(
             val metrics = activity.resources.displayMetrics
             window.setBackgroundDrawable(GradientDrawable().apply {
                 cornerRadius = dp(activity, 18).toFloat()
-                setColor(0xFFF7FAFD.toInt())
-                setStroke(dp(activity, 1), 0x9957BFE5.toInt())
+                setColor(TNTColors.paperBright)
+                setStroke(dp(activity, 1), TNTColors.paperLine.toInt())
             })
             window.setLayout(
                 (metrics.widthPixels * .92f).toInt().coerceAtMost(dp(activity, 500)),
@@ -3047,8 +3055,8 @@ private class InspectorOverlay private constructor(
                 adjustViewBounds = true
                 background = GradientDrawable().apply {
                     cornerRadius = dp(activity, 12).toFloat()
-                    setColor(0xFFE2ECF5.toInt())
-                    setStroke(dp(activity, 1), 0xB8C9DCEB.toInt())
+                    setColor(TNTColors.paper)
+                    setStroke(dp(activity, 1), 0x887F7767.toInt())
                 }
                 setPadding(dp(activity, 4), dp(activity, 4), dp(activity, 4), dp(activity, 4))
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 160)))
@@ -3086,7 +3094,7 @@ private class InspectorOverlay private constructor(
         content.addView(TextView(activity).apply {
             text = message
             textSize = 12f
-            setTextColor(0xFF1D344B.toInt())
+            setTextColor(TNTColors.ink)
             setTextIsSelectable(true)
             setHorizontallyScrolling(false)
             setLineSpacing(dp(activity, 2).toFloat(), 1f)
@@ -3242,22 +3250,22 @@ private class InspectorOverlay private constructor(
             setPadding(dp(activity, 16), dp(activity, 12), dp(activity, 16), dp(activity, 12))
             background = GradientDrawable().apply {
                 cornerRadius = dp(activity, 16).toFloat()
-                setColor(0xFFF1F6FB.toInt())
-                setStroke(dp(activity, 1), 0xB8DCE6F0.toInt())
+                setColor(TNTColors.paperBright)
+                setStroke(dp(activity, 1), 0x887F7767.toInt())
             }
         }
         val detailText = TextView(activity).apply {
             text = message
             textSize = 14f
-            setTextColor(0xFF172B43.toInt())
+            setTextColor(TNTColors.ink)
             setLineSpacing(dp(activity, 3).toFloat(), 1.08f)
             setHorizontallyScrolling(false)
             breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
             setPadding(dp(activity, 10), dp(activity, 10), dp(activity, 10), dp(activity, 14))
             background = GradientDrawable().apply {
                 cornerRadius = dp(activity, 12).toFloat()
-                setColor(0xEFFFFFFF.toInt())
-                setStroke(dp(activity, 1), 0xB8DCE6F0.toInt())
+                setColor(0x22F54510.toInt())
+                setStroke(dp(activity, 1), 0x887F7767.toInt())
             }
             setTextIsSelectable(true)
         }
@@ -3267,12 +3275,12 @@ private class InspectorOverlay private constructor(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
         if (peers.size > 1) {
-            content.addView(TextView(activity).apply { text = "同一图层控件（点击单项查看详情）"; textSize = 13f; setTextColor(0xFF48627D.toInt()); setPadding(0, dp(activity, 10), 0, dp(activity, 4)) })
+            content.addView(TextView(activity).apply { text = "同一图层控件（点击单项查看详情）"; textSize = 13f; setTextColor(TNTColors.textSecondary); setPadding(0, dp(activity, 10), 0, dp(activity, 4)) })
             peers.forEachIndexed { index, peer ->
                 content.addView(TextView(activity).apply {
                     text = "${index + 1}. ${peer.className.substringAfterLast('.')} · ${peer.width}×${peer.height}  ›"
-                    textSize = 13f; setTextColor(0xFF075A9D.toInt()); setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
-                    background = GradientDrawable().apply { cornerRadius = dp(activity, 8).toFloat(); setColor(0xFFEAF3FC.toInt()) }
+                    textSize = 13f; setTextColor(TNTColors.paperRaised); setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
+                    background = GradientDrawable().apply { cornerRadius = dp(activity, 8).toFloat(); setColor(TNTColors.paper) }
                     setOnClickListener { showNode(peer) }
                 }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
@@ -3290,7 +3298,7 @@ private class InspectorOverlay private constructor(
             val actionButton = TextView(activity).apply {
                 text = actionLabel
                 textSize = 13f
-                setTextColor(0xFF075A9D.toInt())
+                setTextColor(TNTColors.paperRaised)
                 gravity = Gravity.CENTER_VERTICAL
                 maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END
@@ -3299,8 +3307,8 @@ private class InspectorOverlay private constructor(
                 setPadding(dp(activity, 14), dp(activity, 13), dp(activity, 14), dp(activity, 13))
                 background = GradientDrawable().apply {
                     cornerRadius = dp(activity, 9).toFloat()
-                    setColor(0xE6E7F2FC.toInt())
-                    setStroke(dp(activity, 1), 0xB8C9DFF2.toInt())
+                    setColor(0x22F54510.toInt())
+                    setStroke(dp(activity, 1), 0x887F7767.toInt())
                 }
                 isClickable = true
                 setOnClickListener {
@@ -3431,8 +3439,8 @@ private class InspectorOverlay private constructor(
         dialog.window?.let { window ->
             window.setBackgroundDrawable(GradientDrawable().apply {
                 cornerRadius = dp(activity, 22).toFloat()
-                setColor(0xFFF4F8FC.toInt())
-                setStroke(dp(activity, 1), 0x9957BFE5.toInt())
+                setColor(TNTColors.paperBright)
+                setStroke(dp(activity, 1), TNTColors.paperLine.toInt())
             })
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             val attrs = window.attributes
@@ -3536,16 +3544,16 @@ private class InspectorOverlay private constructor(
 
     private class InspectorBoxLayer(context: Context) : View(context) {
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF168DDE.toInt()
+            color = TNTColors.accent
             style = Paint.Style.STROKE
             strokeWidth = dp(context, 1).toFloat()
         }
         private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xDD087DBB.toInt()
+            color = 0xDDF54510.toInt()
             style = Paint.Style.FILL
         }
         private val numberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFFFFFF.toInt()
+            color = TNTColors.ink
             textSize = dp(context, 10).toFloat()
         }
         private var nodes: List<InspectorNode> = emptyList()
@@ -3654,9 +3662,9 @@ private class InspectorOverlay private constructor(
                 val y = height * scanProgress
                 val band = dp(context, 68).toFloat()
                 sweepPaint.style = Paint.Style.FILL
-                sweepPaint.color = 0x5538D8FF
+                sweepPaint.color = 0x33F54510
                 canvas.drawRect(0f, y - band, width.toFloat(), y, sweepPaint)
-                sweepPaint.color = 0xAA9AEAFF.toInt()
+                sweepPaint.color = 0x887F7767.toInt()
                 sweepPaint.strokeWidth = dp(context, 2).toFloat()
                 canvas.drawLine(0f, y, width.toFloat(), y, sweepPaint)
             }
@@ -3670,7 +3678,7 @@ private class InspectorOverlay private constructor(
                     (currentBounds.bottom - screenTop).toFloat()
                 )
                 val selected = node.view in selectedViews
-                borderPaint.color = when { selected -> 0xFFFFB020.toInt(); node.view is ImageView || node.imageLinks.isNotEmpty() -> 0xFF22C9D8.toInt(); else -> 0xFF168DDE.toInt() }
+                borderPaint.color = when { selected -> TNTColors.accentWarm; node.view is ImageView || node.imageLinks.isNotEmpty() -> TNTColors.accent; else -> TNTColors.accent }
                 if (selected) {
                     borderPaint.style = Paint.Style.FILL; borderPaint.alpha = 55
                     canvas.drawRect(rect, borderPaint)

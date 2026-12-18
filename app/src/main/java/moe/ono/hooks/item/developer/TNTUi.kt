@@ -26,7 +26,7 @@ internal object TNTUi {
         RippleDrawable(
             ColorStateList.valueOf(TNTColors.ripple),
             rounded(context, TNTColors.cardBackground, TNTColors.cardStroke, radiusDp),
-            rounded(context, Color.WHITE, Color.TRANSPARENT, radiusDp)
+            rounded(context, TNTColors.paperBright, Color.TRANSPARENT, radiusDp)
         )
 
     fun card(context: Context, paddingDp: Int = 14): LinearLayout =
@@ -44,7 +44,7 @@ internal object TNTUi {
             textSize = 11f
             setTextColor(TNTColors.accent)
             setPadding(dpOf(context, 9), dpOf(context, 4), dpOf(context, 9), dpOf(context, 4))
-            background = rounded(context, 0x332F9DCE, 0x665FBCFF, 24)
+            background = rounded(context, 0x22F54510, TNTColors.paperLine, 24)
         }
 
     fun searchField(context: Context, hint: String): EditText =
@@ -55,7 +55,7 @@ internal object TNTUi {
             setTextColor(TNTColors.textPrimary)
             setHintTextColor(TNTColors.textMuted)
             setPadding(dpOf(context, 14), 0, dpOf(context, 14), 0)
-            background = rounded(context, 0x33202F4A, 0x665FBCFF, 14)
+            background = rounded(context, TNTColors.paperBright, TNTColors.paperLine, 14)
             minHeight = dpOf(context, 48)
             contentDescription = hint
         }
