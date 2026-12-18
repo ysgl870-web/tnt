@@ -1913,15 +1913,15 @@ private class InspectorOverlay private constructor(
         breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
         setTextColor(TNTColors.ink)
         val shape = GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(colors[0], colors.getOrElse(1) { colors[0] })
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(TNTColors.paperBright, TNTColors.paperRaised)
         ).apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(activity, 13).toFloat()
-            setStroke(dp(activity, 1), 0x665DD7FF)
+            setStroke(dp(activity, 1), TNTColors.paperLine)
         }
         background = android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x44FFFFFF), shape, null
+            android.content.res.ColorStateList.valueOf(0x33F54510), shape, null
         )
         setPadding(dp(activity, 5), dp(activity, 5), dp(activity, 5), dp(activity, 5))
         isClickable = true; isFocusable = true; elevation = dp(activity, 3).toFloat()
