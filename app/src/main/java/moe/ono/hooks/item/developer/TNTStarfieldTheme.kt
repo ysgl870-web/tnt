@@ -29,9 +29,9 @@ internal object TNTColors {
     const val accentWarm = 0xFFC73206.toInt()
     const val success = 0xFF2F8A5B.toInt()
     const val danger = 0xFFC5332B.toInt()
-    const val ripple = 0x22F54510
+    const val ripple = 0x22F54510.toInt()
     const val cardBackground = paperBright
-    const val cardStroke = 0xFFD6CEBC
+    const val cardStroke = 0xFFD6CEBC.toInt()
     const val panelTop = paper
     const val panelBottom = paperRaised
 }

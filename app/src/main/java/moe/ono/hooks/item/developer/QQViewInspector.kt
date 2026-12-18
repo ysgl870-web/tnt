@@ -2764,7 +2764,7 @@ private class InspectorOverlay private constructor(
         }
         val search = EditText(activity).apply {
             hint = "搜索控件类名或资源 ID"
-            singleLine = true
+            setSingleLine(true)
             textSize = 14f
             setTextColor(TNTColors.ink)
             setHintTextColor(TNTColors.textMuted)
@@ -2787,7 +2787,7 @@ private class InspectorOverlay private constructor(
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(activity, 9), 0, dp(activity, 8))
         }
-        chipScroll.addView(chipRow, HorizontalScrollView.LayoutParams(
+        chipScroll.addView(chipRow, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
         root.addView(chipScroll)
