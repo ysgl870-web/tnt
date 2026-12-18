@@ -2,7 +2,7 @@
 <resources>
     <color name="appbar">?android:colorBackground</color>
     <color name="black">#FF000000</color>
-    <color name="white">#FAF6ECFF</color>
+    <color name="white">#FFFAF6EC</color>
     <color name="colorAccent">#F54510</color>
     <color name="colorPrimaryDark">#C73206</color>
     <color name="colorPrimary">#F54510</color>
@@ -37,7 +37,7 @@
     <color name="firstTextColor">#FF11120F</color>
     <color name="secondTextColor">#FF3D3B34</color>
     <color name="thirdTextColor">#FF6B665A</color>
-    <color name="whiteTextColor">#FAF6ECFF</color>
+    <color name="whiteTextColor">#FFFAF6EC</color>
     <color name="rippleColor">#22F54510</color>
     <color name="divideColor">#FFDED7C4</color>
     <color name="nullColor">#00000000</color>

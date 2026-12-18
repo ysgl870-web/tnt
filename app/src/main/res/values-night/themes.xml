@@ -1,9 +1,33 @@
-<resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
-    <style name="Base.Theme.Ovo" parent="Theme.Material3.DynamicColors.DayNight.NoActionBar">
-        <item name="android:windowTranslucentStatus">true</item>
+<resources>
+    <!-- Night mode keeps the same Signal system with ink surfaces and warm paper text. -->
+    <style name="Base.Theme.Ono" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#FFF54510</item>
+        <item name="colorOnPrimary">#FFFAF6EC</item>
+        <item name="colorPrimaryContainer">#FF3D251C</item>
+        <item name="colorOnPrimaryContainer">#FFFFE2D5</item>
+        <item name="colorSecondary">#FFE9E3D3</item>
+        <item name="colorOnSecondary">#FF11120F</item>
+        <item name="colorSecondaryContainer">#FF262722</item>
+        <item name="colorOnSecondaryContainer">#FFF1ECDF</item>
+        <item name="colorTertiary">#FF37B56F</item>
+        <item name="colorOnTertiary">#FF11120F</item>
+        <item name="colorSurface">#FF1B1C18</item>
+        <item name="colorOnSurface">#FFF1ECDF</item>
+        <item name="colorSurfaceVariant">#FF262722</item>
+        <item name="colorOnSurfaceVariant">#FFE9E3D3</item>
+        <item name="colorOutline">#FF4B4941</item>
+        <item name="colorError">#FFFF8A7E</item>
+        <item name="android:colorAccent">#FFF54510</item>
+        <item name="android:windowBackground">#FF11120F</item>
+        <item name="android:colorBackground">#FF11120F</item>
+        <item name="android:statusBarColor">#FF11120F</item>
+        <item name="android:navigationBarColor">#FF11120F</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowTranslucentStatus">false</item>
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
-        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:textColorPrimary">#FFF1ECDF</item>
+        <item name="android:textColorSecondary">#FFB8B0A0</item>
+        <item name="android:fontFamily">sans</item>
     </style>
 </resources>

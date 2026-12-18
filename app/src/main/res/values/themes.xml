@@ -1,11 +1,34 @@
 <resources>
-
-    <style name="Base.Theme.Ono" parent="Theme.Material3.DynamicColors.DayNight.NoActionBar">
-        <item name="android:windowTranslucentStatus">true</item>
+    <!-- TNT Signal Console: paper surfaces, ink typography, signal-orange actions. -->
+    <style name="Base.Theme.Ono" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">#F54510</item>
+        <item name="colorOnPrimary">#FFFAF6EC</item>
+        <item name="colorPrimaryContainer">#FFFFE2D5</item>
+        <item name="colorOnPrimaryContainer">#FF11120F</item>
+        <item name="colorSecondary">#FF11120F</item>
+        <item name="colorOnSecondary">#FFFAF6EC</item>
+        <item name="colorSecondaryContainer">#FFE9E3D3</item>
+        <item name="colorOnSecondaryContainer">#FF11120F</item>
+        <item name="colorTertiary">#FF2F8A5B</item>
+        <item name="colorOnTertiary">#FFFAF6EC</item>
+        <item name="colorSurface">#FFFAF6EC</item>
+        <item name="colorOnSurface">#FF11120F</item>
+        <item name="colorSurfaceVariant">#FFE9E3D3</item>
+        <item name="colorOnSurfaceVariant">#FF3D3B34</item>
+        <item name="colorOutline">#FFDED7C4</item>
+        <item name="colorError">#FFC5332B</item>
+        <item name="android:colorAccent">#FFF54510</item>
+        <item name="android:windowBackground">#FFF1ECDF</item>
+        <item name="android:colorBackground">#FFF1ECDF</item>
+        <item name="android:statusBarColor">#FFF1ECDF</item>
+        <item name="android:navigationBarColor">#FFF1ECDF</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowTranslucentStatus">false</item>
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
-        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:textColorPrimary">#FF11120F</item>
+        <item name="android:textColorSecondary">#FF6B665A</item>
+        <item name="android:fontFamily">sans</item>
     </style>
-
     <style name="Theme.Ono" parent="Base.Theme.Ono" />
 </resources>

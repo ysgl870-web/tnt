@@ -116,7 +116,7 @@ open class OUOSettingActivity : BaseActivity() {
     @SuppressLint("CommitTransaction")
     override fun doOnCreate(savedInstanceState: Bundle?): Boolean {
         // we don't want the Fragment to be recreated
-        DynamicColors.applyToActivitiesIfAvailable(this.application)
+        // Signal colors are defined by Theme.Ono; dynamic wallpaper colors must not override them.
         getTheme().applyStyle(rikka.material.preference.R.style.ThemeOverlay_Rikka_Material3_Preference, true)
 
         val title = intent.getStringExtra("title")
