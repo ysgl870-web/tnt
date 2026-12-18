@@ -405,6 +405,41 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         countLabel.setPadding(dpOf(context, 3), dpOf(context, 9), 0, dpOf(context, 8))
         root.addView(countLabel)
 
+        val cloudActions = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun cloudAction(label: String, primary: Boolean, action: () -> Unit): TextView =
+            TextView(context).apply {
+                text = label
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(if (primary) 0xFFFAF6EC.toInt() else 0xFF11120F.toInt())
+                setPadding(dpOf(context, 10), dpOf(context, 10), dpOf(context, 10), dpOf(context, 10))
+                background = GradientDrawable().apply {
+                    cornerRadius = dpOf(context, 10).toFloat()
+                    setColor(if (primary) 0xFFF54510.toInt() else 0xFFE9E3D3.toInt())
+                    setStroke(dpOf(context, 1), if (primary) 0xFFF54510.toInt() else 0xFFD6CEBC.toInt())
+                }
+                setOnClickListener { action() }
+            }
+        cloudActions.addView(cloudAction("↑ 上传到云端", true) {
+            if (rows.length() == 0) {
+                Toast.makeText(context, "本地气泡库为空，已阻止空数据覆盖云端备份", Toast.LENGTH_LONG).show()
+            } else confirmCloudUpload(context)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dpOf(context, 6)
+        })
+        cloudActions.addView(cloudAction("↓ 从云端下发", false) {
+            confirmCloudDownload(context)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dpOf(context, 6)
+        })
+        root.addView(cloudActions, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpOf(context, 8) })
+
         val empty = TNTUi.emptyState(context, "还没有匹配的气泡", "收藏气泡后会显示在这里；也可以导入 JSON 备份。")
         val list = ListView(context).apply {
             divider = android.graphics.drawable.ColorDrawable(0x334C6C99)
@@ -515,7 +550,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("TNT 气泡库", exportJson()))
                 Toast.makeText(context, "气泡数据 JSON 已复制，可保存为备份文件", Toast.LENGTH_LONG).show()
             }
-            .setNeutralButton("导入 / 清理") { _, _ -> showImportAndCleanup(context) }
+            .setNeutralButton("数据管理") { _, _ -> showImportAndCleanup(context) }
             .setNegativeButton("关闭", null)
             .showTNTStarfield(context)
     }
