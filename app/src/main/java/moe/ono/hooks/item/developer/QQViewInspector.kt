@@ -8,6 +8,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
@@ -24,6 +25,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.animation.TimeInterpolator
 import android.webkit.WebView
+import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -2677,18 +2679,247 @@ private class InspectorOverlay private constructor(
     }
 
     private fun showList() {
-        val shownNodes = nodes.take(160)
-        val labels = shownNodes.mapIndexed { index, node ->
-            "${index + 1}. ${node.className.substringAfterLast('.').take(56)}\n" +
-                "${node.resourceId.take(62)} · ${node.width}×${node.height} · ${node.area}px²" +
-                if (node.directLinks.isNotEmpty()) "\n🔗 ${QQInspectorLinks.mask(node.directLinks.first()).take(78)}"
-                else if (node.links.isNotEmpty()) "\n🌐 ${QQInspectorLinks.mask(node.links.first()).take(78)}" else ""
-        }.toTypedArray()
+        if (nodes.isEmpty()) {
+            AlertDialog.Builder(activity)
+                .setTitle("全部控件")
+                .setMessage("当前页面还没有控件记录。请先扫描当前页面，或刷新控件树。")
+                .setPositiveButton("立即扫描") { _, _ -> scanCurrentPage() }
+                .setNegativeButton("关闭", null)
+                .showInspectorStyled(activity)
+            return
+        }
+
+        val allNodes = nodes.toList()
+        val filtered = ArrayList<InspectorNode>()
+        var selectedCategory = "全部"
+        val categories = listOf("全部", "图片", "文字", "容器", "可点击", "其他")
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(activity, 12), dp(activity, 8), dp(activity, 12), dp(activity, 8))
+        }
+        val search = EditText(activity).apply {
+            hint = "搜索控件类名或资源 ID"
+            singleLine = true
+            textSize = 14f
+            setTextColor(0xFF11120F.toInt())
+            setHintTextColor(0xFF8B8577.toInt())
+            setPadding(dp(activity, 12), dp(activity, 9), dp(activity, 12), dp(activity, 9))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(activity, 10).toFloat()
+                setColor(0xFFFAF6EC.toInt())
+                setStroke(dp(activity, 1), 0xFFD6CEBC.toInt())
+            }
+        }
+        root.addView(search, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 46)
+        ))
+
+        val chipScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val chipRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(activity, 9), 0, dp(activity, 8))
+        }
+        chipScroll.addView(chipRow, HorizontalScrollView.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        root.addView(chipScroll)
+
+        val countLabel = TextView(activity).apply {
+            textSize = 11f
+            setTextColor(0xFF6B665A.toInt())
+            setPadding(dp(activity, 2), 0, 0, dp(activity, 7))
+        }
+        root.addView(countLabel)
+
+        val emptyLabel = TextView(activity).apply {
+            text = "没有符合条件的控件"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF6B665A.toInt())
+            visibility = View.GONE
+        }
+        val list = android.widget.ListView(activity).apply {
+            divider = android.graphics.drawable.ColorDrawable(0xFFD8D0C0.toInt())
+            dividerHeight = dp(activity, 1)
+            clipToPadding = false
+            setPadding(0, dp(activity, 2), 0, dp(activity, 2))
+            overScrollMode = View.OVER_SCROLL_NEVER
+            cacheColorHint = 0xFFF1ECDF.toInt()
+            setBackgroundColor(0xFFF1ECDF.toInt())
+        }
+        val listHeight = (activity.resources.displayMetrics.heightPixels * .48f)
+            .toInt().coerceAtLeast(dp(activity, 260))
+        root.addView(list, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, listHeight
+        ))
+        root.addView(emptyLabel, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 110)
+        ))
+
+        fun categoryMatches(node: InspectorNode, category: String): Boolean = when (category) {
+            "图片" -> node.view is ImageView || node.imageLinks.isNotEmpty()
+            "文字" -> node.view is TextView && node.view !is EditText
+            "容器" -> node.view is ViewGroup
+            "可点击" -> node.clickable || node.view.isClickable || node.view.isLongClickable
+            "其他" -> node.view !is ImageView && node.imageLinks.isEmpty() &&
+                (node.view !is TextView || node.view is EditText) &&
+                node.view !is ViewGroup && !node.clickable && !node.view.isClickable
+            else -> true
+        }
+
+        fun previewFor(node: InspectorNode): Bitmap? = runCatching {
+            val view = node.view
+            if (view.width <= 0 || view.height <= 0 || !view.isAttachedToWindow) return@runCatching null
+            val edge = dp(activity, 58).coerceAtLeast(48)
+            val scale = min(1f, edge.toFloat() / max(view.width, view.height).toFloat())
+            val width = (view.width * scale).toInt().coerceAtLeast(1)
+            val height = (view.height * scale).toInt().coerceAtLeast(1)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(0xFFFAF6EC.toInt())
+            canvas.scale(scale, scale)
+            view.draw(canvas)
+            bitmap
+        }.getOrNull()
+
+        val adapter = object : BaseAdapter() {
+            override fun getCount(): Int = filtered.size
+            override fun getItem(position: Int): InspectorNode = filtered[position]
+            override fun getItemId(position: Int): Long = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val node = getItem(position)
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(activity, 8), dp(activity, 8), dp(activity, 8), dp(activity, 8))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(activity, 10).toFloat()
+                        setColor(0xFFFAF6EC.toInt())
+                    }
+                }
+                val thumb = ImageView(activity).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setImageBitmap(previewFor(node))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(activity, 8).toFloat()
+                        setColor(0xFFE9E3D3.toInt())
+                        setStroke(dp(activity, 1), 0xFFD6CEBC.toInt())
+                    }
+                    contentDescription = "控件缩略图"
+                }
+                row.addView(thumb, LinearLayout.LayoutParams(
+                    dp(activity, 58), dp(activity, 58)
+                ).apply { marginEnd = dp(activity, 11) })
+
+                val textColumn = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                }
+                textColumn.addView(TextView(activity).apply {
+                    text = node.className.substringAfterLast('.')
+                    textSize = 13f
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(0xFF11120F.toInt())
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                })
+                textColumn.addView(TextView(activity).apply {
+                    text = node.resourceId.takeIf { it != "NO_ID" } ?: "无资源 ID"
+                    textSize = 10f
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                    setTextColor(0xFF6B665A.toInt())
+                    setPadding(0, dp(activity, 3), 0, 0)
+                })
+                textColumn.addView(TextView(activity).apply {
+                    val kind = when {
+                        node.view is ImageView || node.imageLinks.isNotEmpty() -> "图片"
+                        node.view is TextView && node.view !is EditText -> "文字"
+                        node.view is ViewGroup -> "容器"
+                        else -> "控件"
+                    }
+                    text = "$kind · ${node.width}×${node.height} · ${if (node.clickable || node.view.isClickable) "可点击" else "普通"}"
+                    textSize = 10f
+                    maxLines = 1
+                    setTextColor(0xFF8B8577.toInt())
+                    setPadding(0, dp(activity, 3), 0, 0)
+                })
+                row.addView(textColumn, LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                ))
+                row.addView(TextView(activity).apply {
+                    text = "›"
+                    textSize = 22f
+                    setTextColor(0xFFF54510.toInt())
+                    setPadding(dp(activity, 7), 0, dp(activity, 3), 0)
+                })
+                return row
+            }
+        }
+        list.adapter = adapter
+
+        fun refresh() {
+            val needle = search.text?.toString()?.trim()?.lowercase().orEmpty()
+            filtered.clear()
+            allNodes.forEach { node ->
+                val searchable = (node.className + " " + node.resourceId).lowercase()
+                if (categoryMatches(node, selectedCategory) && (needle.isBlank() || searchable.contains(needle))) {
+                    filtered.add(node)
+                }
+            }
+            adapter.notifyDataSetChanged()
+            countLabel.text = "显示 ${filtered.size} / ${allNodes.size} 个控件 · 点选可查看详情"
+            list.visibility = if (filtered.isEmpty()) View.GONE else View.VISIBLE
+            emptyLabel.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
+        }
+
+        fun renderChips() {
+            chipRow.removeAllViews()
+            categories.forEach { category ->
+                val active = selectedCategory == category
+                chipRow.addView(TextView(activity).apply {
+                    text = category
+                    textSize = 11f
+                    gravity = Gravity.CENTER
+                    setTextColor(if (active) 0xFFFAF6EC.toInt() else 0xFF11120F.toInt())
+                    setPadding(dp(activity, 13), dp(activity, 7), dp(activity, 13), dp(activity, 7))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(activity, 30).toFloat()
+                        setColor(if (active) 0xFF11120F.toInt() else 0xFFE9E3D3.toInt())
+                        setStroke(dp(activity, 1), if (active) 0xFF11120F.toInt() else 0xFFD6CEBC.toInt())
+                    }
+                    setOnClickListener {
+                        selectedCategory = category
+                        renderChips()
+                        refresh()
+                    }
+                }, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(activity, 6) })
+            }
+        }
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = refresh()
+            override fun afterTextChanged(s: android.text.Editable?) = Unit
+        })
+        list.setOnItemClickListener { _, _, position, _ ->
+            filtered.getOrNull(position)?.let {
+                runSafely {
+                    showNode(it)
+                }
+            }
+        }
+        renderChips()
+        refresh()
+
         AlertDialog.Builder(activity)
-            .setTitle("控件列表（共 ${nodes.size} 个，显示前 ${shownNodes.size} 个）")
-            .setItems(labels) { _, which -> shownNodes.getOrNull(which)?.let { runSafely { showNode(it) } } }
+            .setTitle("全部控件 · ${allNodes.size} 个")
+            .setView(root)
             .setNegativeButton("关闭", null)
-            .showInspectorStyled(activity)
+            .showInspectorStyled(activity, .90f)
     }
 
     private fun showCollectedControls(target: View?) {
