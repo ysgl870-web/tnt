@@ -1670,7 +1670,8 @@ private class InspectorOverlay private constructor(
         addSection("LIVE SCAN  /  实时扫描", "仅提取当前页面可见控件与 WebView 数据")
         addRow("✦  扫描当前页面" to { scanCurrentPage() },
             colors = intArrayOf(TNTColors.accent, TNTColors.ink))
-        addRow("↻  刷新控件树" to { refresh() }, "▦  控件列表 · ${nodes.size}" to { showList() })
+        addRow("↻  刷新控件树" to { refresh() }, "▦  查看全部控件 · ${nodes.size}" to { showList() })
+        addRow("▧  控件缩略图与分类" to { showList() }, "⌕  搜索 / 筛选控件" to { showList() })
         addRow("▧  图片 / JSON 数据" to { pullCardData() }, "⌁  保存页面链接" to { saveCurrentLinks() })
         addRow("▤  控件收集库 · " + QQInspectorCollectedControls.count() to { showCollectedControls(null) },
             "✦  自定义控件" to {
@@ -1680,6 +1681,11 @@ private class InspectorOverlay private constructor(
         addRow("⌕  快速查找控件" to { searchControls() }, "◎  页面诊断" to { QQInspectorDiagnostics.show(activity) },
             colors = intArrayOf(TNTColors.accentWarm, TNTColors.ink))
 
+        addSection("CLOUD / 云端服务", "Signal Console 云端授权、公告与版本更新")
+        addRow("☁  云端与更新设置" to { moe.ono.util.TNTCloudPresence.showSettingsDialog(activity) },
+            "⇧  气泡云端备份" to { TNTBubbleLibrary.show(activity) },
+            colors = intArrayOf(TNTColors.accent, TNTColors.ink))
+        
         addSection("AUTO POKE  /  自动拍一拍", "按当前群成员匹配目标，限制次数与发送间隔")
         addRow("☝  自动拍一拍配置" to { TNTAutoPoke.showSettings(activity) }, colors = intArrayOf(TNTColors.accent, TNTColors.ink))
 
@@ -2883,7 +2889,26 @@ private class InspectorOverlay private constructor(
                 }
                 val thumb = ImageView(activity).apply {
                     scaleType = ImageView.ScaleType.FIT_CENTER
-                    setImageBitmap(previewFor(node))
+                    setImageBitmap(previewFor(node) ?: run {
+                        val edge = dp(activity, 58).coerceAtLeast(48)
+                        Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888).also { bitmap ->
+                            val canvas = Canvas(bitmap)
+                            canvas.drawColor(TNTColors.paperRaised)
+                            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = TNTColors.accent
+                                textAlign = Paint.Align.CENTER
+                                typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
+                                textSize = edge * .34f
+                            }
+                            val glyph = when {
+                                node.view is ImageView || node.imageLinks.isNotEmpty() -> "▧"
+                                node.view is TextView && node.view !is EditText -> "T"
+                                node.view is ViewGroup -> "▦"
+                                else -> "V"
+                            }
+                            canvas.drawText(glyph, edge / 2f, edge * .62f, paint)
+                        }
+                    })
                     background = GradientDrawable().apply {
                         cornerRadius = dp(activity, 8).toFloat()
                         setColor(TNTColors.paperRaised)

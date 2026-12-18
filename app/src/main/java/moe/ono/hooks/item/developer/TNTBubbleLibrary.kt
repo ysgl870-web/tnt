@@ -451,10 +451,22 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         ).apply { bottomMargin = dpOf(context, 8) })
         root.addView(TNTUi.label(
             context,
-            if (moe.ono.util.TNTCloudPresence.isEnabled()) "云端授权已开启 · 首次同步会自动绑定设备"
-            else "云端同步未授权 · 请先在「TNT 云端与更新」中启用授权",
+            if (moe.ono.util.TNTCloudPresence.isEnabled()) "云端授权已开启 · 同步前会校验令牌并自动修复失效绑定"
+            else "云端同步未授权 · 点击右侧按钮完成授权",
             11f, TNTColors.textMuted
-        ).apply { setPadding(dpOf(context, 3), 0, 0, dpOf(context, 8)) })
+        ).apply { setPadding(dpOf(context, 3), 0, 0, dpOf(context, 4)) })
+        root.addView(TNTUi.card(context, 8).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TNTUi.label(
+                context,
+                "云端状态：" + if (moe.ono.util.TNTCloudPresence.isEnabled()) "授权已开启" else "未授权",
+                12f, TNTColors.textSecondary, true
+            ), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(cloudAction("云端设置", false) {
+                moe.ono.util.TNTCloudPresence.showSettingsDialog(context)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        })
 
         val empty = TNTUi.emptyState(context, "还没有匹配的气泡", "收藏气泡后会显示在这里；也可以导入 JSON 备份。")
         val list = ListView(context).apply {

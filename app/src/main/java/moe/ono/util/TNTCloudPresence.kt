@@ -250,7 +250,7 @@ object TNTCloudPresence {
         card.addView(TextView(activity).apply {
             text = payload.optString("announcement_title").ifBlank { "TNT 官方公告" }
             textSize = 21f; setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(android.graphics.Color.WHITE)
+            setTextColor(TNTColors.ink)
             setPadding(0, dp(9), 0, dp(7))
         })
         card.addView(TextView(activity).apply {
@@ -487,6 +487,66 @@ object TNTCloudPresence {
         applySignalDialog(dialog, context)
     }
 
+    /**
+     * Revalidate the locally cached token against the current server before using it.
+     * Old installs may keep a token from a removed/reinstalled cloud database; a stale
+     * token must be cleared and rebound instead of permanently showing "not bound".
+     */
+    private fun ensureClientToken(config: ConfigManager, account: Long, status: String = "online"): String {
+        if (!isEnabled()) throw IOException("请先在 TNT 云端设置中启用授权")
+        if (account < 1000L) throw IOException("QQ 账号信息尚未就绪，请进入 QQ 主界面后重试")
+        val server = configuredBaseUrl()
+        val deviceId = config.getStringOrDefault(KEY_DEVICE, "").ifBlank {
+            UUID.randomUUID().toString().also { config.edit().putString(KEY_DEVICE, it).apply() }
+        }
+        fun bind(): String {
+            val payload = JSONObject()
+                .put("consent", true)
+                .put("qq", account.toString())
+                .put("nickname", config.getStringOrDefault(KEY_NICK, ""))
+                .put("device_id", deviceId)
+                .put("module_version", BuildConfig.VERSION_NAME)
+            val response = postJson("$server/api.php?action=bind", null, payload)
+            val token = response.optString("client_token")
+            if (token.isBlank()) throw IOException("云端绑定接口未返回客户端令牌")
+            config.edit()
+                .putString(KEY_CLIENT_TOKEN, token)
+                .putString(KEY_BIND_CODE, response.optString("verification_code"))
+                .putString(KEY_SYNC_STATUS, if (response.optBoolean("approved", false)) "云端设备已绑定" else "等待云端验证")
+                .apply()
+            return token
+        }
+        fun heartbeat(token: String) {
+            val payload = JSONObject()
+                .put("consent", true)
+                .put("status", status)
+                .put("module_version", BuildConfig.VERSION_NAME)
+            postJson("$server/api.php?action=heartbeat", token, payload)
+        }
+
+        val cached = config.getStringOrDefault(KEY_CLIENT_TOKEN, "")
+        if (cached.isNotBlank()) {
+            try {
+                heartbeat(cached)
+                config.edit().putString(KEY_SYNC_STATUS, "已绑定并验证").remove(KEY_SYNC_ERROR).apply()
+                return cached
+            } catch (error: Throwable) {
+                val reason = error.message.orEmpty()
+                val tokenInvalid = reason.contains("令牌") || reason.contains("绑定已失效") ||
+                    reason.contains("设备绑定无效") || reason.contains("HTTP 401") ||
+                    reason.contains("HTTP 403") || reason.contains("缺少客户端令牌")
+                if (!tokenInvalid) throw error
+                config.edit().remove(KEY_CLIENT_TOKEN).remove(KEY_BIND_CODE)
+                    .putString(KEY_SYNC_STATUS, "旧令牌已失效，正在重新绑定")
+                    .apply()
+            }
+        }
+        val fresh = bind()
+        heartbeat(fresh)
+        config.edit().putString(KEY_SYNC_STATUS, "已绑定并验证").remove(KEY_SYNC_ERROR).apply()
+        return fresh
+    }
+
     private fun sendPresence(status: String) {
         if (!isEnabled()) return
         val account = runCatching {
@@ -509,27 +569,8 @@ object TNTCloudPresence {
         }
         Thread {
             try {
-                var token = config.getStringOrDefault(KEY_CLIENT_TOKEN, "")
-                if (token.isBlank()) {
-                    val payload = JSONObject()
-                        .put("consent", true)
-                        .put("qq", account.toString())
-                        .put("nickname", nickname)
-                        .put("device_id", deviceId)
-                        .put("module_version", BuildConfig.VERSION_NAME)
-                    val response = postJson("$server/api.php?action=bind", null, payload)
-                    token = response.optString("client_token")
-                    if (token.isBlank()) return@Thread
-                    config.edit()
-                        .putString(KEY_CLIENT_TOKEN, token)
-                        .putString(KEY_BIND_CODE, response.optString("verification_code"))
-                        .apply()
-                }
-                val heartbeatPayload = JSONObject()
-                    .put("consent", true)
-                    .put("status", status)
-                    .put("module_version", BuildConfig.VERSION_NAME)
-                val response = postJson("$server/api.php?action=heartbeat", token, heartbeatPayload)
+                val token = ensureClientToken(config, account, status)
+                val response = JSONObject().put("approved", true)
                 val approved = response.optBoolean("approved", false)
                 config.edit()
                     .putString(KEY_SYNC_STATUS, if (approved) "已登记并同步" else "已提交")
@@ -597,34 +638,12 @@ object TNTCloudPresence {
     }
 
     /** Manual, per-action bubble-library backup. This never runs automatically. */
-    /** Obtain a device token on demand. The lifecycle heartbeat may still be racing the first button tap. */
     private fun ensureBubbleBackupToken(config: ConfigManager): String {
-        if (!isEnabled()) throw IOException("请先在 TNT 云端设置中启用云端授权")
-        val existing = config.getStringOrDefault(KEY_CLIENT_TOKEN, "")
-        if (existing.isNotBlank()) return existing
         val account = runCatching {
             val longUin = AppRuntimeHelper.getLongAccountUin()
             if (longUin >= 1000L) longUin else AppRuntimeHelper.getAccount()?.trim()?.toLongOrNull() ?: -1L
         }.getOrDefault(-1L)
-        if (account < 1000L) throw IOException("QQ 账号信息尚未就绪，请稍后重试")
-        val deviceId = config.getStringOrDefault(KEY_DEVICE, "").ifBlank {
-            UUID.randomUUID().toString().also { config.edit().putString(KEY_DEVICE, it).apply() }
-        }
-        val payload = JSONObject()
-            .put("consent", true)
-            .put("qq", account.toString())
-            .put("nickname", config.getStringOrDefault(KEY_NICK, ""))
-            .put("device_id", deviceId)
-            .put("module_version", BuildConfig.VERSION_NAME)
-        val response = postJson(configuredBaseUrl() + "/api.php?action=bind", null, payload)
-        val token = response.optString("client_token")
-        if (token.isBlank()) throw IOException("云端绑定未返回授权令牌，请检查云端服务版本")
-        config.edit()
-            .putString(KEY_CLIENT_TOKEN, token)
-            .putString(KEY_BIND_CODE, response.optString("verification_code"))
-            .putString(KEY_SYNC_STATUS, "设备已绑定，等待云端验证")
-            .apply()
-        return token
+        return ensureClientToken(config, account, "online")
     }
 
     /** Manual bubble backup upload. It waits for first-time device binding instead of failing early. */
