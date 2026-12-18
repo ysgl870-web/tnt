@@ -2762,13 +2762,13 @@ private class InspectorOverlay private constructor(
             hint = "搜索控件类名或资源 ID"
             singleLine = true
             textSize = 14f
-            setTextColor(0xFF11120F.toInt())
-            setHintTextColor(0xFF8B8577.toInt())
+            setTextColor(TNTColors.ink)
+            setHintTextColor(TNTColors.textMuted)
             setPadding(dp(activity, 12), dp(activity, 9), dp(activity, 12), dp(activity, 9))
             background = GradientDrawable().apply {
                 cornerRadius = dp(activity, 10).toFloat()
-                setColor(0xFFFAF6EC.toInt())
-                setStroke(dp(activity, 1), 0xFFD6CEBC.toInt())
+                setColor(TNTColors.paperBright)
+                setStroke(dp(activity, 1), TNTColors.paperLine)
             }
         }
         root.addView(search, LinearLayout.LayoutParams(
@@ -2790,7 +2790,7 @@ private class InspectorOverlay private constructor(
 
         val countLabel = TextView(activity).apply {
             textSize = 11f
-            setTextColor(0xFF6B665A.toInt())
+            setTextColor(TNTColors.textMuted)
             setPadding(dp(activity, 2), 0, 0, dp(activity, 7))
         }
         root.addView(countLabel)
@@ -2799,17 +2799,17 @@ private class InspectorOverlay private constructor(
             text = "没有符合条件的控件"
             textSize = 13f
             gravity = Gravity.CENTER
-            setTextColor(0xFF6B665A.toInt())
+            setTextColor(TNTColors.textMuted)
             visibility = View.GONE
         }
         val list = android.widget.ListView(activity).apply {
-            divider = android.graphics.drawable.ColorDrawable(0xFFD8D0C0.toInt())
+            divider = android.graphics.drawable.ColorDrawable(TNTColors.paperLine)
             dividerHeight = dp(activity, 1)
             clipToPadding = false
             setPadding(0, dp(activity, 2), 0, dp(activity, 2))
             overScrollMode = View.OVER_SCROLL_NEVER
-            cacheColorHint = 0xFFF1ECDF.toInt()
-            setBackgroundColor(0xFFF1ECDF.toInt())
+            cacheColorHint = TNTColors.paper
+            setBackgroundColor(TNTColors.paper)
         }
         val listHeight = (activity.resources.displayMetrics.heightPixels * .48f)
             .toInt().coerceAtLeast(dp(activity, 260))
@@ -2831,20 +2831,28 @@ private class InspectorOverlay private constructor(
             else -> true
         }
 
-        fun previewFor(node: InspectorNode): Bitmap? = runCatching {
+        // Cache each preview for the lifetime of this dialog. ListView may request the same
+        // row repeatedly while scrolling; re-drawing complex QQ views on every bind causes jank.
+        val previewCache = WeakHashMap<View, Bitmap>()
+        fun previewFor(node: InspectorNode): Bitmap? {
             val view = node.view
-            if (view.width <= 0 || view.height <= 0 || !view.isAttachedToWindow) return@runCatching null
-            val edge = dp(activity, 58).coerceAtLeast(48)
-            val scale = min(1f, edge.toFloat() / max(view.width, view.height).toFloat())
-            val width = (view.width * scale).toInt().coerceAtLeast(1)
-            val height = (view.height * scale).toInt().coerceAtLeast(1)
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            canvas.drawColor(0xFFFAF6EC.toInt())
-            canvas.scale(scale, scale)
-            view.draw(canvas)
-            bitmap
-        }.getOrNull()
+            previewCache[view]?.let { return it }
+            val bitmap = runCatching {
+                if (view.width <= 0 || view.height <= 0 || !view.isAttachedToWindow) return@runCatching null
+                val edge = dp(activity, 58).coerceAtLeast(48)
+                val scale = min(1f, edge.toFloat() / max(view.width, view.height).toFloat())
+                val width = (view.width * scale).toInt().coerceAtLeast(1)
+                val height = (view.height * scale).toInt().coerceAtLeast(1)
+                val preview = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(preview)
+                canvas.drawColor(TNTColors.paperBright)
+                canvas.scale(scale, scale)
+                view.draw(canvas)
+                preview
+            }.getOrNull()
+            if (bitmap != null) previewCache[view] = bitmap
+            return bitmap
+        }
 
         val adapter = object : BaseAdapter() {
             override fun getCount(): Int = filtered.size
@@ -2858,7 +2866,7 @@ private class InspectorOverlay private constructor(
                     setPadding(dp(activity, 8), dp(activity, 8), dp(activity, 8), dp(activity, 8))
                     background = GradientDrawable().apply {
                         cornerRadius = dp(activity, 10).toFloat()
-                        setColor(0xFFFAF6EC.toInt())
+                        setColor(TNTColors.paperBright)
                     }
                 }
                 val thumb = ImageView(activity).apply {
@@ -2866,8 +2874,8 @@ private class InspectorOverlay private constructor(
                     setImageBitmap(previewFor(node))
                     background = GradientDrawable().apply {
                         cornerRadius = dp(activity, 8).toFloat()
-                        setColor(0xFFE9E3D3.toInt())
-                        setStroke(dp(activity, 1), 0xFFD6CEBC.toInt())
+                        setColor(TNTColors.paperRaised)
+                        setStroke(dp(activity, 1), TNTColors.paperLine)
                     }
                     contentDescription = "控件缩略图"
                 }
@@ -2883,7 +2891,7 @@ private class InspectorOverlay private constructor(
                     textSize = 13f
                     maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END
-                    setTextColor(0xFF11120F.toInt())
+                    setTextColor(TNTColors.ink)
                     typeface = android.graphics.Typeface.DEFAULT_BOLD
                 })
                 textColumn.addView(TextView(activity).apply {
@@ -2891,7 +2899,7 @@ private class InspectorOverlay private constructor(
                     textSize = 10f
                     maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
-                    setTextColor(0xFF6B665A.toInt())
+                    setTextColor(TNTColors.textMuted)
                     setPadding(0, dp(activity, 3), 0, 0)
                 })
                 textColumn.addView(TextView(activity).apply {
@@ -2904,7 +2912,7 @@ private class InspectorOverlay private constructor(
                     text = "$kind · ${node.width}×${node.height} · ${if (node.clickable || node.view.isClickable) "可点击" else "普通"}"
                     textSize = 10f
                     maxLines = 1
-                    setTextColor(0xFF8B8577.toInt())
+                    setTextColor(TNTColors.textMuted)
                     setPadding(0, dp(activity, 3), 0, 0)
                 })
                 row.addView(textColumn, LinearLayout.LayoutParams(
@@ -2913,7 +2921,7 @@ private class InspectorOverlay private constructor(
                 row.addView(TextView(activity).apply {
                     text = "›"
                     textSize = 22f
-                    setTextColor(0xFFF54510.toInt())
+                    setTextColor(TNTColors.accent)
                     setPadding(dp(activity, 7), 0, dp(activity, 3), 0)
                 })
                 return row
@@ -2944,12 +2952,12 @@ private class InspectorOverlay private constructor(
                     text = category
                     textSize = 11f
                     gravity = Gravity.CENTER
-                    setTextColor(if (active) 0xFFFAF6EC.toInt() else 0xFF11120F.toInt())
+                    setTextColor(if (active) TNTColors.paperBright else TNTColors.ink)
                     setPadding(dp(activity, 13), dp(activity, 7), dp(activity, 13), dp(activity, 7))
                     background = GradientDrawable().apply {
                         cornerRadius = dp(activity, 30).toFloat()
-                        setColor(if (active) 0xFF11120F.toInt() else 0xFFE9E3D3.toInt())
-                        setStroke(dp(activity, 1), if (active) 0xFF11120F.toInt() else 0xFFD6CEBC.toInt())
+                        setColor(if (active) TNTColors.ink else TNTColors.paperRaised)
+                        setStroke(dp(activity, 1), if (active) TNTColors.ink else TNTColors.paperLine)
                     }
                     setOnClickListener {
                         selectedCategory = category
