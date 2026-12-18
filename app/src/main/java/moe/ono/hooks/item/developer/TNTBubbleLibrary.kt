@@ -38,6 +38,15 @@ import java.net.URL
 import java.util.concurrent.Executors
 
 @HookItem(
+    path = "抓取区/气泡收藏库",
+    description = "直接打开 TNT 气泡收藏库，可搜索、管理、导入导出，并将收藏上传到云端或从云端下发合并。"
+)
+class TNTBubbleLibraryEntry : moe.ono.hooks._base.BaseClickableFunctionHookItem() {
+    override fun entry(classLoader: ClassLoader) = Unit
+    override fun onClick(context: Context) = TNTBubbleLibrary.show(context)
+}
+
+@HookItem(
     path = "抓取区/重定向气泡保存",
     description = "在抓取区控件探测器中选中消息控件即可自动拉取并保存对应气泡；悬浮窗中可查看、命名、应用和删除本地收藏。"
 )
