@@ -11,20 +11,29 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 
-/** Shared TNT panel palette. Every custom screen in 抓取区 uses these so text stays readable. */
+/**
+ * TNT Signal design tokens, adapted from the official TNT Cloud 1.5.0 interface:
+ * warm paper surfaces, ink typography and signal-orange actions.
+ */
 internal object TNTColors {
-    const val textPrimary = 0xFFEAF2FF.toInt()
-    const val textSecondary = 0xFFBFD1EC.toInt()
-    const val textMuted = 0xFF9AB0CF.toInt()
-    const val accent = 0xFF8BDFFF.toInt()
-    const val accentWarm = 0xFFD0B5FF.toInt()
-    const val success = 0xFF42C99A.toInt()
-    const val danger = 0xFFFF7D89.toInt()
-    const val ripple = 0x557ACBFF
-    const val cardBackground = 0x332A4568
-    const val cardStroke = 0x665FBCFF
-    const val panelTop = 0xFF172746.toInt()
-    const val panelBottom = 0xFF111C35.toInt()
+    const val paper = 0xFFF1ECDF.toInt()
+    const val paperRaised = 0xFFE9E3D3.toInt()
+    const val paperBright = 0xFFFAF6EC.toInt()
+    const val paperLine = 0xFFDED7C4.toInt()
+    const val ink = 0xFF11120F.toInt()
+    const val inkRaised = 0xFF1B1C18.toInt()
+    const val textPrimary = ink
+    const val textSecondary = 0xFF3D3B34.toInt()
+    const val textMuted = 0xFF6B665A.toInt()
+    const val accent = 0xFFF54510.toInt()
+    const val accentWarm = 0xFFC73206.toInt()
+    const val success = 0xFF2F8A5B.toInt()
+    const val danger = 0xFFC5332B.toInt()
+    const val ripple = 0x22F54510
+    const val cardBackground = paperBright
+    const val cardStroke = 0xFFD6CEBC
+    const val panelTop = paper
+    const val panelBottom = paperRaised
 }
 
 internal fun dpOf(context: Context, value: Int): Int {
@@ -32,26 +41,26 @@ internal fun dpOf(context: Context, value: Int): Int {
     return (value * density + .5f).toInt()
 }
 
-/** Consistent midnight/nebula styling with readable system-dialog foregrounds. */
+/** Shared Signal-styled dialog used by the inspector, bubble library and local tools. */
 internal fun AlertDialog.Builder.showTNTStarfield(context: Context): AlertDialog {
     val dialog = create()
     dialog.show()
     dialog.window?.let { window ->
         window.setBackgroundDrawable(GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xFF172746.toInt(), 0xFF111C35.toInt(), 0xFF211B3D.toInt())
+            intArrayOf(TNTColors.paperBright, TNTColors.paper, TNTColors.paperRaised)
         ).apply {
-            cornerRadius = dpOf(context, 24).toFloat()
-            setStroke(dpOf(context, 1), 0x995FBCFF.toInt())
+            cornerRadius = dpOf(context, 20).toFloat()
+            setStroke(dpOf(context, 1), TNTColors.paperLine)
         })
         window.setLayout(
-            (context.resources.displayMetrics.widthPixels * .92f).toInt().coerceAtMost(dpOf(context, 520)),
+            (context.resources.displayMetrics.widthPixels * .94f).toInt().coerceAtMost(dpOf(context, 540)),
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        window.setDimAmount(0.58f)
-        window.statusBarColor = 0xFF111C35.toInt()
-        window.navigationBarColor = 0xFF111C35.toInt()
+        window.setDimAmount(0.28f)
+        window.statusBarColor = TNTColors.paper
+        window.navigationBarColor = TNTColors.paper
     }
     dialog.window?.decorView?.post {
         enforceTNTDialogContrast(dialog)
@@ -60,41 +69,29 @@ internal fun AlertDialog.Builder.showTNTStarfield(context: Context): AlertDialog
     return dialog
 }
 
-/**
- * Only style the platform-owned title/message/buttons/list.
- *
- * Do not recursively recolor custom content: some TNT screens intentionally use
- * light cards with dark text, and a global dark-text override makes those unreadable.
- */
 internal fun enforceTNTDialogContrast(dialog: AlertDialog) {
     val context = dialog.context
     val titleId = context.resources.getIdentifier("alertTitle", "id", "android")
-    dialog.findViewById<TextView>(titleId)?.setTextColor(TNTColors.textPrimary)
+    dialog.findViewById<TextView>(titleId)?.setTextColor(TNTColors.ink)
     dialog.findViewById<TextView>(android.R.id.message)?.apply {
-        setTextColor(TNTColors.textPrimary)
+        setTextColor(TNTColors.textSecondary)
         setLinkTextColor(TNTColors.accent)
     }
     dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(TNTColors.accent)
-    dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(TNTColors.textSecondary)
+    dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(TNTColors.textMuted)
     dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(TNTColors.accentWarm)
     dialog.listView?.let { list ->
-        list.setBackgroundColor(TNTColors.panelTop)
-        list.divider = ColorDrawable(0x554B6798)
-        list.dividerHeight = 1
-        list.setCacheColorHint(TNTColors.panelTop)
+        list.setBackgroundColor(TNTColors.paperBright)
+        list.divider = ColorDrawable(TNTColors.paperLine)
+        list.dividerHeight = dpOf(context, 1)
+        list.setCacheColorHint(TNTColors.paperBright)
         for (index in 0 until list.childCount) {
-            (list.getChildAt(index) as? TextView)?.setTextColor(TNTColors.textPrimary)
+            (list.getChildAt(index) as? TextView)?.setTextColor(TNTColors.ink)
         }
     }
 }
 
-/**
- * Fixes "dark text on the dark TNT background" without touching deliberately styled cards.
- *
- * A TextView is only adjusted when it paints no background of its own and its current colour is
- * too dark to be legible over the panel gradient. Buttons, edit boxes and light cards keep
- * whatever they were given.
- */
+/** Correct low-contrast inherited text without recolouring intentionally styled cards. */
 internal fun enforceReadableContent(root: View?) {
     if (root == null) return
     var visited = 0
@@ -106,7 +103,6 @@ internal fun enforceReadableContent(root: View?) {
         return 0.299f * r + 0.587f * g + 0.114f * b
     }
 
-    /** Background brightness of a view, or null when it paints nothing visible. */
     fun backgroundTone(view: View): Boolean? {
         val background: Drawable = runCatching { view.background }.getOrNull() ?: return null
         val color = when (background) {
@@ -120,15 +116,19 @@ internal fun enforceReadableContent(root: View?) {
         return luminance(color) > 0.55f
     }
 
-    fun walk(view: View, onLightCard: Boolean) {
-        if (visited++ > 600) return
-        val lightHere = backgroundTone(view) ?: onLightCard
+    fun walk(view: View, onLightSurface: Boolean) {
+        if (visited++ > 700) return
+        val lightHere = backgroundTone(view) ?: onLightSurface
         if (view is TextView && view !is Button && view !is EditText) {
-            val color = runCatching { view.currentTextColor }.getOrDefault(0xFF000000.toInt())
+            val color = runCatching { view.currentTextColor }.getOrDefault(TNTColors.ink)
             val invisible = android.graphics.Color.alpha(color) < 32
             val ownLight = backgroundTone(view) == true
-            if (!lightHere && !ownLight && (invisible || luminance(color) < 0.45f)) {
-                view.setTextColor(TNTColors.textPrimary)
+            if (!ownLight) {
+                if (lightHere && (invisible || luminance(color) > 0.78f)) {
+                    view.setTextColor(TNTColors.ink)
+                } else if (!lightHere && (invisible || luminance(color) < 0.45f)) {
+                    view.setTextColor(TNTColors.paperBright)
+                }
             }
         }
         if (view is ViewGroup) {
@@ -136,5 +136,5 @@ internal fun enforceReadableContent(root: View?) {
         }
     }
 
-    walk(root, false)
+    walk(root, true)
 }
