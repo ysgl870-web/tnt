@@ -106,8 +106,10 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         }
         val immediateId = extractBubbleId(record).takeIf { it.isNotBlank() && it != "0" }
         if (immediateId != null) {
-            add(context, immediateId, localBubbleName(immediateId) ?: "气泡 #$immediateId")
-            Toast.makeText(context, "已自动保存气泡 ID：$immediateId，可在悬浮窗气泡重定向中查看", Toast.LENGTH_LONG).show()
+            val localName = localBubbleName(immediateId)?.takeUnless { isGenericBubbleName(it) }
+            add(context, immediateId, localName ?: "气泡 #$immediateId")
+            if (localName == null) resolveBubbleNameAsync(context, immediateId)
+            Toast.makeText(context, "已保存气泡 ID：$immediateId；正在通过 QQ 官方详情页补全名称", Toast.LENGTH_LONG).show()
             return
         }
         val seq = readLong(record, "getMsgSeq")
@@ -140,9 +142,11 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             Toast.makeText(pending.context, "已收到当前消息，但其中没有可识别的气泡 ID", Toast.LENGTH_LONG).show()
             return
         }
-        add(pending.context, id, localBubbleName(id) ?: "气泡 #$id")
+        val localName = localBubbleName(id)?.takeUnless { isGenericBubbleName(it) }
+        add(pending.context, id, localName ?: "气泡 #$id")
+        if (localName == null) resolveBubbleNameAsync(pending.context, id)
         pendingSave = null
-        Toast.makeText(pending.context, "已自动保存气泡 ID：$id，可在悬浮窗气泡重定向中查看", Toast.LENGTH_LONG).show()
+        Toast.makeText(pending.context, "已保存气泡 ID：$id；正在通过 QQ 官方详情页补全名称", Toast.LENGTH_LONG).show()
     }
     private fun responseMatchesMessage(json: String, expectedSeq: Long): Boolean {
         if (json.isBlank()) return false
@@ -1020,45 +1024,77 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         return null
     }
 
-    /** Loads the QQ mall detail page in a real WebView so the script-rendered name shows up. */
+    private fun resolveBubbleNameAsync(context: Context, id: String) {
+        imageLoader.execute {
+            val resolved = runCatching { webViewBubbleName(id) }.getOrNull()
+                ?.takeUnless { isGenericBubbleName(it) } ?: return@execute
+            val rows = read()
+            var changed = false
+            for (index in 0 until rows.length()) {
+                val row = rows.optJSONObject(index) ?: continue
+                if (row.optString("id") != id) continue
+                if (isGenericBubbleName(row.optString("name")) && !row.optBoolean("nameCustom", false)) {
+                    row.put("name", resolved).put("nameSource", "qq-kuikly")
+                        .put("nameResolvedAt", System.currentTimeMillis())
+                    changed = true
+                }
+            }
+            if (changed) {
+                persist(rows)
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    Toast.makeText(context, "已获取官方气泡名称：$resolved", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     private fun webViewBubbleName(id: String): String? {
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return null
         val activity = runCatching { ContextUtils.getCurrentActivity() }.getOrNull() ?: return null
         val latch = java.util.concurrent.CountDownLatch(1)
         val holder = java.util.concurrent.atomic.AtomicReference<String?>(null)
-        var webRef: WebView? = null
-
+        val webRef = java.util.concurrent.atomic.AtomicReference<WebView?>()
         activity.runOnUiThread {
             runCatching {
                 val web = WebView(activity)
-                webRef = web
-                val settings = web.settings
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.userAgentString = settings.userAgentString + " QQ/9.3"
-                web.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                webRef.set(web)
+                web.settings.javaScriptEnabled = true
+                web.settings.domStorageEnabled = true
+                web.settings.loadsImagesAutomatically = true
+                web.settings.userAgentString = web.settings.userAgentString + " QQ/9.3"
+                web.isClickable = false
+                web.isFocusable = false
+                web.alpha = 0.01f
+                (activity.window?.decorView as? ViewGroup)?.addView(web, ViewGroup.LayoutParams(1, 1))
                 web.webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView, url: String) {
-                        view.evaluateJavascript(
-                            "(function(){try{return JSON.stringify({t:document.title||'',b:(document.body?document.body.innerText:'').slice(0,4000)})}catch(e){return ''}})()"
-                        ) { value ->
-                            holder.set(parseRenderedName(value))
-                            latch.countDown()
+                    private var attempts = 0
+                    private fun inspect(view: WebView) {
+                        val js = "(function(){try{" +
+                            "var b=document.body?document.body.innerText:'';" +
+                            "var m=document.querySelector('meta[property=\\\"og:title\\\"]');" +
+                            "return JSON.stringify({t:document.title||'',og:m?m.content:'',b:b.slice(0,6000)});" +
+                            "}catch(e){return ''}})()"
+                        view.evaluateJavascript(js) { raw ->
+                            val name = parseRenderedName(raw)
+                            if (!name.isNullOrBlank() || attempts++ >= 9) {
+                                holder.set(name)
+                                latch.countDown()
+                            } else view.postDelayed({ inspect(view) }, 700L)
                         }
                     }
+                    override fun onPageFinished(view: WebView, url: String) {
+                        view.postDelayed({ inspect(view) }, 500L)
+                    }
                 }
-                web.loadUrl(
-                    "https://zb.vip.qq.com/v2/pages/newDetailPage?appid=2&itemid=$id"
-                )
+                web.loadUrl("https://club.vip.qq.com/openKuikly/vas_gxh_dress_detail?app_id=5&item_id=$id")
             }.onFailure { latch.countDown() }
         }
-
-        runCatching { latch.await(12, java.util.concurrent.TimeUnit.SECONDS) }
+        runCatching { latch.await(14, java.util.concurrent.TimeUnit.SECONDS) }
         activity.runOnUiThread {
             runCatching {
-                webRef?.stopLoading()
-                (webRef?.parent as? android.view.ViewGroup)?.removeView(webRef)
-                webRef?.destroy()
+                webRef.get()?.stopLoading()
+                (webRef.get()?.parent as? ViewGroup)?.removeView(webRef.get())
+                webRef.get()?.destroy()
             }
         }
         return holder.get()

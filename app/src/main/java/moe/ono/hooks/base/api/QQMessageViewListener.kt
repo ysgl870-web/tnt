@@ -78,6 +78,12 @@ class QQMessageViewListener : ApiHookItem() {
             .methodName("getMsgRecord")
             .callFirst(aioMsgItem)
 
+        runCatching {
+            val loader = msgRecord.javaClass.classLoader ?: this.javaClass.classLoader
+            moe.ono.hooks.item.developer.TNTAutoPoke.observeMessageRecord(msgRecord, loader)
+            moe.ono.hooks.item.developer.TNTMarkedUsers.onViewUpdateAfter(msgView, msgRecord)
+        }.onFailure { Logger.w("TNT message observer failed: " + it.javaClass.simpleName) }
+
         // The actual message record is a more reliable source of current group identity
         // than probing QQ's obfuscated AIO builder method names.
         runCatching {

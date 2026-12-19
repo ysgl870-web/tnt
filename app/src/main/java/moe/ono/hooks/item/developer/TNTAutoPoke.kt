@@ -187,6 +187,22 @@ internal object TNTAutoPoke {
         }
     }
 
+    internal fun observeMessageRecord(record: com.tencent.qqnt.kernel.nativeinterface.MsgRecord, loader: ClassLoader) {
+        hostLoader = loader
+        val chatType = runCatching { record.chatType }.getOrDefault(-1)
+        val peer = runCatching { record.peerUid }.getOrDefault("").toString()
+        if (chatType != moe.ono.bridge.ntapi.ChatTypeConstants.GROUP || peer.isBlank()) {
+            if (currentGroupUin.isNotBlank()) leaveGroup()
+            return
+        }
+        val group = resolveUidToUin(peer, loader)
+        if (group.toLongOrNull() == null) return
+        if (currentGroupUin != group) {
+            currentGroupUin = group
+            onGroupEntered(group, loader)
+        }
+    }
+
     internal fun currentGroup(): String = currentGroupUin
 
     internal fun fetchCurrentGroupMembers(callback: (List<TNTGroupMember>) -> Unit) {
@@ -331,31 +347,42 @@ internal object TNTAutoPoke {
                     }
                 }
 
-                val proxy = Proxy.newProxyInstance(loader, arrayOf(callbackType)) { proxyObject, method, args ->
+                fun readProperty(owner: Any?, names: List<String>): Any? {
+                    if (owner == null) return null
+                    for (name in names) {
+                        val method = owner.javaClass.methods.firstOrNull {
+                            it.parameterTypes.isEmpty() &&
+                                (it.name == name || it.name == "get" + name.replaceFirstChar { c -> c.uppercase() })
+                        }
+                        val fromMethod = runCatching { method?.invoke(owner) }.getOrNull()
+                        if (fromMethod != null) return fromMethod
+                        val field = generateSequence(owner.javaClass as Class<*>?) { it.superclass }
+                            .mapNotNull { type -> runCatching { type.getDeclaredField(name).apply { isAccessible = true } }.getOrNull() }
+                            .firstOrNull()
+                        val fromField = runCatching { field?.get(owner) }.getOrNull()
+                        if (fromField != null) return fromField
+                    }
+                    return null
+                }
+
+                fun consumeResult(result: Any?) {
+                    if (result == null) return
+                    // QQNT's callback result is GroupMemberListResult { HashMap<String, MemberInfo> infos }.
+                    val infos = readProperty(result, listOf("infos", "memberList", "members", "list"))
+                    if (infos != null) consume(infos) else consume(result)
+                }
+
+                val proxy = Proxy.newProxyInstance(callbackType.classLoader, arrayOf(callbackType)) { proxyObject, method, args ->
                     when (method.name) {
                         "toString" -> "TNTGroupMemberListCallback"
                         "hashCode" -> System.identityHashCode(proxyObject)
                         "equals" -> proxyObject === args?.firstOrNull()
                         "onResult" -> {
-                            if (args != null) {
-                                args.forEach { arg ->
-                                    if (arg !is Boolean && arg !is Number && arg !is String) consume(arg)
-                                }
-                                val finished = args.filterIsInstance<Boolean>().lastOrNull()
-                                    ?: args.filterNotNull().firstNotNullOfOrNull { result ->
-                                        callGetter(result, "getFinish") as? Boolean
-                                    }
-                                if (finished == true) {
-                                    deliver(true)
-                                } else {
-                                    synchronized(deliveryLock) {
-                                        deliveryTask?.let(main::removeCallbacks)
-                                        val task = Runnable { deliver(true) }
-                                        deliveryTask = task
-                                        main.postDelayed(task, 900L)
-                                    }
-                                }
-                            }
+                            val code = args?.getOrNull(0) as? Number
+                            val result = args?.getOrNull(2)
+                            if (code == null || code.toInt() == 0) consumeResult(result)
+                            else android.util.Log.w("TNT-GroupMembers", "getAllMemberList failed code=${code.toInt()}")
+                            deliver(true)
                             null
                         }
                         else -> when (method.returnType) {
@@ -367,13 +394,16 @@ internal object TNTAutoPoke {
                     }
                 }
                 val getAll = groupService.javaClass.methods.firstOrNull {
-                    it.name == "getAllMemberList" && it.parameterTypes.size == 3 &&
+                    it.name in setOf("getAllMemberList", "getAllMemberListV2") &&
+                        it.parameterTypes.size == 3 &&
                         (it.parameterTypes[0] == java.lang.Long.TYPE || it.parameterTypes[0] == java.lang.Long::class.java) &&
                         (it.parameterTypes[1] == java.lang.Boolean.TYPE || it.parameterTypes[1] == java.lang.Boolean::class.java) &&
                         it.parameterTypes[2].isAssignableFrom(callbackType)
-                } ?: throw IllegalStateException("当前 QQ 未找到兼容的 getAllMemberList 接口")
-                getAll.invoke(groupService, group.toLong(), true, proxy)
-                main.postDelayed({ deliver(true) }, 8000L)
+                } ?: throw IllegalStateException("当前 QQ 未找到 getAllMemberList/getAllMemberListV2 接口")
+                runCatching { getAll.invoke(groupService, group.toLong(), true, proxy) }
+                    .recoverCatching { getAll.invoke(groupService, group.toLong(), false, proxy) }
+                    .getOrThrow()
+                main.postDelayed({ deliver(true) }, 10000L)
             } catch (error: Throwable) {
                 android.util.Log.w("TNT-AutoPoke", "Unable to load group members", error)
                 main.post {
