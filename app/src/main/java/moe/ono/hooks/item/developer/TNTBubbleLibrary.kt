@@ -713,7 +713,8 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             "我的装扮", "装扮商城", "全部装扮", "返回", "取消", "确认", "客服", "帮助",
             "QQ", "腾讯视频", "腾讯充值"
         )
-        return blocked.any { value.contains(it, ignoreCase = true) } ||
+        return value.startsWith("气泡") ||
+            blocked.any { value.contains(it, ignoreCase = true) } ||
             value.startsWith("http", true) || value.startsWith("https", true) ||
             value.contains("com.tencent", true)
     }

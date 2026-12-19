@@ -23,6 +23,7 @@ import de.robv.android.xposed.XposedBridge
 import moe.ono.config.ConfigManager
 import moe.ono.hooks._base.BaseClickableFunctionHookItem
 import moe.ono.hooks._core.annotation.HookItem
+import moe.ono.hooks.base.api.QQMessageViewListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.WeakHashMap
@@ -41,7 +42,7 @@ class TNTMarkedUsersEntry : BaseClickableFunctionHookItem() {
  * Mark badges are attached to each recycled AIO message item overlay, not to the screen.
  * This makes the avatar ring and label travel with the message while the list scrolls.
  */
-internal object TNTMarkedUsers {
+internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener {
     private const val KEY_ENABLED = "tnt.marked_users.enabled"
     private const val KEY_MEMBERS = "tnt.marked_users.members"
     private const val HOOK_CLASS = "com.tencent.mobileqq.aio.msglist.holder.AIOBubbleMsgItemVB"
@@ -55,30 +56,15 @@ internal object TNTMarkedUsers {
     private val renderedRows = WeakHashMap<View, MsgRecord>()
     private val installedFor = WeakHashMap<ClassLoader, Boolean>()
 
-    @Synchronized
     fun install(loader: ClassLoader) {
-        if (installedFor[loader] == true) return
-        try {
-            val holder = loader.loadClass(HOOK_CLASS)
-            XposedBridge.hookAllMethods(holder, "handleUIState", object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    runCatching {
-                        val row = findViewField(param.thisObject) ?: return
-                        val item = findAioItemField(param.thisObject) ?: return
-                        val record = item.javaClass.methods.firstOrNull {
-                            it.name == "getMsgRecord" && it.parameterTypes.isEmpty()
-                        }?.invoke(item) as? MsgRecord ?: return
-                        row.post { applyToMessageRow(row, record) }
-                    }.onFailure {
-                        android.util.Log.w("TNT-Marked", "Unable to inspect AIO message row", it)
-                    }
-                }
-            })
-            installedFor[loader] = true
-            android.util.Log.i("TNT-Marked", "AIO marker hook installed")
-        } catch (error: Throwable) {
-            android.util.Log.e("TNT-Marked", "AIO marker hook installation failed", error)
-        }
+        // Registered through QQMessageViewListener below; avoid relying on a guessed
+        // AIO holder class/method name that changes between QQ builds.
+        android.util.Log.i("TNT-Marked", "Marker listener prepared")
+    }
+
+    override fun onViewUpdateAfter(msgItemView: View, msgRecord: Any) {
+        val record = msgRecord as? MsgRecord ?: return
+        msgItemView.post { applyToMessageRow(msgItemView, record) }
     }
 
     private fun findViewField(owner: Any): View? {

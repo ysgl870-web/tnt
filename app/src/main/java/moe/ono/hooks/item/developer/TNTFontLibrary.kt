@@ -427,9 +427,11 @@ object TNTFontLibrary {
     ) {
         if (fontId <= 0) return
         val cachedPath = entry.optString("imagePath")
+        val cachedName = entry.optString("name")
         val fetchedAt = entry.optLong("fontDetailFetchedAt", 0L)
-        if (!force && fetchedAt > 0L &&
-            (cachedPath.isBlank() || File(cachedPath).isFile)) return
+        if (!force && fetchedAt > 0L && cachedPath.isNotBlank() &&
+            File(cachedPath).isFile && !isRejectedFontName(cachedName) &&
+            !cachedName.startsWith("字体 ")) return
         fontResolver.execute {
             val dom = readOfficialFontDetail(context, fontId) ?: return@execute
             val validName = dom.first?.takeIf { !isRejectedFontName(it) }
@@ -441,9 +443,10 @@ object TNTFontLibrary {
                 val row = rows.optJSONObject(i) ?: continue
                 if (row.optInt("fontId", 0) != fontId) continue
                 if (!row.optBoolean("nameCustom", false) && !validName.isNullOrBlank()) {
-                    row.put("name", validName)
+                    row.put("name", validName).put("nameSource", "qq-kuikly")
                 }
-                if (!imageUrl.isNullOrBlank()) row.put("imageUrl", imageUrl)
+                if (!imageUrl.isNullOrBlank() && !imageUrl.contains("avatar", true) &&
+                    !imageUrl.contains("logo", true)) row.put("imageUrl", imageUrl)
                 if (!imagePath.isNullOrBlank()) row.put("imagePath", imagePath)
                 row.put("officialUrl", officialFontUrl(fontId))
                     .put("fontDetailFetchedAt", System.currentTimeMillis())
@@ -480,22 +483,28 @@ object TNTFontLibrary {
                 web.settings.loadsImagesAutomatically = true
                 web.settings.userAgentString = web.settings.userAgentString + " QQ/9.3"
                 CookieManager.getInstance().setAcceptCookie(true)
+                web.isClickable = false
+                web.isFocusable = false
+                web.alpha = 0.01f
+                (activity.window?.decorView as? ViewGroup)?.addView(web, ViewGroup.LayoutParams(1, 1))
                 web.webViewClient = object : WebViewClient() {
                     private var attempts = 0
                     private fun inspect(view: WebView) {
                         val script = "(function(){try{" +
                             "var b=document.body?document.body.innerText:'';" +
                             "var m=document.querySelector('meta[property=\\\"og:title\\\"]');" +
-                            "var imgs=[].slice.call(document.images||[]).map(function(i){return {src:i.currentSrc||i.src||'',alt:i.alt||'',w:i.naturalWidth||i.width||0,h:i.naturalHeight||i.height||0}});" +
-                            "return JSON.stringify({title:document.title||'',og:m?m.content:'',body:b.slice(0,8000),images:imgs});" +
+                            "var imgs=[].slice.call(document.images||[]).map(function(i){return {src:i.currentSrc||i.src||i.getAttribute('data-src')||'',alt:i.alt||'',w:i.naturalWidth||i.width||0,h:i.naturalHeight||i.height||0}});" +
+                            "var bg=[].slice.call(document.querySelectorAll('*')).map(function(e){var v=getComputedStyle(e).backgroundImage||'';var m=v.match(/url\\([\\\"']?(.*?)[\\\"']?\\)/);return m?m[1]:''}).filter(Boolean).slice(0,100);" +
+                            "var scripts=[].slice.call(document.scripts||[]).map(function(e){return e.textContent||''}).filter(function(t){return /font|dress|item|goods|name|preview/i.test(t)}).join('\\n').slice(0,12000);" +
+                            "return JSON.stringify({title:document.title||'',og:m?m.content:'',body:b.slice(0,8000),images:imgs,backgrounds:bg,scripts:scripts});" +
                             "}catch(e){return ''}})()"
                         view.evaluateJavascript(script) { raw ->
                             val detail = parseFontDom(raw)
-                            if (detail?.first != null || detail?.second != null || attempts++ >= 6) {
+                            if (detail?.first != null || detail?.second != null || attempts++ >= 9) {
                                 result.set(detail)
                                 latch.countDown()
                             } else {
-                                view.postDelayed({ inspect(view) }, 900L)
+                                view.postDelayed({ inspect(view) }, 800L)
                             }
                         }
                     }
@@ -525,10 +534,11 @@ object TNTFontLibrary {
         val title = jsonText.optString("title")
         val og = jsonText.optString("og")
         val body = jsonText.optString("body")
-        val lines = (listOf(title, og, body).joinToString("\\n"))
+        val scripts = jsonText.optString("scripts")
+        val lines = (listOf(title, og, body, scripts).joinToString("\\n"))
             .replace("\\n", "\n")
             .split('\n')
-            .map { it.replace(Regex("\\s+"), " ").trim(' ', '\t', '\r', ':', '：', '-', '·') }
+            .map { it.replace(Regex("\\s+"), " ").trim() }
             .filter { it.isNotBlank() }
         fun isName(value: String): Boolean =
             value.length in 2..32 && !isRejectedFontName(value) &&
@@ -537,7 +547,8 @@ object TNTFontLibrary {
         var name: String? = null
         for (index in lines.indices) {
             val line = lines[index]
-            if (line.contains("字体名称") || line.contains("装扮名称") || line.contains("商品名称") || line.contains("名称")) {
+            if (line.contains("字体名称") || line.contains("装扮名称") ||
+                line.contains("商品名称") || line.contains("字体名")) {
                 val inline = line.substringAfter("：", "").substringAfter(":", "").trim()
                 if (isName(inline)) { name = inline; break }
                 for (next in index + 1..minOf(index + 3, lines.lastIndex)) {
@@ -546,16 +557,34 @@ object TNTFontLibrary {
                 if (name != null) break
             }
         }
-        if (name == null) name = lines.firstOrNull { isName(it) }
-        var image: String? = null
+        if (name == null) name = listOf(title, og).firstOrNull { isName(it.trim()) }?.trim()
+        if (name == null) name = lines.firstOrNull { isName(it) && !it.contains("字体") }
+
+        val candidates = ArrayList<Triple<String, String, Int>>()
         val images = jsonText.optJSONArray("images")
-        if (images != null) {
-            val candidates = (0 until images.length()).mapNotNull { images.optJSONObject(it) }
-                .filter { it.optInt("w") >= 64 && it.optInt("h") >= 64 }
-                .sortedByDescending { it.optInt("w") * it.optInt("h") }
-            image = candidates.asSequence().map { it.optString("src") }
-                .firstOrNull { it.startsWith("https://") && !it.contains("avatar", true) && !it.contains("logo", true) }
+        if (images != null) for (index in 0 until images.length()) {
+            val item = images.optJSONObject(index) ?: continue
+            val src = item.optString("src")
+            if (src.startsWith("https://")) {
+                candidates.add(Triple(src, item.optString("alt") + " " + src,
+                    item.optInt("w", 0) * item.optInt("h", 0)))
+            }
         }
+        val backgrounds = jsonText.optJSONArray("backgrounds")
+        if (backgrounds != null) for (index in 0 until backgrounds.length()) {
+            val src = backgrounds.optString(index)
+            if (src.startsWith("https://")) candidates.add(Triple(src, src, 0))
+        }
+        fun score(item: Triple<String, String, Int>): Int {
+            val source = item.second.lowercase()
+            if (listOf("avatar", "qlogo", "logo", "icon", "sprite", "loading").any { source.contains(it) }) return Int.MIN_VALUE
+            var value = item.third.coerceAtMost(2_000_000) / 1000
+            if (listOf("font", "dress", "item", "goods", "preview", "show", "vas").any { source.contains(it) }) value += 10000
+            if (item.third == 0) value -= 2000
+            return value
+        }
+        val image = candidates.distinctBy { it.first }.maxByOrNull(::score)
+            ?.takeIf { score(it) > Int.MIN_VALUE }?.first
         return if (name != null || image != null) name to image else null
     }
 

@@ -3310,7 +3310,7 @@ private class InspectorOverlay private constructor(
             peers.forEachIndexed { index, peer ->
                 content.addView(TextView(activity).apply {
                     text = "${index + 1}. ${peer.className.substringAfterLast('.')} · ${peer.width}×${peer.height}  ›"
-                    textSize = 13f; setTextColor(TNTColors.paperRaised); setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
+                    textSize = 13f; setTextColor(TNTColors.ink); setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
                     background = GradientDrawable().apply { cornerRadius = dp(activity, 8).toFloat(); setColor(TNTColors.paper) }
                     setOnClickListener { showNode(peer) }
                 }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -3329,7 +3329,7 @@ private class InspectorOverlay private constructor(
             val actionButton = TextView(activity).apply {
                 text = actionLabel
                 textSize = 13f
-                setTextColor(TNTColors.paperRaised)
+                setTextColor(TNTColors.ink)
                 gravity = Gravity.CENTER_VERTICAL
                 maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END
