@@ -611,7 +611,9 @@ object TNTFontLibrary {
         }
         return try {
             val code = connection.responseCode
-            if (code !in 200..299 || !connection.contentType.orEmpty().startsWith("image/")) return null
+            if (code !in 200..299) return null
+            // Some QQ CDN nodes label valid image bytes as application/octet-stream.
+            // Trust the actual BitmapFactory decode rather than a fragile MIME header.
             val size = connection.contentLengthLong
             if (size > 8L * 1024L * 1024L) return null
             val bitmap = connection.inputStream.use { BitmapFactory.decodeStream(it) } ?: return null

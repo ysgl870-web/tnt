@@ -302,8 +302,11 @@ internal object TNTAutoPoke {
 
                 fun addMember(key: String?, info: Any?) {
                     if (info == null) return
-                    val rawUin = stringValue(info, listOf("uin", "Uin", "memberUin", "member_uin", "uid", "Uid"))
-                        .ifBlank { key.orEmpty() }
+                    val rawUin = listOf(
+                        stringValue(info, listOf("uin", "Uin", "memberUin", "member_uin")),
+                        stringValue(info, listOf("uid", "Uid")),
+                        key.orEmpty()
+                    ).firstOrNull { it.matches(Regex("[0-9]{5,12}")) || it.startsWith("u_") }.orEmpty()
                     val uin = if (rawUin.startsWith("u_")) resolveUidToUin(rawUin, loader) else rawUin
                     if (!uin.matches(Regex("[0-9]{5,12}"))) return
                     val nick = stringValue(info, listOf("nick", "nickName", "nickname", "name"))
