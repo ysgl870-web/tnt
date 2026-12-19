@@ -1,10 +1,14 @@
 package moe.ono.hooks.item.developer
 
 import android.app.AlertDialog
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -19,16 +23,23 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import com.tencent.qqnt.kernel.nativeinterface.MsgRecord
 import moe.ono.config.ConfigManager
 import moe.ono.hooks._base.BaseClickableFunctionHookItem
 import moe.ono.hooks._core.annotation.HookItem
 import moe.ono.util.Logger
+import moe.ono.util.ContextUtils
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 @HookItem(
     path = "抓取区/字体库管理",
@@ -50,6 +61,7 @@ object TNTFontLibrary {
     private const val TTF_ON_KEY = "tnt.font.active.ttf.on"
     private const val SNAPSHOT = "font_library.json"
     private val typefaceCache = ConcurrentHashMap<String, Typeface>()
+    private val fontResolver = Executors.newSingleThreadExecutor()
     @Volatile private var activeTypefaceCache: Typeface? = null
     @Volatile private var activeTypefaceKey: String? = null
 
@@ -98,8 +110,9 @@ object TNTFontLibrary {
             val row = rows.optJSONObject(i) ?: continue
             if (row.optString("id") == id) {
                 if (!name.isNullOrBlank() && row.optString("name").startsWith("字体 ")) {
-                    row.put("name", name.take(40))
+                    row.put("name", name.take(40)).put("nameCustom", true)
                 }
+                if (!note.isNullOrBlank()) row.put("note", note.take(120))
                 persist(rows)
                 return row
             }
@@ -108,6 +121,7 @@ object TNTFontLibrary {
             .put("id", id)
             .put("fontId", fontId)
             .put("name", name?.takeIf { it.isNotBlank() }?.take(40) ?: "字体 $fontId")
+            .put("nameCustom", !name.isNullOrBlank())
             .put("note", note.orEmpty())
             .put("createdAt", System.currentTimeMillis())
         rows.put(entry)
@@ -151,7 +165,7 @@ object TNTFontLibrary {
                 val id = font.fontId ?: 0
                 if (id > 0) {
                     val sender = runCatching { record.sendNickName }.getOrNull().orEmpty()
-                    addFontId(id, if (sender.isNotBlank()) "来自 $sender" else null)
+                    addFontId(id, null, if (sender.isNotBlank()) "捕获自 $sender" else null)
                 }
             }
         }.onFailure { Logger.w("TNT font capture failed: " + it.javaClass.simpleName) }
@@ -265,14 +279,14 @@ object TNTFontLibrary {
         root.addView(TextView(context).apply {
             text = "发送字体：${if (activeSendFontId() > 0) "ID ${activeSendFontId()}" else "未启用"} · 本机字体：${if (isLocalDisplayOn()) "已开启" else "关闭"}"
             textSize = 12f
-            setTextColor(0xFF9CC4EA.toInt())
+            setTextColor(TNTColors.textSecondary)
             setPadding(0, 0, 0, 10)
         })
         if (rows.length() == 0) {
             root.addView(TextView(context).apply {
                 text = "字体库为空。开启「字体库与重定向」后，收到带字体的消息会自动收录；也可以手动添加字体 ID 或导入 TTF/OTF。"
                 textSize = 13f
-                setTextColor(0xFFD8E5F7.toInt())
+                setTextColor(TNTColors.textPrimary)
                 setPadding(0, 8, 0, 8)
             })
         }
@@ -282,22 +296,47 @@ object TNTFontLibrary {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
                 setPadding(6, 6, 6, 6)
-                background = TNTUi.rounded(context, 0x331E3A5F, 0x665FBCFF, 12)
+                background = TNTUi.rounded(context, TNTColors.cardBackground, TNTColors.cardStroke, 12)
             }
-            row.addView(ImageView(context).apply {
-                setImageBitmap(preview(entry))
-                scaleType = ImageView.ScaleType.FIT_XY
-            }, LinearLayout.LayoutParams(dp(context, 172), dp(context, 58)))
-            row.addView(TextView(context).apply {
-                text = entry.optString("name").ifBlank { "未命名字体" } +
-                    if (entry.optInt("fontId", 0) > 0) "\nID ${entry.optInt("fontId")}" else "\n本地 TTF/OTF"
-                textSize = 12f
-                setTextColor(0xFFEAF2FF.toInt())
-                setPadding(dp(context, 10), 0, 0, 0)
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val imageView = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                val cached = entry.optString("imagePath").takeIf { it.isNotBlank() }?.let { File(it) }
+                    ?.takeIf { it.isFile }?.let { runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() }
+                setImageBitmap(cached ?: preview(entry))
+                contentDescription = "字体预览图"
+            }
+            row.addView(imageView, LinearLayout.LayoutParams(dp(context, 132), dp(context, 72)))
+            val textBlock = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(context, 10), 0, dp(context, 4), 0)
+            }
+            val nameView = TextView(context).apply {
+                text = entry.optString("name").ifBlank { "未命名字体" }
+                textSize = 13f
+                setTextColor(TNTColors.textPrimary)
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                maxLines = 2
+            }
+            textBlock.addView(nameView)
+            textBlock.addView(TextView(context).apply {
+                text = if (entry.optInt("fontId", 0) > 0) "QQ 字体 ID  " + entry.optInt("fontId") else "本地 TTF / OTF"
+                textSize = 10.5f
+                setTextColor(TNTColors.textMuted)
+                setPadding(0, dp(context, 5), 0, 0)
+            })
+            textBlock.addView(TextView(context).apply {
+                text = if (entry.optString("imagePath").isNotBlank()) "官方预览已获取" else "正在尝试获取官方名称与图片…"
+                textSize = 9.5f
+                setTextColor(TNTColors.accent)
+                setPadding(0, dp(context, 3), 0, 0)
+            })
+            row.addView(textBlock, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             row.setOnClickListener { showDetail(context, entry) }
             root.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 .apply { bottomMargin = dp(context, 8) })
+            if (entry.optInt("fontId", 0) > 0) {
+                resolveFontDetailAsync(context, entry.optInt("fontId"), entry, imageView, nameView)
+            }
         }
         val scroll = ScrollView(context).apply { addView(root) }
         AlertDialog.Builder(context)
@@ -314,6 +353,8 @@ object TNTFontLibrary {
         val path = entry.optString("ttfPath")
         val actions = ArrayList<String>()
         if (fontId > 0) {
+            actions.add("获取官方字体名称与预览图")
+            actions.add("查看 QQ 官方字体详情")
             actions.add("把发送字体设为 ID $fontId")
             actions.add("关闭发送字体")
             actions.add("复制字体 ID")
@@ -327,6 +368,11 @@ object TNTFontLibrary {
             .setTitle(entry.optString("name").ifBlank { "字体详情" })
             .setItems(actions.toTypedArray()) { _, which ->
                 when (actions[which]) {
+                    "获取官方字体名称与预览图" -> {
+                        resolveFontDetailAsync(context, fontId, entry, null, null, force = true)
+                        Toast.makeText(context, "已开始获取字体名称与官方预览图", Toast.LENGTH_SHORT).show()
+                    }
+                    "查看 QQ 官方字体详情" -> openOfficialFontDetail(context, fontId)
                     "把发送字体设为 ID $fontId" -> {
                         setSendFontId(fontId)
                         Toast.makeText(context, "已选择发送字体 ID $fontId", Toast.LENGTH_SHORT).show()
@@ -353,6 +399,201 @@ object TNTFontLibrary {
             }
             .setNegativeButton("取消", null)
             .showTNTStarfield(context)
+    }
+
+    private fun officialFontUrl(fontId: Int): String =
+        "https://club.vip.qq.com/openKuikly/vas_gxh_dress_detail?app_id=5&item_id=$fontId"
+
+    private fun openOfficialFontDetail(context: Context, fontId: Int) {
+        val url = officialFontUrl(fontId)
+        val launched = runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .setPackage("com.tencent.mobileqq")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess || runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+        if (!launched) copy(context, url)
+    }
+
+    private fun resolveFontDetailAsync(
+        context: Context,
+        fontId: Int,
+        entry: JSONObject,
+        targetImage: ImageView?,
+        targetName: TextView?,
+        force: Boolean = false
+    ) {
+        if (fontId <= 0) return
+        val cachedPath = entry.optString("imagePath")
+        if (!force && cachedPath.isNotBlank() && File(cachedPath).isFile &&
+            entry.optString("fontDetailFetchedAt").isNotBlank()) return
+        fontResolver.execute {
+            val dom = readOfficialFontDetail(context, fontId) ?: return@execute
+            val validName = dom.first?.takeIf { !isRejectedFontName(it) }
+            val imageUrl = dom.second
+            val imagePath = imageUrl?.let { downloadFontPreview(fontId, it) }
+            val rows = read()
+            var updated = false
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                if (row.optInt("fontId", 0) != fontId) continue
+                if (!row.optBoolean("nameCustom", false) && !validName.isNullOrBlank()) {
+                    row.put("name", validName)
+                }
+                if (!imageUrl.isNullOrBlank()) row.put("imageUrl", imageUrl)
+                if (!imagePath.isNullOrBlank()) row.put("imagePath", imagePath)
+                row.put("officialUrl", officialFontUrl(fontId))
+                    .put("fontDetailFetchedAt", System.currentTimeMillis())
+                updated = true
+            }
+            if (updated) persist(rows)
+            val bitmap = imagePath?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }
+            targetImage?.post { if (targetImage.isAttachedToWindow && bitmap != null) targetImage.setImageBitmap(bitmap) }
+            targetName?.post {
+                if (targetName.isAttachedToWindow && !validName.isNullOrBlank() &&
+                    !entry.optBoolean("nameCustom", false)) targetName.text = validName
+            }
+        }
+    }
+
+    private fun readOfficialFontDetail(context: Context, fontId: Int): Pair<String?, String?>? {
+        val activity = (context as? Activity) ?: runCatching { ContextUtils.getCurrentActivity() }.getOrNull()
+            ?: return null
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val result = java.util.concurrent.atomic.AtomicReference<Pair<String?, String?>?>(null)
+        val webRef = java.util.concurrent.atomic.AtomicReference<WebView?>()
+        activity.runOnUiThread {
+            runCatching {
+                val web = WebView(activity)
+                webRef.set(web)
+                web.settings.javaScriptEnabled = true
+                web.settings.domStorageEnabled = true
+                web.settings.loadsImagesAutomatically = true
+                web.settings.userAgentString = web.settings.userAgentString + " QQ/9.3"
+                CookieManager.getInstance().setAcceptCookie(true)
+                web.webViewClient = object : WebViewClient() {
+                    private var attempts = 0
+                    private fun inspect(view: WebView) {
+                        val script = "(function(){try{" +
+                            "var b=document.body?document.body.innerText:'';" +
+                            "var m=document.querySelector('meta[property=\\\"og:title\\\"]');" +
+                            "var imgs=[].slice.call(document.images||[]).map(function(i){return {src:i.currentSrc||i.src||'',alt:i.alt||'',w:i.naturalWidth||i.width||0,h:i.naturalHeight||i.height||0}});" +
+                            "return JSON.stringify({title:document.title||'',og:m?m.content:'',body:b.slice(0,8000),images:imgs});" +
+                            "}catch(e){return ''}})()"
+                        view.evaluateJavascript(script) { raw ->
+                            val detail = parseFontDom(raw)
+                            if (detail?.first != null || detail?.second != null || attempts++ >= 6) {
+                                result.set(detail)
+                                latch.countDown()
+                            } else {
+                                view.postDelayed({ inspect(view) }, 900L)
+                            }
+                        }
+                    }
+                    override fun onPageFinished(view: WebView, url: String) {
+                        inspect(view)
+                    }
+                }
+                web.loadUrl(officialFontUrl(fontId))
+            }.onFailure { latch.countDown() }
+        }
+        runCatching { latch.await(12, java.util.concurrent.TimeUnit.SECONDS) }
+        activity.runOnUiThread {
+            runCatching {
+                webRef.get()?.stopLoading()
+                (webRef.get()?.parent as? ViewGroup)?.removeView(webRef.get())
+                webRef.get()?.destroy()
+            }
+        }
+        return result.get()
+    }
+
+    private fun parseFontDom(raw: String?): Pair<String?, String?>? {
+        if (raw.isNullOrBlank() || raw == "null") return null
+        val jsonText = runCatching {
+            org.json.JSONObject(org.json.JSONTokener(raw).nextValue().toString())
+        }.getOrNull() ?: return null
+        val title = jsonText.optString("title")
+        val og = jsonText.optString("og")
+        val body = jsonText.optString("body")
+        val lines = (listOf(title, og, body).joinToString("\\n"))
+            .replace("\\n", "\n")
+            .split('\n')
+            .map { it.replace(Regex("\\s+"), " ").trim(' ', '\t', '\r', ':', '：', '-', '·') }
+            .filter { it.isNotBlank() }
+        fun isName(value: String): Boolean =
+            value.length in 2..32 && !isRejectedFontName(value) &&
+                !value.contains("http", true) &&
+                (value.any { it.code > 0x4E00 } || value.any { it.isLetter() })
+        var name: String? = null
+        for (index in lines.indices) {
+            val line = lines[index]
+            if (line.contains("字体名称") || line.contains("装扮名称") || line.contains("商品名称") || line.contains("名称")) {
+                val inline = line.substringAfter("：", "").substringAfter(":", "").trim()
+                if (isName(inline)) { name = inline; break }
+                for (next in index + 1..minOf(index + 3, lines.lastIndex)) {
+                    if (isName(lines[next])) { name = lines[next]; break }
+                }
+                if (name != null) break
+            }
+        }
+        if (name == null) name = lines.firstOrNull { isName(it) }
+        var image: String? = null
+        val images = jsonText.optJSONArray("images")
+        if (images != null) {
+            val candidates = (0 until images.length()).mapNotNull { images.optJSONObject(it) }
+                .filter { it.optInt("w") >= 64 && it.optInt("h") >= 64 }
+                .sortedByDescending { it.optInt("w") * it.optInt("h") }
+            image = candidates.asSequence().map { it.optString("src") }
+                .firstOrNull { it.startsWith("https://") && !it.contains("avatar", true) && !it.contains("logo", true) }
+        }
+        return if (name != null || image != null) name to image else null
+    }
+
+    private fun isRejectedFontName(value: String): Boolean {
+        val compact = value.replace(Regex("\\s+"), "")
+        val blocked = listOf(
+            "找回密码", "忘记密码", "登录", "统一登录", "安全验证", "验证码",
+            "账号", "帐号", "立即开通", "开通会员", "我的装扮", "装扮商城",
+            "QQ轻松聊出趣", "手机统一登录", "腾讯视频", "返回", "确认", "取消", "客服", "帮助"
+        )
+        return compact.length < 2 || compact.length > 32 ||
+            blocked.any { compact.contains(it, true) } ||
+            compact.startsWith("http", true)
+    }
+
+    private fun downloadFontPreview(fontId: Int, imageUrl: String): String? {
+        if (!imageUrl.startsWith("https://")) return null
+        val connection = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 7000
+            readTimeout = 9000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 QQ/9.3 TNT")
+            CookieManager.getInstance().getCookie(imageUrl)?.takeIf { it.isNotBlank() }?.let { setRequestProperty("Cookie", it) }
+        }
+        return try {
+            val code = connection.responseCode
+            if (code !in 200..299 || !connection.contentType.orEmpty().startsWith("image/")) return null
+            val size = connection.contentLengthLong
+            if (size > 8L * 1024L * 1024L) return null
+            val bitmap = connection.inputStream.use { BitmapFactory.decodeStream(it) } ?: return null
+            val dir = localDataDir()?.let { File(it, "font_images") } ?: return null
+            if (!dir.exists() && !dir.mkdirs()) return null
+            val file = File(dir, "$fontId.png")
+            FileOutputStream(file).use { output ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+                output.flush()
+                output.fd.sync()
+            }
+            file.absolutePath
+        } catch (error: Throwable) {
+            Logger.w("TNT font preview download failed: " + error.javaClass.simpleName)
+            null
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun showAddFontIdDialog(context: Context) {

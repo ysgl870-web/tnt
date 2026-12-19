@@ -36,6 +36,7 @@ object TNTCloudPresence {
     private const val KEY_CONSENT = "tnt.cloud.consent"
     private const val KEY_DEVICE = "tnt.cloud.device_id"
     private const val KEY_CLIENT_TOKEN = "tnt.cloud.client_token"
+    private const val KEY_BOUND_ACCOUNT = "tnt.cloud.bound_account"
     private const val KEY_BIND_CODE = "tnt.cloud.bind_code"
     private const val KEY_SYNC_STATUS = "tnt.cloud.sync_status"
     private const val KEY_SYNC_TIME = "tnt.cloud.sync_time"
@@ -496,8 +497,22 @@ object TNTCloudPresence {
         if (!isEnabled()) throw IOException("请先在 TNT 云端设置中启用授权")
         if (account < 1000L) throw IOException("QQ 账号信息尚未就绪，请进入 QQ 主界面后重试")
         val server = configuredBaseUrl()
-        val deviceId = config.getStringOrDefault(KEY_DEVICE, "").ifBlank {
+        val localDeviceId = config.getStringOrDefault(KEY_DEVICE, "").ifBlank {
             UUID.randomUUID().toString().also { config.edit().putString(KEY_DEVICE, it).apply() }
+        }
+        // A cloud device identity belongs to one QQ account. Reusing the same raw device id
+        // after switching QQ accounts caused the server to reject the second account as
+        // "already bound to another account".
+        val deviceId = sha256("$localDeviceId|qq:$account")
+        val previousAccount = config.getStringOrDefault(KEY_BOUND_ACCOUNT, "").toLongOrNull()
+        val previousToken = config.getStringOrDefault(KEY_CLIENT_TOKEN, "")
+        if (previousToken.isNotBlank() && previousAccount != account) {
+            runCatching {
+                postJson("$server/api.php?action=unbind", previousToken, JSONObject().put("confirm", true))
+            }.onFailure {
+                android.util.Log.w("TNT-Cloud", "Old account token could not be revoked; switching to account-scoped device id", it)
+            }
+            config.edit().remove(KEY_CLIENT_TOKEN).remove(KEY_BIND_CODE).apply()
         }
         fun bind(): String {
             val payload = JSONObject()
@@ -511,6 +526,7 @@ object TNTCloudPresence {
             if (token.isBlank()) throw IOException("云端绑定接口未返回客户端令牌")
             config.edit()
                 .putString(KEY_CLIENT_TOKEN, token)
+                .putString(KEY_BOUND_ACCOUNT, account.toString())
                 .putString(KEY_BIND_CODE, response.optString("verification_code"))
                 .putString(KEY_SYNC_STATUS, if (response.optBoolean("approved", false)) "云端设备已绑定" else "等待云端验证")
                 .apply()
@@ -528,22 +544,27 @@ object TNTCloudPresence {
         if (cached.isNotBlank()) {
             try {
                 heartbeat(cached)
-                config.edit().putString(KEY_SYNC_STATUS, "已绑定并验证").remove(KEY_SYNC_ERROR).apply()
+                config.edit().putString(KEY_BOUND_ACCOUNT, account.toString())
+                    .putString(KEY_SYNC_STATUS, "已绑定并验证").remove(KEY_SYNC_ERROR).apply()
                 return cached
             } catch (error: Throwable) {
                 val reason = error.message.orEmpty()
                 val tokenInvalid = reason.contains("令牌") || reason.contains("绑定已失效") ||
-                    reason.contains("设备绑定无效") || reason.contains("HTTP 401") ||
-                    reason.contains("HTTP 403") || reason.contains("缺少客户端令牌")
+                    reason.contains("设备绑定无效") || reason.contains("其他账号") ||
+                    reason.contains("绑定到其他账号") || reason.contains("already bound", true) ||
+                    reason.contains("different account", true) || reason.contains("HTTP 401") ||
+                    reason.contains("HTTP 403") || reason.contains("HTTP 409") ||
+                    reason.contains("缺少客户端令牌")
                 if (!tokenInvalid) throw error
-                config.edit().remove(KEY_CLIENT_TOKEN).remove(KEY_BIND_CODE)
+                config.edit().remove(KEY_CLIENT_TOKEN).remove(KEY_BIND_CODE).remove(KEY_BOUND_ACCOUNT)
                     .putString(KEY_SYNC_STATUS, "旧令牌已失效，正在重新绑定")
                     .apply()
             }
         }
         val fresh = bind()
         heartbeat(fresh)
-        config.edit().putString(KEY_SYNC_STATUS, "已绑定并验证").remove(KEY_SYNC_ERROR).apply()
+        config.edit().putString(KEY_BOUND_ACCOUNT, account.toString())
+            .putString(KEY_SYNC_STATUS, "已绑定并验证").remove(KEY_SYNC_ERROR).apply()
         return fresh
     }
 
@@ -634,7 +655,7 @@ object TNTCloudPresence {
         }
         main.removeCallbacks(heartbeat)
         config.edit().putBoolean(KEY_CONSENT, false)
-            .remove(KEY_CLIENT_TOKEN).remove(KEY_BIND_CODE).apply()
+            .remove(KEY_CLIENT_TOKEN).remove(KEY_BIND_CODE).remove(KEY_BOUND_ACCOUNT).apply()
     }
 
     /** Manual, per-action bubble-library backup. This never runs automatically. */
@@ -699,7 +720,10 @@ object TNTCloudPresence {
                 } finally {
                     connection.disconnect()
                 }
-                val bubbles = result.optJSONObject("backup")?.optJSONArray("bubbles") ?: org.json.JSONArray()
+                val bubbles = result.optJSONObject("backup")?.optJSONArray("bubbles")
+                    ?: result.optJSONArray("bubbles")
+                    ?: result.optJSONObject("data")?.optJSONObject("backup")?.optJSONArray("bubbles")
+                    ?: org.json.JSONArray()
                 val payload = JSONObject().put("format", "TNT-BUBBLES").put("version", 1).put("bubbles", bubbles).toString()
                 main.post { callback(true, payload, "云端有 " + bubbles.length() + " 个气泡") }
             } catch (error: Throwable) {

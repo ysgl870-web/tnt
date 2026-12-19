@@ -39,6 +39,10 @@ class TNTAutoPokeEntry : BaseClickableFunctionHookItem() {
 }
 
 /** QQ NT PaiYiPaiHandler integration. QQ's own cooldown/anti-spam checks remain enabled. */
+internal data class TNTGroupMember(val uin: String, val nick: String, val card: String, val remark: String) {
+    val displayName: String get() = card.ifBlank { remark.ifBlank { nick.ifBlank { uin } } }
+}
+
 internal object TNTAutoPoke {
     private const val KEY_ENABLED = "tnt.auto_poke.enabled"
     private const val KEY_TARGETS = "tnt.auto_poke.targets"
@@ -49,16 +53,13 @@ internal object TNTAutoPoke {
 
     private val main = Handler(Looper.getMainLooper())
     private val lastGroupProbe = ConcurrentHashMap<String, Long>()
+    private val groupMemberCache = ConcurrentHashMap<String, List<TNTGroupMember>>()
     private val sendQueue = ArrayDeque<Pair<String, String>>()
     @Volatile private var hostLoader: ClassLoader? = null
     @Volatile private var installed = false
     @Volatile private var currentGroupUin = ""
     @Volatile private var runGeneration = 0
     private var nextSend: Runnable? = null
-
-    private data class Member(val uin: String, val nick: String, val card: String, val remark: String) {
-        val displayName: String get() = card.ifBlank { remark.ifBlank { nick.ifBlank { uin } } }
-    }
 
     @Synchronized
     fun install(classLoader: ClassLoader) {
@@ -78,8 +79,8 @@ internal object TNTAutoPoke {
                             ?: return
                         val session = findObjectByType(aio, "com.tencent.aio.data.AIOSession") ?: return
                         val contact = findObjectByType(session, "com.tencent.aio.data.AIOContact") ?: return
-                        val chatType = readField(contact, "d") as? Number
-                        val peerUid = readField(contact, "e") as? String
+                        val chatType = readMemberValue(contact, listOf("d", "chatType", "aioChatType")) as? Number
+                        val peerUid = readMemberValue(contact, listOf("e", "peerUid", "peerUidStr", "uid", "uin")) as? String
                         if (chatType?.toInt() != 2 || peerUid.isNullOrBlank()) {
                             leaveGroup()
                             return
@@ -140,6 +141,22 @@ internal object TNTAutoPoke {
         return null
     }
 
+    private fun readMemberValue(owner: Any, names: List<String>): Any? {
+        for (name in names) {
+            val method = owner.javaClass.methods.firstOrNull {
+                it.parameterTypes.isEmpty() &&
+                    (it.name == name || it.name == "get" + name.replaceFirstChar { c -> c.uppercase() })
+            }
+            if (method != null) {
+                val value = runCatching { method.invoke(owner) }.getOrNull()
+                if (value != null) return value
+            }
+            val value = readField(owner, name)
+            if (value != null) return value
+        }
+        return null
+    }
+
     private fun resolveUidToUin(value: String, loader: ClassLoader): String {
         if (!value.startsWith("u_")) return value
         return runCatching {
@@ -153,6 +170,26 @@ internal object TNTAutoPoke {
         }.getOrDefault("")
     }
 
+    internal fun currentGroup(): String = currentGroupUin
+
+    internal fun fetchCurrentGroupMembers(callback: (List<TNTGroupMember>) -> Unit) {
+        val group = currentGroupUin
+        val loader = hostLoader
+        if (group.isBlank() || loader == null) {
+            main.post { callback(emptyList()) }
+            return
+        }
+        val cached = groupMemberCache[group]
+        if (!cached.isNullOrEmpty()) {
+            main.post { callback(cached) }
+            return
+        }
+        loadGroupMembers(group, loader) { members ->
+            if (members.isNotEmpty()) groupMemberCache[group] = members
+            callback(members)
+        }
+    }
+
     private fun leaveGroup() {
         currentGroupUin = ""
         runGeneration++
@@ -164,21 +201,31 @@ internal object TNTAutoPoke {
     private fun onGroupEntered(group: String, loader: ClassLoader) {
         currentGroupUin = group
         if (!isEnabled()) return
-        val targets = configuredTargets()
-        if (targets.isEmpty()) return
         val now = System.currentTimeMillis()
         val last = lastGroupProbe[group] ?: 0L
         if (now - last < 12_000L) return
         lastGroupProbe[group] = now
-        loadGroupMembers(group, loader) { members ->
-            if (currentGroupUin != group || !isEnabled()) return@loadGroupMembers
-            val present = members.map { it.uin }.toSet()
-            val matched = targets.filter { it in present }
-            if (matched.isNotEmpty()) enqueuePokes(group, matched)
+
+        fun fetch(retry: Boolean) {
+            loadGroupMembers(group, loader) { members ->
+                if (currentGroupUin != group || !isEnabled()) return@loadGroupMembers
+                if (members.isNotEmpty()) {
+                    groupMemberCache[group] = members
+                    val present = members.map { it.uin }.toSet()
+                    val matched = configuredTargets().filter { it in present }
+                    if (matched.isNotEmpty()) enqueuePokes(group, matched)
+                } else if (retry) {
+                    // QQ can report the AIO group before its member list is ready.
+                    main.postDelayed({
+                        if (currentGroupUin == group && isEnabled()) fetch(false)
+                    }, 2200L)
+                }
+            }
         }
+        fetch(true)
     }
 
-    private fun loadGroupMembers(group: String, loader: ClassLoader, callback: (List<Member>) -> Unit) {
+    private fun loadGroupMembers(group: String, loader: ClassLoader, callback: (List<TNTGroupMember>) -> Unit) {
         Thread({
             try {
                 val app = AppRuntimeHelper.getAppRuntime() ?: throw IllegalStateException("QQ Runtime 尚未就绪")
@@ -197,46 +244,125 @@ internal object TNTAutoPoke {
                 }?.invoke(groupWrapper) ?: groupWrapper
 
                 val callbackType = loader.loadClass("com.tencent.qqnt.kernel.nativeinterface.IGroupMemberListCallback")
-                val members = ConcurrentHashMap<String, Member>()
-                val proxy = Proxy.newProxyInstance(loader, arrayOf(callbackType)) { _, method, args ->
-                    if (method.name == "onResult" && args != null && args.size >= 3) {
-                        val result = args[2]
-                        if (result != null) {
-                            val infos = result.javaClass.methods.firstOrNull {
-                                it.name == "getInfos" && it.parameterTypes.isEmpty()
-                            }?.invoke(result) as? Map<*, *>
-                            infos?.values?.forEach { info ->
-                                if (info != null) {
-                                    val uin = callGetter(info, "getUin")?.toString().orEmpty()
-                                    if (uin.matches(Regex("[0-9]{5,12}"))) {
-                                        members[uin] = Member(
-                                            uin,
-                                            callGetter(info, "getNick")?.toString().orEmpty(),
-                                            callGetter(info, "getCardName")?.toString().orEmpty(),
-                                            callGetter(info, "getRemark")?.toString().orEmpty()
-                                        )
+                val members = ConcurrentHashMap<String, TNTGroupMember>()
+                val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+                val deliveryLock = Any()
+                var deliveryTask: Runnable? = null
+
+                fun stringValue(owner: Any, names: List<String>): String {
+                    for (name in names) {
+                        val value = runCatching {
+                            owner.javaClass.methods.firstOrNull {
+                                it.parameterTypes.isEmpty() && (it.name == name || it.name == "get" + name.replaceFirstChar { c -> c.uppercase() })
+                            }?.invoke(owner)
+                        }.getOrNull()?.toString().orEmpty()
+                        if (value.isNotBlank()) return value
+                        val field = runCatching {
+                            generateSequence(owner.javaClass as Class<*>?) { it.superclass }
+                                .mapNotNull { type -> runCatching { type.getDeclaredField(name).apply { isAccessible = true } }.getOrNull() }
+                                .firstOrNull()?.get(owner)?.toString()
+                        }.getOrNull().orEmpty()
+                        if (field.isNotBlank()) return field
+                    }
+                    return ""
+                }
+
+                fun addMember(key: String?, info: Any?) {
+                    if (info == null) return
+                    val rawUin = stringValue(info, listOf("uin", "Uin", "memberUin", "member_uin", "uid", "Uid"))
+                        .ifBlank { key.orEmpty() }
+                    val uin = if (rawUin.startsWith("u_")) resolveUidToUin(rawUin, loader) else rawUin
+                    if (!uin.matches(Regex("[0-9]{5,12}"))) return
+                    val nick = stringValue(info, listOf("nick", "nickName", "nickname", "name"))
+                    val card = stringValue(info, listOf("cardName", "card", "groupCard", "groupName"))
+                    val remark = stringValue(info, listOf("remark", "friendRemark"))
+                    members[uin] = TNTGroupMember(uin, nick, card, remark)
+                }
+
+                fun consume(value: Any?, depth: Int = 0) {
+                    if (value == null || depth > 3) return
+                    when (value) {
+                        is Map<*, *> -> value.forEach { (key, item) ->
+                            if (item != null && item !is String && item !is Number && item !is Boolean) addMember(key?.toString(), item)
+                        }
+                        is Iterable<*> -> value.forEach { consume(it, depth + 1) }
+                        is Array<*> -> value.forEach { consume(it, depth + 1) }
+                        else -> {
+                            val getters = listOf("getInfos", "getMemberList", "getList", "getGroupMemberList", "getMembers")
+                            for (getter in getters) {
+                                val child = callGetter(value, getter)
+                                if (child != null && child !== value) {
+                                    consume(child, depth + 1)
+                                    break
+                                }
+                            }
+                            addMember(null, value)
+                        }
+                    }
+                }
+
+                fun deliver(force: Boolean) {
+                    synchronized(deliveryLock) {
+                        deliveryTask?.let(main::removeCallbacks)
+                        deliveryTask = null
+                        if (delivered.get()) return
+                        val rows = members.values.sortedBy { it.displayName.lowercase(Locale.ROOT) }
+                        if (force || rows.isNotEmpty()) {
+                            delivered.set(true)
+                            main.post { callback(rows) }
+                        }
+                    }
+                }
+
+                val proxy = Proxy.newProxyInstance(loader, arrayOf(callbackType)) { proxyObject, method, args ->
+                    when (method.name) {
+                        "toString" -> "TNTGroupMemberListCallback"
+                        "hashCode" -> System.identityHashCode(proxyObject)
+                        "equals" -> proxyObject === args?.firstOrNull()
+                        "onResult" -> {
+                            if (args != null) {
+                                args.forEach { arg ->
+                                    if (arg !is Boolean && arg !is Number && arg !is String) consume(arg)
+                                }
+                                val finished = args.filterIsInstance<Boolean>().lastOrNull()
+                                    ?: args.filterNotNull().firstNotNullOfOrNull { result ->
+                                        callGetter(result, "getFinish") as? Boolean
+                                    }
+                                if (finished == true) {
+                                    deliver(true)
+                                } else {
+                                    synchronized(deliveryLock) {
+                                        deliveryTask?.let(main::removeCallbacks)
+                                        val task = Runnable { deliver(true) }
+                                        deliveryTask = task
+                                        main.postDelayed(task, 900L)
                                     }
                                 }
                             }
-                            val finished = (callGetter(result, "getFinish") as? Boolean)
-                                ?: (readField(result, "finish") as? Boolean) ?: true
-                            if (finished) {
-                                val rows = members.values.sortedBy { it.displayName.lowercase(Locale.ROOT) }
-                                main.post { callback(rows) }
-                            }
+                            null
+                        }
+                        else -> when (method.returnType) {
+                            java.lang.Boolean.TYPE -> false
+                            java.lang.Integer.TYPE -> 0
+                            java.lang.Long.TYPE -> 0L
+                            else -> null
                         }
                     }
-                    null
                 }
-                val getAll = groupService.javaClass.methods.first {
-                    it.name == "getAllMemberList" && it.parameterTypes.size == 3
-                }
+                val getAll = groupService.javaClass.methods.firstOrNull {
+                    it.name == "getAllMemberList" && it.parameterTypes.size == 3 &&
+                        (it.parameterTypes[0] == java.lang.Long.TYPE || it.parameterTypes[0] == java.lang.Long::class.java) &&
+                        (it.parameterTypes[1] == java.lang.Boolean.TYPE || it.parameterTypes[1] == java.lang.Boolean::class.java) &&
+                        it.parameterTypes[2].isAssignableFrom(callbackType)
+                } ?: throw IllegalStateException("当前 QQ 未找到兼容的 getAllMemberList 接口")
                 getAll.invoke(groupService, group.toLong(), true, proxy)
+                main.postDelayed({ deliver(true) }, 8000L)
             } catch (error: Throwable) {
                 android.util.Log.w("TNT-AutoPoke", "Unable to load group members", error)
                 main.post {
                     val ctx = ContextUtils.getCurrentActivity() ?: HostInfo.getApplication()
                     Toast.makeText(ctx, "读取群成员失败：" + (error.message ?: error.javaClass.simpleName), Toast.LENGTH_LONG).show()
+                    callback(emptyList())
                 }
             }
         }, "TNT-AutoPoke-Members").start()
@@ -295,7 +421,7 @@ internal object TNTAutoPoke {
             val ctx = ContextUtils.getCurrentActivity() ?: HostInfo.getApplication()
             Toast.makeText(ctx, "已对群友 " + target + " 拍一拍（" + (already + 1) + "/" + personMax + "）", Toast.LENGTH_SHORT).show()
         } catch (error: Throwable) {
-            android.util.Log.w("TNT-AutoPoke", "PaiYiPaiHandler.S2 call failed", error)
+            android.util.Log.w("TNT-AutoPoke", "PaiYiPaiHandler send call failed", error)
             val ctx = ContextUtils.getCurrentActivity() ?: HostInfo.getApplication()
             Toast.makeText(ctx, "拍一拍发送失败：" + (error.message ?: error.javaClass.simpleName), Toast.LENGTH_LONG).show()
         }
@@ -311,17 +437,34 @@ internal object TNTAutoPoke {
         val loader = hostLoader ?: throw IllegalStateException("QQ ClassLoader 未准备")
         val app = AppRuntimeHelper.getQQAppInterface() ?: throw IllegalStateException("QQ AppInterface 不可用")
         val handlerClass = loader.loadClass("com.tencent.mobileqq.paiyipai.PaiYiPaiHandler")
-        val getter = app.javaClass.methods.first {
+        val getter = app.javaClass.methods.firstOrNull {
             it.name == "getBusinessHandler" && it.parameterTypes.contentEquals(arrayOf(String::class.java))
-        }
+        } ?: throw IllegalStateException("QQ AppInterface 缺少 getBusinessHandler")
         val handler = getter.invoke(app, handlerClass.name) ?: throw IllegalStateException("PaiYiPaiHandler 不可用")
-        val send = handlerClass.methods.first {
-            it.name == "S2" && it.parameterTypes.contentEquals(
-                arrayOf(String::class.java, String::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-            )
+        val signature = arrayOf(
+            String::class.java, String::class.java,
+            Int::class.javaPrimitiveType, Int::class.javaPrimitiveType
+        )
+        val all = (handlerClass.declaredMethods.asSequence() + handlerClass.methods.asSequence())
+            .filter { it.parameterTypes.contentEquals(signature) }
+            .distinctBy { it.name + it.parameterTypes.joinToString { type -> type.name } }
+            .toList()
+        if (all.isEmpty()) throw IllegalStateException("当前 QQ 的拍一拍发送方法签名不匹配")
+        val knownNames = listOf("S2", "r4", "H2", "p4", "P2")
+        val candidates = all.sortedWith(compareBy< java.lang.reflect.Method >(
+            { knownNames.indexOf(it.name).let { rank -> if (rank < 0) Int.MAX_VALUE else rank } },
+            { it.name.length }
+        ))
+        val selected = when {
+            candidates.size == 1 -> candidates.first()
+            candidates.first().name in knownNames -> candidates.first()
+            else -> throw IllegalStateException("检测到多个候选发送方法，无法安全确定：" + candidates.joinToString { it.name })
         }
-        send.isAccessible = true
-        send.invoke(handler, target, group, 2, 0)
+        selected.isAccessible = true
+        val result = selected.invoke(handler, target, group, 2, 0)
+        if (result is Boolean && !result) {
+            throw IllegalStateException("QQ 拍一拍接口拒绝了此次请求")
+        }
     }
 
     fun showSettings(context: Context) {
@@ -370,8 +513,8 @@ internal object TNTAutoPoke {
                 val personMax = person.text?.toString()?.toIntOrNull()
                 val dailyMax = daily.text?.toString()?.toIntOrNull()
                 val seconds = interval.text?.toString()?.toIntOrNull()
-                if (selected.isEmpty() || personMax == null || dailyMax == null || seconds == null) {
-                    Toast.makeText(context, "请填写有效 QQ 号及数字次数配置", Toast.LENGTH_LONG).show()
+                if ((enabled.isChecked && selected.isEmpty()) || personMax == null || dailyMax == null || seconds == null) {
+                    Toast.makeText(context, "开启自动拍一拍时至少填写一个有效 QQ 号，并填写次数与间隔", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
                 cfg.edit()

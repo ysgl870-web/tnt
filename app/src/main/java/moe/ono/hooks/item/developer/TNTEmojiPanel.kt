@@ -11,9 +11,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import moe.ono.config.ConfigManager
 import moe.ono.hooks._base.BaseClickableFunctionHookItem
 import moe.ono.hooks._core.annotation.HookItem
 import org.json.JSONArray
@@ -40,6 +43,13 @@ class TNTEmojiPanelEntry : BaseClickableFunctionHookItem() {
 
 object TNTEmojiPanel {
     private const val ASSET = "face_config.json"
+    private const val KEY_FACE_SIZE = "tnt.emoji.face_type"
+    private const val FACE_SMALL = 1
+    private const val FACE_LARGE = 4
+
+    private fun selectedFaceType(): Int = runCatching {
+        ConfigManager.getDefaultConfig().getIntOrDefault(KEY_FACE_SIZE, FACE_SMALL)
+    }.getOrDefault(FACE_SMALL).let { if (it == FACE_LARGE) FACE_LARGE else FACE_SMALL }
 
     private data class Emoji(
         val localId: Int,
@@ -123,10 +133,42 @@ object TNTEmojiPanel {
             setPadding(14, 8, 14, 8)
         }
         root.addView(TextView(context).apply {
-            text = "共 ${list.size} 个系统表情 · 点一下直接发送，长按复制 ID。"
+            text = "发送规格"
+            textSize = 12f
+            setTextColor(TNTColors.textPrimary)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(4, dp(context, 4), 4, dp(context, 2))
+        })
+        val faceSize = RadioGroup(context).apply {
+            orientation = RadioGroup.HORIZONTAL
+            setPadding(dp(context, 4), dp(context, 2), dp(context, 4), dp(context, 6))
+            val small = RadioButton(context).apply {
+                id = FACE_SMALL
+                text = "小型表情"
+                textSize = 13f
+                setTextColor(TNTColors.textPrimary)
+            }
+            val large = RadioButton(context).apply {
+                id = FACE_LARGE
+                text = "大型表情"
+                textSize = 13f
+                setTextColor(TNTColors.textPrimary)
+            }
+            addView(small, RadioGroup.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(large, RadioGroup.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            check(selectedFaceType())
+            setOnCheckedChangeListener { _, checkedId ->
+                ConfigManager.getDefaultConfig().edit()
+                    .putInt(KEY_FACE_SIZE, if (checkedId == FACE_LARGE) FACE_LARGE else FACE_SMALL)
+                    .apply()
+            }
+        }
+        root.addView(faceSize)
+        root.addView(TextView(context).apply {
+            text = "共 ${list.size} 个系统表情 · 点一下按所选规格发送，长按复制 ID。大型表情使用 QQ 的扩展表情类型，是否支持取决于当前 QQ 版本。"
             textSize = 11.5f
             setTextColor(TNTColors.textSecondary)
-            setPadding(4, 0, 4, 2)
+            setPadding(4, 0, 4, dp(context, 8))
         })
         val peer = TNTSendHelper.currentPeer()
         root.addView(TextView(context).apply {
@@ -268,7 +310,16 @@ object TNTEmojiPanel {
 
     /** Builds the face element with QQ's own factory and submits it through the kernel. */
     private fun send(context: Context, emoji: Emoji): Boolean =
-        TNTSendHelper.sendFace(1, emoji.serverId, emoji.localId, "/" + emoji.name.ifBlank { "表情" }, context)
+        TNTSendHelper.sendFace(
+            selectedFaceType(),
+            emoji.serverId,
+            emoji.localId,
+            "/" + emoji.name.ifBlank { "表情" },
+            context
+        )
+
+    private fun dp(context: Context, value: Int): Int =
+        (value * context.resources.displayMetrics.density + 0.5f).toInt()
 
     private fun copy(context: Context, label: String, value: String) {
         runCatching {

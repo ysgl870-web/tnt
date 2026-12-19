@@ -1652,7 +1652,7 @@ private class InspectorOverlay private constructor(
             val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             items.forEachIndexed { index, item ->
                 val button = toolButton(item.first, item.second, colors)
-                row.addView(button, LinearLayout.LayoutParams(0, dp(activity, 52), 1f).apply {
+                row.addView(button, LinearLayout.LayoutParams(0, dp(activity, 58), 1f).apply {
                     if (index > 0) marginStart = dp(activity, 6)
                 })
                 button.alpha = 0f; button.translationY = dp(activity, 7).toFloat()
@@ -1688,6 +1688,10 @@ private class InspectorOverlay private constructor(
         
         addSection("AUTO POKE  /  自动拍一拍", "按当前群成员匹配目标，限制次数与发送间隔")
         addRow("☝  自动拍一拍配置" to { TNTAutoPoke.showSettings(activity) }, colors = intArrayOf(TNTColors.accent, TNTColors.ink))
+
+        addSection("MARKED USERS  /  标记功能", "获取群友 QQ 号和名称；标记消息中的头像与正文")
+        addRow("✦  标记用户 / 获取群友信息" to { TNTMarkedUsers.showSettings(activity) },
+            colors = intArrayOf(TNTColors.accentWarm, TNTColors.ink))
 
         addSection("TRANSLATION & BUBBLES  /  翻译与气泡", "本地 AI 识别翻译 · 重定向气泡收藏")
         addRow("文/A  自动翻译设置" to { TNTAutoTranslate.showSettings(activity) },
@@ -1912,27 +1916,29 @@ private class InspectorOverlay private constructor(
 
     private fun toolButton(label: String, action: () -> Unit, colors: IntArray = intArrayOf(TNTColors.accent, TNTColors.ink)) = TextView(activity).apply {
         text = label
-        textSize = 10.5f
+        textSize = 12f
         gravity = Gravity.CENTER
-        maxLines = 2
+        maxLines = 3
         ellipsize = android.text.TextUtils.TruncateAt.END
-        includeFontPadding = false
+        includeFontPadding = true
         setHorizontallyScrolling(false)
-        setLineSpacing(dp(activity, 2).toFloat(), 1f)
+        setLineSpacing(dp(activity, 3).toFloat(), 1f)
         breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
         setTextColor(TNTColors.ink)
+        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
         val shape = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(TNTColors.paperBright, TNTColors.paperRaised)
         ).apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(activity, 13).toFloat()
-            setStroke(dp(activity, 1), TNTColors.paperLine)
+            setStroke(dp(activity, 1), 0x88A59A83.toInt())
         }
         background = android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x33F54510), shape, null
         )
-        setPadding(dp(activity, 5), dp(activity, 5), dp(activity, 5), dp(activity, 5))
+        setPadding(dp(activity, 7), dp(activity, 6), dp(activity, 7), dp(activity, 6))
+        minHeight = dp(activity, 54)
         isClickable = true; isFocusable = true; elevation = dp(activity, 3).toFloat()
         setOnClickListener {
             animate().cancel()

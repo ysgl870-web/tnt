@@ -702,11 +702,20 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     }
 
     private fun isGenericBubbleName(name: String): Boolean {
-        val value = name.trim()
-        return value.length < 2 || value.contains("手机统一登录") ||
-            value.contains("登录") || value.contains("安全验证") ||
-            value.contains("SVIP", true) || value.equals("QQ", true) ||
-            value.contains("网页无法打开") || value.contains("轻松聊出趣")
+        val value = name.trim().replace(Regex("\\s+"), "")
+        if (value.length < 2 || value.length > 32) return true
+        // Never treat account recovery, authentication or mall navigation copy as a product name.
+        val blocked = listOf(
+            "找回密码", "忘记密码", "重置密码", "修改密码", "请输入密码", "密码",
+            "手机统一登录", "统一登录", "立即登录", "登录", "安全验证", "验证码",
+            "账号", "帐号", "账号申诉", "安全中心", "忘记账号", "账号密码",
+            "立即开通", "开通会员", "SVIP", "VIP", "网页无法打开", "轻松聊出趣",
+            "我的装扮", "装扮商城", "全部装扮", "返回", "取消", "确认", "客服", "帮助",
+            "QQ", "腾讯视频", "腾讯充值"
+        )
+        return blocked.any { value.contains(it, ignoreCase = true) } ||
+            value.startsWith("http", true) || value.startsWith("https", true) ||
+            value.contains("com.tencent", true)
     }
 
     private fun showDetail(context: Context, row: JSONObject) {
@@ -866,7 +875,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                     nameTarget.post { if (nameTarget.isAttachedToWindow) nameTarget.text = fallbackName }
                 }
                 val fetchedName = fetchBubbleName(id)
-                if (!fetchedName.isNullOrBlank()) {
+                if (!fetchedName.isNullOrBlank() && !isGenericBubbleName(fetchedName)) {
                     row.put("name", fetchedName)
                     persistMetadata(row)
                     nameTarget.post { if (nameTarget.isAttachedToWindow) nameTarget.text = fetchedName }
@@ -953,9 +962,6 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             pattern.findAll(text.take(300_000)).forEach { match ->
                 val value = match.groupValues[1].trim()
                 if (value.length in 2..24 &&
-                    !value.contains("http", true) &&
-                    !value.contains("QQ轻松聊出趣") &&
-                    !value.contains("手机统一登录") &&
                     !isGenericBubbleName(value) &&
                     value.any { it.code > 0x4E00 }
                 ) return value
@@ -1082,7 +1088,8 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 !value.contains("取消") &&
                 !value.contains("返回") &&
                 !value.contains("客服") &&
-                !value.contains("我的装扮")
+                !value.contains("我的装扮") &&
+                !isGenericBubbleName(value)
         // Prefer values explicitly paired with a product-name label in the rendered Kuikly page.
         for (index in lines.indices) {
             val line = lines[index]
