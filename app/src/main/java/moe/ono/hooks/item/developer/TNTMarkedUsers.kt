@@ -242,9 +242,14 @@ internal object TNTMarkedUsers {
             .setTitle("TNT · 标记用户")
             .setView(ScrollView(context).apply { addView(panel) })
             .setPositiveButton("保存设置") { _, _ ->
-                cfg.edit().putBoolean(KEY_ENABLED, enabledBox.isChecked).commit()
+                val enabledNow = enabledBox.isChecked
+                cfg.edit().putBoolean(KEY_ENABLED, enabledNow).commit()
                 refreshRenderedRows()
-                Toast.makeText(context, if (enabled) "标记功能已开启" else "标记功能已关闭", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    if (enabledNow) "标记功能已开启" else "标记功能已关闭",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
             .setNegativeButton("关闭", null)
             .showTNTStarfield(context)
