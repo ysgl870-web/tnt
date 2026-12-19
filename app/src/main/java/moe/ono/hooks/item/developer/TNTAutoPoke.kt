@@ -190,8 +190,8 @@ internal object TNTAutoPoke {
         }
     }
 
-    private fun leaveGroup() {
-        currentGroupUin = ""
+    private fun leaveGroup(clearCurrentGroup: Boolean = true) {
+        if (clearCurrentGroup) currentGroupUin = ""
         runGeneration++
         nextSend?.let(main::removeCallbacks)
         nextSend = null
@@ -528,7 +528,8 @@ internal object TNTAutoPoke {
                 if (enabled.isChecked && currentGroupUin.isNotBlank()) {
                     hostLoader?.let { onGroupEntered(currentGroupUin, it) }
                 } else if (!enabled.isChecked) {
-                    leaveGroup()
+                    // Stop the auto-poke queue but keep the current group context for Marked Users.
+                    leaveGroup(clearCurrentGroup = false)
                 }
             }
             .setNegativeButton("关闭", null)

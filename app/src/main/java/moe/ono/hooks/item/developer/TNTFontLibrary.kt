@@ -427,8 +427,9 @@ object TNTFontLibrary {
     ) {
         if (fontId <= 0) return
         val cachedPath = entry.optString("imagePath")
-        if (!force && cachedPath.isNotBlank() && File(cachedPath).isFile &&
-            entry.optString("fontDetailFetchedAt").isNotBlank()) return
+        val fetchedAt = entry.optLong("fontDetailFetchedAt", 0L)
+        if (!force && fetchedAt > 0L &&
+            (cachedPath.isBlank() || File(cachedPath).isFile)) return
         fontResolver.execute {
             val dom = readOfficialFontDetail(context, fontId) ?: return@execute
             val validName = dom.first?.takeIf { !isRejectedFontName(it) }
@@ -450,10 +451,16 @@ object TNTFontLibrary {
             }
             if (updated) persist(rows)
             val bitmap = imagePath?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }
-            targetImage?.post { if (targetImage.isAttachedToWindow && bitmap != null) targetImage.setImageBitmap(bitmap) }
-            targetName?.post {
-                if (targetName.isAttachedToWindow && !validName.isNullOrBlank() &&
-                    !entry.optBoolean("nameCustom", false)) targetName.text = validName
+            targetImage?.let { image ->
+                image.post {
+                    if (image.isAttachedToWindow && bitmap != null) image.setImageBitmap(bitmap)
+                }
+            }
+            targetName?.let { nameView ->
+                nameView.post {
+                    if (nameView.isAttachedToWindow && !validName.isNullOrBlank() &&
+                        !entry.optBoolean("nameCustom", false)) nameView.text = validName
+                }
             }
         }
     }

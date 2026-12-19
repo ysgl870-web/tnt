@@ -52,8 +52,8 @@ internal object TNTMarkedUsers {
 
     private val originals = WeakHashMap<TextView, Int>()
     private val badges = WeakHashMap<View, MarkBadgeDrawable>()
+    private val renderedRows = WeakHashMap<View, MsgRecord>()
     private val installedFor = WeakHashMap<ClassLoader, Boolean>()
-    @Volatile private var enabled = false
 
     @Synchronized
     fun install(loader: ClassLoader) {
@@ -128,6 +128,7 @@ internal object TNTMarkedUsers {
             array.put(JSONObject().put("uin", member.uin).put("name", member.name.take(80)))
         }
         ConfigManager.getDefaultConfig().edit().putString(KEY_MEMBERS, array.toString()).commit()
+        refreshRenderedRows()
     }
 
     private fun isEnabled(): Boolean = runCatching {
@@ -242,7 +243,7 @@ internal object TNTMarkedUsers {
             .setView(ScrollView(context).apply { addView(panel) })
             .setPositiveButton("保存设置") { _, _ ->
                 cfg.edit().putBoolean(KEY_ENABLED, enabledBox.isChecked).commit()
-                enabled = enabledBox.isChecked
+                refreshRenderedRows()
                 Toast.makeText(context, if (enabled) "标记功能已开启" else "标记功能已关闭", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("关闭", null)
@@ -250,6 +251,7 @@ internal object TNTMarkedUsers {
     }
 
     private fun applyToMessageRow(row: View, record: MsgRecord) {
+        synchronized(renderedRows) { renderedRows[row] = record }
         // Restore previous colors first because QQ recycles view holders for different senders.
         restoreTextColors(row)
         val sender = runCatching { record.senderUin.toString() }.getOrDefault("")
@@ -277,7 +279,7 @@ internal object TNTMarkedUsers {
         walk(root) { view ->
             if (view !is TextView) return@walk
             val value = view.text?.toString()?.trim().orEmpty()
-            if (value.length < 2 || value.length > 800) return@walk
+            if (value.isBlank() || value.length > 800) return@walk
             if (value.matches(Regex("[0-9:：./ -]{2,24}"))) return@walk
             candidates.add(view)
         }
@@ -285,15 +287,30 @@ internal object TNTMarkedUsers {
             val idName = runCatching {
                 if (view.id == View.NO_ID) "" else view.resources.getResourceEntryName(view.id)
             }.getOrDefault("").lowercase()
-            when {
-                idName.contains("content") || idName.contains("message") || idName.contains("text") -> 3
-                else -> 1
+            val idScore = when {
+                idName.contains("content") || idName.contains("message") || idName.contains("msg_text") -> 1000
+                idName.contains("text") || idName.contains("body") -> 600
+                idName.contains("name") || idName.contains("nick") || idName.contains("time") -> -500
+                else -> 0
             }
+            idScore + (view.width * view.height / 100).coerceAtMost(500) +
+                view.text?.length.orZero().coerceAtMost(100)
         }
-        // Keep the content emphasis scoped to the message body, not the sender name/time labels.
-        prioritized.take(3).forEach { view ->
+        // Prefer the actual message body; do not color the sender's nickname or timestamp.
+        prioritized.take(1).forEach { view ->
             synchronized(originals) { originals[view] = view.currentTextColor }
             view.setTextColor(TNTColors.accentWarm)
+        }
+    }
+
+    private fun Int?.orZero(): Int = this ?: 0
+
+    private fun refreshRenderedRows() {
+        val snapshot = synchronized(renderedRows) {
+            renderedRows.entries.map { it.key to it.value }
+        }
+        snapshot.forEach { (row, record) ->
+            row.post { applyToMessageRow(row, record) }
         }
     }
 
@@ -345,9 +362,13 @@ internal object TNTMarkedUsers {
             val idName = runCatching {
                 if (view.id == View.NO_ID) "" else view.resources.getResourceEntryName(view.id)
             }.getOrDefault("").lowercase()
+            val className = view.javaClass.simpleName.lowercase()
+            val description = view.contentDescription?.toString().orEmpty()
             val nameHit = idName.contains("avatar") || idName.contains("head") ||
                 idName.contains("portrait") || idName.contains("profile") ||
-                idName.contains("aio_user_icon") || idName.contains("user_icon")
+                idName.contains("aio_user_icon") || idName.contains("user_icon") ||
+                className.contains("avatar") || className.contains("headicon") ||
+                description.contains("头像")
             val sizeScore = (kotlin.math.abs(widthDp - 40f) + kotlin.math.abs(heightDp - 40f)).toInt()
             if (nameHit) preferred.add(sizeScore to view)
             else {
@@ -356,8 +377,10 @@ internal object TNTMarkedUsers {
                 val rootXY = IntArray(2)
                 root.getLocationOnScreen(rootXY)
                 val x = xy[0] - rootXY[0]
-                // Avatars sit near an outer message edge. Large square content images are excluded by size.
-                if (x < root.width * .28f || x + view.width > root.width * .72f) {
+                val clickableAvatar = view.isClickable || view.hasOnClickListeners() ||
+                    description.contains("头像") || className.contains("avatar") || className.contains("head")
+                // Only use fallback when it behaves like an avatar; never choose an arbitrary emoji image.
+                if (clickableAvatar && (x < root.width * .28f || x + view.width > root.width * .72f)) {
                     fallback.add((sizeScore + 20) to view)
                 }
             }
@@ -412,7 +435,12 @@ internal object TNTMarkedUsers {
             val badgeHeight = 17f * density
             val centerX = rect.centerX()
             val left = (centerX - badgeWidth / 2f).coerceAtLeast(0f)
-            val top = rect.bottom + 2f * density
+            val below = rect.bottom + 2f * density
+            val top = if (below + badgeHeight + 2f * density <= bounds.height().toFloat()) {
+                below
+            } else {
+                (rect.top - badgeHeight - 2f * density).coerceAtLeast(0f)
+            }
             val badge = RectF(left, top, left + badgeWidth, top + badgeHeight)
             canvas.drawRoundRect(badge, 7f * density, 7f * density, fillPaint)
             canvas.drawText(label, badge.left + 6f * density, badge.top + 11.8f * density, textPaint)
