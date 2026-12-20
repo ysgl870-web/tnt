@@ -1812,7 +1812,9 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             }
         }
 
-        private fun dp(value: Int): Int = (value * density + .5f).toInt()\n\n        private fun dpF(value: Float): Float = value * density
+        private fun dp(value: Int): Int = (value * density + .5f).toInt()
+
+        private fun dpF(value: Float): Float = value * density
 
         override fun onDetachedFromWindow() {
             avatars.forEach { if (!it.isRecycled) it.recycle() }
