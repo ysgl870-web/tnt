@@ -1692,6 +1692,8 @@ private class InspectorOverlay private constructor(
         addSection("MARKED USERS  /  标记功能", "获取群友 QQ 号和名称；标记消息中的头像与正文")
         addRow("✦  标记用户 / 获取群友信息" to { TNTMarkedUsers.showSettings(activity) },
             colors = intArrayOf(TNTColors.accentWarm, TNTColors.ink))
+        addRow("✧  页面滑动拖尾设置" to { TNTMarkedUsers.showScrollTrailSettings(activity) },
+            colors = intArrayOf(TNTColors.accent, TNTColors.ink))
 
         addSection("TRANSLATION & BUBBLES  /  翻译与气泡", "本地 AI 识别翻译 · 重定向气泡收藏")
         addRow("文/A  自动翻译设置" to { TNTAutoTranslate.showSettings(activity) },
