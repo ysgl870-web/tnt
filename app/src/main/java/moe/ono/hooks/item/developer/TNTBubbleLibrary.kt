@@ -1136,11 +1136,34 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                                 ["__INITIAL_STATE__","__INITIAL_DATA__","__APP_DATA__","__NUXT__","__NEXT_DATA__","__APOLLO_STATE__","__PRELOADED_STATE__"].forEach(function(k) {
                                   try { if (window[k]) roots.push(window[k]); } catch(e) {}
                                 });
+                                // The mall page loads its item payload asynchronously after DOM ready.
+                                // Fetch only same-origin item/detail JSON resources; never use document.title.
+                                var cacheKey = "__tntBubbleDetail_" + target;
+                                if (!window[cacheKey + "_started"]) {
+                                  window[cacheKey + "_started"] = true;
+                                  var urls = (performance.getEntriesByType("resource") || []).map(function(e){return e.name;})
+                                    .filter(function(u) {
+                                      try {
+                                        var parsed = new URL(u);
+                                        return parsed.origin === location.origin && /(api|detail|item|goods|dress|vas)/i.test(parsed.pathname + parsed.search);
+                                      } catch(e) { return false; }
+                                    }).slice(-24);
+                                  urls.forEach(function(u) {
+                                    fetch(u, {credentials:"include"}).then(function(r){return r.text();}).then(function(body) {
+                                      try {
+                                        var data = JSON.parse(body);
+                                        var found = walk(data, 0);
+                                        if (found) window[cacheKey + "_name"] = found;
+                                      } catch(e) {}
+                                    }).catch(function(){});
+                                  });
+                                }
                                 Array.prototype.forEach.call(document.querySelectorAll('script[type="application/json"],script#__NEXT_DATA__,script[data-state]'),function(script) {
                                   try { var parsed=JSON.parse(script.textContent||""); if(parsed) roots.push(parsed); } catch(e) {}
                                 });
                                 var result = null;
                                 for (var r=0;r<roots.length && !result;r++) result=walk(roots[r],0);
+                                if (!result) result = window[cacheKey + "_name"] || null;
                                 if (!result) {
                                   var nodes = document.querySelectorAll("[data-item-id],[data-itemid],[item-id],[data-goods-id],[data-dress-id],[data-bubble-id]");
                                   for (var x=0;x<nodes.length && !result;x++) {
