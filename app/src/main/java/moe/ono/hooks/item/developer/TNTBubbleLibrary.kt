@@ -983,7 +983,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             if (value is org.json.JSONObject) {
                 val keys = value.keys().asSequence().toList()
                 val matched = keys.any { key ->
-                    key in idKeys && value.opt(key)?.toString()?.trim()?.trimEnd(".0") == id
+                    key in idKeys && value.opt(key)?.toString()?.trim()?.removeSuffix(".0") == id
                 }
                 if (matched) {
                     for (key in nameKeys) {
@@ -1097,7 +1097,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                         val js = """
                             (function() {
                               try {
-                                var target = "${id}";
+                                var target = "$id";
                                 var idKeys = ["item_id","itemid","itemId","goods_id","goodsid","goodsId","dress_id","dressid","dressId","bubble_id","bubbleid","bubbleId","id"];
                                 var nameKeys = ["item_name","itemName","goods_name","goodsName","dress_name","dressName","bubble_name","bubbleName","name","title"];
                                 function valid(v) {
@@ -1158,7 +1158,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                                   }
                                 }
                                 return JSON.stringify({itemId:target, matched:!!result, name:result});
-                              } catch(e) { return JSON.stringify({itemId:"${id}",matched:false,name:null}); }
+                              } catch(e) { return JSON.stringify({itemId:target,matched:false,name:null}); }
                             })()
                         """.trimIndent()
                         view.evaluateJavascript(js) { raw ->
