@@ -86,6 +86,9 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
     private val scrollObservers = WeakHashMap<View, ViewTreeObserver.OnScrollChangedListener>()
     private val lastScrollPositions = WeakHashMap<View, IntArray>()
     private var lastTrailEmitAt = 0L
+    private var lastTouchTrailEmitAt = 0L
+    private val touchTrailCallbacks = WeakHashMap<android.app.Activity, android.view.Window.Callback>()
+    private val lastTouchPoints = WeakHashMap<android.app.Activity, FloatArray>()
 
     fun install(loader: ClassLoader) {
         // Registered through QQMessageViewListener below; avoid relying on a guessed
@@ -97,7 +100,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         val record = msgRecord as? MsgRecord ?: return
         msgItemView.post {
             applyToMessageRow(msgItemView, record)
-            installScrollTrailObserver(msgItemView)
+            installTouchTrailCallback(ContextUtils.getCurrentActivity())
             ensureAvatarMotionOverlay()
         }
     }
@@ -284,7 +287,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         }
         val clear = android.widget.Button(context).apply {
             text = "清空标记名单"
-            isAllCaps = false
+            TNTUi.styleButton(context, this)
             setOnClickListener {
                 AlertDialog.Builder(context)
                     .setTitle("清空标记名单")
@@ -299,30 +302,34 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         }
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(context, 18), dp(context, 12), dp(context, 18), dp(context, 12))
-            background = TNTUi.rounded(context, TNTColors.paperBright, TNTColors.paperLine, 18)
+            setPadding(dp(context, 18), dp(context, 16), dp(context, 18), dp(context, 16))
+            background = TNTUi.rounded(context, TNTColors.paperBright, TNTColors.paperLine, 20)
+            addView(TNTUi.label(context, "TNT SIGNAL  /  MARKED USERS", 11f, TNTColors.accent, true))
+            addView(TNTUi.label(context, "标记群友、管理互动特效，并自定义页面触摸光效。", 12f, TNTColors.textSecondary).apply {
+                setPadding(0, dp(context, 5), 0, dp(context, 12))
+            })
             addView(enabledBox)
             addView(fetch, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(context, 46)
             ).apply { topMargin = dp(context, 8) })
             addView(android.widget.Button(context).apply {
                 text = "标记特效设置"
-                isAllCaps = false
+                TNTUi.styleButton(context, this)
                 setOnClickListener { showEffectsSettings(context) }
             }, LinearLayout.LayoutParams(-1, dp(context, 42)))
             addView(android.widget.Button(context).apply {
                 text = "宠物扮演 · 管理 QQ 界面宠物"
-                isAllCaps = false
+                TNTUi.styleButton(context, this)
                 setOnClickListener { showPetManager(context) }
             }, LinearLayout.LayoutParams(-1, dp(context, 42)))
             addView(android.widget.Button(context).apply {
                 text = "页面滑动拖尾 · 类型与效果设置"
-                isAllCaps = false
+                TNTUi.styleButton(context, this)
                 setOnClickListener { showScrollTrailSettings(context) }
             }, LinearLayout.LayoutParams(-1, dp(context, 42)))
             addView(android.widget.Button(context).apply {
                 text = "群友头像动作 · 舞蹈与动作编排"
-                isAllCaps = false
+                TNTUi.styleButton(context, this)
                 setOnClickListener { showAvatarMotionSettings(context) }
             }, LinearLayout.LayoutParams(-1, dp(context, 42)))
             addView(summary)
@@ -1131,6 +1138,66 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                 if (activity != null) ScrollTrailRuntime.preview(activity, current)
             }
             .setNegativeButton("关闭", null).showTNTStarfield(context)
+    }
+
+    private fun installTouchTrailCallback(activity: android.app.Activity?) {
+        if (activity == null || activity.isFinishing || activity.isDestroyed) return
+        val window = activity.window ?: return
+        synchronized(touchTrailCallbacks) {
+            val installed = touchTrailCallbacks[activity]
+            if (installed != null && window.callback === installed) return
+            val original = window.callback ?: return
+            val activityRef = java.lang.ref.WeakReference(activity)
+            val proxy = java.lang.reflect.Proxy.newProxyInstance(
+                android.view.Window.Callback::class.java.classLoader,
+                arrayOf(android.view.Window.Callback::class.java)
+            ) { _, method, args ->
+                if (method.name == "dispatchTouchEvent") {
+                    val event = args?.firstOrNull() as? MotionEvent
+                    val target = activityRef.get()
+                    if (event != null && target != null) recordTouchTrail(target, event)
+                }
+                try {
+                    method.invoke(original, *(args ?: emptyArray()))
+                } catch (error: java.lang.reflect.InvocationTargetException) {
+                    throw error.targetException
+                }
+            } as android.view.Window.Callback
+            runCatching {
+                window.callback = proxy
+                touchTrailCallbacks[activity] = proxy
+            }.onFailure {
+                android.util.Log.w("TNT-Marked", "Unable to attach touch trail callback", it)
+            }
+        }
+    }
+
+    private fun recordTouchTrail(activity: android.app.Activity, event: MotionEvent) {
+        if (!ConfigManager.getDefaultConfig().getBooleanOrFalse(KEY_TRAIL_ENABLED)) return
+        if (event.actionMasked != MotionEvent.ACTION_DOWN &&
+            event.actionMasked != MotionEvent.ACTION_MOVE &&
+            event.actionMasked != MotionEvent.ACTION_UP) return
+        val now = SystemClock.uptimeMillis()
+        synchronized(this) {
+            if (now - lastTouchTrailEmitAt < 16L) return
+            lastTouchTrailEmitAt = now
+        }
+        val x = event.rawX
+        val y = event.rawY
+        val previous = lastTouchPoints[activity]
+        val type = ConfigManager.getDefaultConfig().getStringOrDefault(KEY_TRAIL_TYPE, "stardust")
+        val density = ConfigManager.getDefaultConfig().getIntOrDefault(KEY_TRAIL_DENSITY, 2).coerceIn(1, 4)
+        if (previous == null || event.actionMasked == MotionEvent.ACTION_DOWN) {
+            ScrollTrailRuntime.emit(activity, x, y, x, y, type, density)
+        } else {
+            val dx = x - previous[0]
+            val dy = y - previous[1]
+            if (kotlin.math.abs(dx) + kotlin.math.abs(dy) > dp(activity, 1)) {
+                ScrollTrailRuntime.emit(activity, previous[0], previous[1], x, y, type, density)
+            }
+        }
+        if (event.actionMasked == MotionEvent.ACTION_UP) lastTouchPoints.remove(activity)
+        else lastTouchPoints[activity] = floatArrayOf(x, y)
     }
 
     private fun installScrollTrailObserver(row: View) {
