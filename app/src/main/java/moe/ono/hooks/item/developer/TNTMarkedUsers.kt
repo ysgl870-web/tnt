@@ -391,6 +391,163 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             .showTNTStarfield(context)
     }
 
+    private fun readPetIds(): Set<String> = runCatching {
+        val raw = JSONArray(ConfigManager.getDefaultConfig().getStringOrDefault(KEY_PETS, "[]"))
+        (0 until raw.length()).mapNotNull { raw.optString(it).takeIf { value -> value.isNotBlank() } }.toSet()
+    }.getOrDefault(emptySet())
+
+    private fun savePetIds(ids: Set<String>) {
+        val array = JSONArray()
+        ids.forEach { array.put(it) }
+        ConfigManager.getDefaultConfig().edit().putString(KEY_PETS, array.toString()).commit()
+    }
+
+    private fun capturePetAvatar(row: View, member: MarkedMember) {
+        if (member.avatarPath.isNotBlank() && File(member.avatarPath).isFile) return
+        val avatar = findAvatar(row) ?: return
+        val drawable = avatar.drawable ?: return
+        runCatching {
+            val width = avatar.width.coerceIn(1, 512)
+            val height = avatar.height.coerceIn(1, 512)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            drawable.setBounds(0, 0, width, height)
+            drawable.draw(canvas)
+            val directory = File(row.context.filesDir, "tnt_pet_avatars")
+            if (!directory.exists()) directory.mkdirs()
+            val file = File(directory, member.uin + ".png")
+            FileOutputStream(file).use { output ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+                output.flush()
+            }
+            bitmap.recycle()
+            val all = readMembers()
+            val current = all[member.uin] ?: member
+            all[member.uin] = current.copy(avatarPath = file.absolutePath)
+            persistMembers(all)
+        }
+    }
+
+    private fun showPetManager(context: Context) {
+        val members = readMembers().values.toList()
+        if (members.isEmpty()) {
+            Toast.makeText(context, "请先标记群友，再创建宠物", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val active = readPetIds()
+        val checked = BooleanArray(members.size) { members[it].uin in active }
+        val labels = members.map { it.label() + if (File(it.avatarPath).isFile) " · 已保存头像" else " · 等待捕获头像" }.toTypedArray()
+        AlertDialog.Builder(context)
+            .setTitle("宠物扮演 · 选择要展示的群友")
+            .setMultiChoiceItems(labels, checked) { _, which, value -> checked[which] = value }
+            .setPositiveButton("创建 / 更新宠物") { _, _ ->
+                val selected = members.filterIndexed { index, _ -> checked[index] }
+                val withoutAvatar = selected.filter { !File(it.avatarPath).isFile }
+                savePetIds(selected.filter { File(it.avatarPath).isFile }.map { it.uin }.toSet())
+                showPetOverlays()
+                Toast.makeText(context,
+                    if (withoutAvatar.isEmpty()) "已更新 QQ 界面宠物" else "部分头像尚未捕获，请在群聊中等对应用户发言后重试",
+                    Toast.LENGTH_LONG).show()
+            }
+            .setNeutralButton("删除选中宠物") { _, _ ->
+                val remove = members.filterIndexed { index, _ -> checked[index] }.map { it.uin }.toSet()
+                savePetIds(active - remove)
+                removePetOverlays(remove)
+                Toast.makeText(context, "已删除选中的宠物", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("关闭", null)
+            .showTNTStarfield(context)
+    }
+
+    private fun showPetOverlays() {
+        val activity = ContextUtils.getCurrentActivity() ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        val root = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
+        val pets = readPetIds()
+        val members = readMembers()
+        val positions = runCatching {
+            JSONObject(ConfigManager.getDefaultConfig().getStringOrDefault(KEY_PET_POSITIONS, "{}"))
+        }.getOrDefault(JSONObject())
+        val sayings = listOf("今天也要开心呀！", "摸鱼中，请勿打扰。", "收到！马上出现！", "我正在观察群聊。", "主人，给我点个赞？", "今天的运气是——大吉！")
+        pets.forEachIndexed { index, uin ->
+            val member = members[uin] ?: return@forEachIndexed
+            val tagName = "tnt_pet_$uin"
+            if (root.findViewWithTag<View>(tagName) != null) return@forEachIndexed
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(activity, 7), dp(activity, 7), dp(activity, 7), dp(activity, 7))
+                background = TNTUi.rounded(activity, TNTColors.paperBright, TNTColors.accentWarm, 16)
+                tag = tagName
+                elevation = dp(activity, 8).toFloat()
+            }
+            val avatar = ImageView(activity).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                val bitmap = BitmapFactory.decodeFile(member.avatarPath)
+                if (bitmap != null) setImageBitmap(bitmap) else setImageResource(android.R.drawable.sym_def_app_icon)
+            }
+            card.addView(avatar, LinearLayout.LayoutParams(dp(activity, 48), dp(activity, 48)))
+            card.addView(TextView(activity).apply {
+                text = member.name.ifBlank { uin }
+                textSize = 10f
+                setTextColor(TNTColors.ink)
+                maxLines = 1
+            })
+            val bubble = TextView(activity).apply {
+                text = sayings.random()
+                textSize = 10f
+                setTextColor(TNTColors.accentWarm)
+                maxLines = 2
+                gravity = Gravity.CENTER
+            }
+            card.addView(bubble)
+            card.setOnClickListener {
+                bubble.text = sayings.filterNot { line -> line == bubble.text }.randomOrNull() ?: sayings.random()
+            }
+            var downX = 0f
+            var downY = 0f
+            var startLeft = 0
+            var startTop = 0
+            val position = positions.optJSONObject(uin) ?: JSONObject()
+            val params = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = position.optInt("x", dp(activity, 12 + index * 82))
+                topMargin = position.optInt("y", dp(activity, 180 + index * 24))
+                gravity = Gravity.TOP or Gravity.START
+            }
+            card.setOnTouchListener { view, event ->
+                val lp = view.layoutParams as FrameLayout.LayoutParams
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.rawX; downY = event.rawY
+                        startLeft = lp.leftMargin; startTop = lp.topMargin
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        lp.leftMargin = (startLeft + event.rawX - downX).toInt().coerceIn(0, (root.width - view.width).coerceAtLeast(0))
+                        lp.topMargin = (startTop + event.rawY - downY).toInt().coerceIn(0, (root.height - view.height).coerceAtLeast(0))
+                        view.layoutParams = lp
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val moved = kotlin.math.abs(event.rawX - downX) + kotlin.math.abs(event.rawY - downY)
+                        if (moved < dp(activity, 8)) view.performClick()
+                        positions.put(uin, JSONObject().put("x", lp.leftMargin).put("y", lp.topMargin))
+                        ConfigManager.getDefaultConfig().edit().putString(KEY_PET_POSITIONS, positions.toString()).apply()
+                        true
+                    }
+                    else -> true
+                }
+            }
+            root.addView(card, params)
+        }
+    }
+
+    private fun removePetOverlays(ids: Set<String>) {
+        val activity = ContextUtils.getCurrentActivity() ?: return
+        val root = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
+        ids.forEach { uin -> root.findViewWithTag<View>("tnt_pet_$uin")?.let(root::removeView) }
+    }
+
     private fun applyToMessageRow(row: View, record: MsgRecord) {
         synchronized(renderedRows) { renderedRows[row] = record }
         // Restore previous colors first because QQ recycles view holders for different senders.
