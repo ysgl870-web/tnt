@@ -1065,7 +1065,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         "comet" to "彗星尾迹", "rainbow" to "彩虹光带", "leaf" to "绿叶旋舞"
     )
 
-    private fun showScrollTrailSettings(context: Context) {
+    fun showScrollTrailSettings(context: Context) {
         val cfg = ConfigManager.getDefaultConfig()
         val enabled = CheckBox(context).apply {
             text = "开启页面滑动拖尾"
