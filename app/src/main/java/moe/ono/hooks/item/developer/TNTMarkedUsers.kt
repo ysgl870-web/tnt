@@ -385,8 +385,9 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             removeBadge(row)
             return
         }
-        highlightMessageText(row)
-        attachBadge(row, member)
+        val effects = effectsFor(member)
+        if ("name_color" in effects) highlightMessageText(row)
+        attachBadge(row, member, effects)
     }
 
     private fun restoreTextColors(root: View) {
@@ -438,7 +439,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         }
     }
 
-    private fun attachBadge(root: View, member: MarkedMember) {
+    private fun attachBadge(root: View, member: MarkedMember, effects: Set<String>) {
         val avatar = findAvatar(root)
         if (avatar == null || root.width <= 0 || root.height <= 0) {
             removeBadge(root)
@@ -458,7 +459,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         val drawable = synchronized(badges) {
             val old = badges.remove(root)
             if (old != null) root.overlay.remove(old)
-            MarkBadgeDrawable(d, rect, member.name.ifBlank { "标记用户" }).also {
+            MarkBadgeDrawable(d, rect, member.name.ifBlank { "标记用户" }, effects).also {
                 badges[root] = it
             }
         }
@@ -524,7 +525,8 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
     private class MarkBadgeDrawable(
         private val density: Float,
         private var avatar: RectF,
-        private val displayName: String
+        private val displayName: String,
+        private val effects: Set<String>
     ) : Drawable() {
         private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = TNTColors.accentWarm
@@ -553,7 +555,11 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             canvas.drawRoundRect(expanded, 13f * density, 13f * density, glowPaint)
             canvas.drawRoundRect(expanded, 13f * density, 13f * density, ringPaint)
 
-            val label = "◆ 标记用户"
+            val label = when {
+                "emoji" in effects -> "🤪 标记用户"
+                "stars" in effects -> "✦ 标记用户 ✦"
+                else -> "◆ 标记用户"
+            }
             val textWidth = textPaint.measureText(label)
             val badgeWidth = textWidth + 12f * density
             val badgeHeight = 17f * density
@@ -568,6 +574,42 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             val badge = RectF(left, top, left + badgeWidth, top + badgeHeight)
             canvas.drawRoundRect(badge, 7f * density, 7f * density, fillPaint)
             canvas.drawText(label, badge.left + 6f * density, badge.top + 11.8f * density, textPaint)
+
+            if ("stars" in effects) {
+                val sparkle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0xFFFFC857.toInt()
+                    textSize = 13f * density
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                }
+                canvas.drawText("✦", rect.left - 2f * density, rect.top + 7f * density, sparkle)
+                canvas.drawText("✧", rect.right - 8f * density, rect.top + 14f * density, sparkle)
+                canvas.drawText("✦", rect.right - 2f * density, rect.bottom - 2f * density, sparkle)
+            }
+            if ("crack" in effects) {
+                val crack = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    alpha = 220
+                    style = Paint.Style.STROKE
+                    strokeWidth = 1.5f * density
+                }
+                val path = android.graphics.Path().apply {
+                    moveTo(rect.centerX(), rect.top + rect.height() * .18f)
+                    lineTo(rect.centerX() - 4f * density, rect.centerY() - 2f * density)
+                    lineTo(rect.centerX() + 2f * density, rect.centerY() + 1f * density)
+                    lineTo(rect.right - 5f * density, rect.bottom - 4f * density)
+                    moveTo(rect.centerX() - 4f * density, rect.centerY() - 2f * density)
+                    lineTo(rect.left + 5f * density, rect.centerY() + 4f * density)
+                }
+                canvas.drawPath(path, crack)
+            }
+            if ("pea" in effects) {
+                val plant = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3A9D55.toInt(); style = Paint.Style.FILL }
+                val pea = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF8BD34A.toInt(); style = Paint.Style.FILL }
+                val x = (rect.right + 5f * density).coerceAtMost(bounds.width().toFloat() - 9f * density)
+                val y = (rect.bottom - 5f * density).coerceAtMost(bounds.height().toFloat() - 5f * density)
+                canvas.drawOval(x - 4f * density, y - 9f * density, x + 4f * density, y + 3f * density, plant)
+                canvas.drawCircle((x + 10f * density).coerceAtMost(bounds.width().toFloat() - 3f * density), y - 5f * density, 3f * density, pea)
+            }
         }
 
         override fun setAlpha(alpha: Int) {
