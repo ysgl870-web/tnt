@@ -1382,7 +1382,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             text = "开启群友头像动作"
             textSize = 14f
             setTextColor(TNTColors.ink)
-            isButtonTintList = android.content.res.ColorStateList.valueOf(TNTColors.accent)
+            buttonTintList = android.content.res.ColorStateList.valueOf(TNTColors.accent)
             isChecked = cfg.getBooleanOrFalse(KEY_AVATAR_MOTION_ENABLED)
         }
         val status = TNTUi.label(
