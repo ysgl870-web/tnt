@@ -10,6 +10,8 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import android.widget.SeekBar
+import android.widget.CompoundButton
 
 /**
  * TNT Signal design tokens, adapted from the official TNT Cloud 1.5.0 interface:
@@ -63,6 +65,7 @@ internal fun AlertDialog.Builder.showTNTStarfield(context: Context): AlertDialog
         window.navigationBarColor = TNTColors.paper
     }
     dialog.window?.decorView?.post {
+        styleTNTControls(dialog.window?.decorView)
         enforceTNTDialogContrast(dialog)
         enforceReadableContent(dialog.window?.decorView)
     }
@@ -89,6 +92,53 @@ internal fun enforceTNTDialogContrast(dialog: AlertDialog) {
             (list.getChildAt(index) as? TextView)?.setTextColor(TNTColors.ink)
         }
     }
+}
+
+/** Apply TNT Signal controls to every dialog-based feature page, including legacy panels. */
+private fun styleTNTControls(root: View?) {
+    if (root == null) return
+    var visited = 0
+    fun walk(view: View) {
+        if (visited++ > 900) return
+        when (view) {
+            is Button -> {
+                view.isAllCaps = false
+                view.textSize = if (view.textSize > 15f) 13f else view.textSize
+                view.setTextColor(TNTColors.accentWarm)
+                view.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dpOf(view.context, 13).toFloat()
+                    setColor(TNTColors.paperRaised)
+                    setStroke(dpOf(view.context, 1), TNTColors.paperLine)
+                }
+                view.minHeight = maxOf(view.minHeight, dpOf(view.context, 40))
+            }
+            is SeekBar -> {
+                view.progressTintList = android.content.res.ColorStateList.valueOf(TNTColors.accent)
+                view.thumbTintList = android.content.res.ColorStateList.valueOf(TNTColors.accent)
+            }
+            is CompoundButton -> {
+                view.buttonTintList = android.content.res.ColorStateList.valueOf(TNTColors.accent)
+                view.setTextColor(TNTColors.ink)
+            }
+            is EditText -> {
+                view.setTextColor(TNTColors.ink)
+                view.setHintTextColor(TNTColors.textMuted)
+                if (view.background == null) {
+                    view.background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dpOf(view.context, 12).toFloat()
+                        setColor(TNTColors.paperBright)
+                        setStroke(dpOf(view.context, 1), TNTColors.paperLine)
+                    }
+                }
+            }
+        }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) walk(view.getChildAt(index))
+        }
+    }
+    walk(root)
 }
 
 /** Correct low-contrast inherited text without recolouring intentionally styled cards. */
