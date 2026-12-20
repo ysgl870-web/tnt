@@ -22,7 +22,6 @@ import moe.ono.hooks.item.developer.TNTColors
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
 import java.util.UUID
@@ -99,9 +98,7 @@ object TNTCloudPresence {
     }.getOrDefault(false)
 
     @JvmStatic
-    fun configuredBaseUrl(): String = runCatching {
-        ConfigManager.getDefaultConfig().getStringOrDefault(KEY_SERVER, DEFAULT_SERVER).trimEnd('/')
-    }.getOrDefault(DEFAULT_SERVER)
+    fun configuredBaseUrl(): String = DEFAULT_SERVER
 
     @JvmStatic
     fun install(context: Context) {
@@ -378,11 +375,16 @@ object TNTCloudPresence {
         if (context.isFinishing || context.isDestroyed) return
         val config = ConfigManager.getDefaultConfig()
         val oldConsent = isEnabled()
-        val serverInput = EditText(context).apply {
-            setText(config.getStringOrDefault(KEY_SERVER, DEFAULT_SERVER))
-            hint = DEFAULT_SERVER
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            maxLines = 1
+        val serverLabel = TextView(context).apply {
+            text = DEFAULT_SERVER
+            textSize = 12f
+            setTextColor(TNTColors.textSecondary)
+            setPadding(dp(context, 12), dp(context, 10), dp(context, 12), dp(context, 10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(context, 10).toFloat()
+                setColor(TNTColors.paperRaised)
+                setStroke(dp(context, 1), TNTColors.paperLine)
+            }
         }
         val consent = CheckBox(context).apply {
             text = "我已阅读并同意以 QQ 号为唯一用户标识，并上传手机型号、QQ 版本、TNT 模块版本和设备标识。"
@@ -415,7 +417,7 @@ object TNTCloudPresence {
             text = "测试云端连接 / 查看在线人数"
             isAllCaps = false
             setOnClickListener {
-                testConnection(context, serverInput.text.toString().trim().trimEnd('/'))
+                testConnection(context)
             }
         }
         val panel = LinearLayout(context).apply {
@@ -426,7 +428,7 @@ object TNTCloudPresence {
                 textSize = 13f
             })
             addView(label(context, "云端 HTTPS 地址"))
-            addView(serverInput)
+            addView(serverLabel)
             addView(consent)
             addView(syncState)
             addView(syncNowButton)
@@ -446,22 +448,14 @@ object TNTCloudPresence {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                val server = serverInput.text.toString().trim().trimEnd('/')
                 val allow = consent.isChecked
-                val valid = runCatching {
-                    val uri = URI(server)
-                    uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() &&
-                        uri.userInfo == null && (uri.port == -1 || uri.port == 443) &&
-                        uri.query.isNullOrEmpty() && uri.fragment.isNullOrEmpty()
-                }.getOrDefault(false)
-                if (!valid) {
-                    Toast.makeText(context, "请输入有效的 HTTPS 云端地址", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
+                val legacyServer = config.getStringOrDefault(KEY_SERVER, DEFAULT_SERVER).trimEnd('/')
+                if (oldConsent && !allow) revokeCloudBinding(config)
+                if (!legacyServer.equals(DEFAULT_SERVER, true)) {
+                    config.edit().remove(KEY_CLIENT_TOKEN).remove(KEY_BOUND_ACCOUNT).remove(KEY_BIND_CODE).apply()
                 }
-                val previousServer = configuredBaseUrl()
-                if (oldConsent && (!allow || !server.equals(previousServer, true))) revokeCloudBinding(config)
                 config.edit()
-                    .putString(KEY_SERVER, server)
+                    .remove(KEY_SERVER)
                     .putBoolean(KEY_CONSENT, allow)
                     .putString(KEY_DEVICE, config.getStringOrDefault(KEY_DEVICE, "").ifBlank { UUID.randomUUID().toString() })
                     .apply()
