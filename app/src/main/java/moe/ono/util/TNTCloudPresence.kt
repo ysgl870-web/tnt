@@ -100,7 +100,18 @@ object TNTCloudPresence {
 
     @JvmStatic
     fun isAccountBanned(): Boolean = runCatching {
-        ConfigManager.getDefaultConfig().getBooleanOrFalse(KEY_ACCOUNT_BANNED)
+        val config = ConfigManager.getDefaultConfig()
+        if (!config.getBooleanOrFalse(KEY_ACCOUNT_BANNED)) return@runCatching false
+        val current = runCatching {
+            val longUin = AppRuntimeHelper.getLongAccountUin()
+            if (longUin >= 1000L) longUin.toString() else AppRuntimeHelper.getAccount()?.trim().orEmpty()
+        }.getOrDefault("")
+        val blocked = config.getStringOrDefault(KEY_BOUND_ACCOUNT, "")
+        if (current.isNotBlank() && blocked.isNotBlank() && current != blocked) {
+            config.edit().putBoolean(KEY_ACCOUNT_BANNED, false)
+                .remove(KEY_CLIENT_TOKEN).remove(KEY_BOUND_ACCOUNT).apply()
+            false
+        } else true
     }.getOrDefault(false)
 
     @JvmStatic
@@ -579,6 +590,12 @@ object TNTCloudPresence {
             return
         }
         val config = runCatching { ConfigManager.getDefaultConfig() }.getOrNull() ?: return
+        val blockedAccount = config.getStringOrDefault(KEY_BOUND_ACCOUNT, "")
+        if (config.getBooleanOrFalse(KEY_ACCOUNT_BANNED) && blockedAccount.isNotBlank() && blockedAccount != account.toString()) {
+            config.edit().putBoolean(KEY_ACCOUNT_BANNED, false)
+                .remove(KEY_CLIENT_TOKEN).remove(KEY_BOUND_ACCOUNT).apply()
+        }
+        if (config.getBooleanOrFalse(KEY_ACCOUNT_BANNED)) return
         val server = configuredBaseUrl()
         val deviceId = config.getStringOrDefault(KEY_DEVICE, "")
         if (deviceId.isBlank()) return
@@ -607,6 +624,12 @@ object TNTCloudPresence {
                     .putString(KEY_SYNC_ERROR, reason.take(120))
                 if (banned) editor.remove(KEY_CLIENT_TOKEN)
                 editor.apply()
+                if (banned) {
+                    val toastContext = foregroundActivity.get() ?: appContext
+                    toastContext?.let { target ->
+                        main.post { Toast.makeText(target, "该 QQ 号已被管理员禁用，TNT 模块功能已暂停", Toast.LENGTH_LONG).show() }
+                    }
+                }
                 android.util.Log.w("TNT-Cloud", "Presence request failed", failure)
                 // Network failures never interrupt QQ lifecycle; details remain in TNT logs.
             } finally {
