@@ -823,11 +823,11 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     private fun openOfficialDetail(context: Context, row: JSONObject) {
         val id = row.optString("id")
         if (!id.matches(Regex("[0-9]{1,12}"))) return
-        val legacyUrl = "https://zb.vip.qq.com/v2/pages/newDetailPage?appid=5&itemid=$id"
+        val legacyUrl = "https://zb.vip.qq.com/v2/pages/newDetailPage?appid=2&itemid=$id"
         val kuiklyUrl = "https://club.vip.qq.com/openKuikly/vas_gxh_dress_detail" +
             "?open_kuikly_info=%7B%22bundle_name%22%3A%22vas_gxh_dress_detail%22%7D" +
             "&qqmc_config=vas_kuikly_config&page_name=vas_gxh_dress_detail&from=share" +
-            "&kr_turbo_display=2_2143287&app_id=5&item_id=$id&bottom_nav_bar_immersive=1"
+            "&kr_turbo_display=2_2143287&app_id=2&item_id=$id&bottom_nav_bar_immersive=1"
 
         fun open(url: String) {
             val launchedInQQ = runCatching {
@@ -937,7 +937,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     }
 
     /**
-     * Resolve the real dress name from QQ's item-detail payload.
+     * Resolve the real dress name from QQ's item-detail payload (bubble catalog app_id=2).
      *
      * The previous implementation fetched the public page without QQ's WebView
      * cookies. Tencent then returned the generic "手机统一登录" shell and its
@@ -1196,7 +1196,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                         view.postDelayed({ inspect(view) }, 500L)
                     }
                 }
-                web.loadUrl("https://club.vip.qq.com/openKuikly/vas_gxh_dress_detail?app_id=5&item_id=$id")
+                web.loadUrl("https://club.vip.qq.com/openKuikly/vas_gxh_dress_detail?app_id=2&item_id=$id")
             }.onFailure { latch.countDown() }
         }
         runCatching { latch.await(14, java.util.concurrent.TimeUnit.SECONDS) }
