@@ -72,6 +72,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
     private val renderedRows = WeakHashMap<View, MsgRecord>()
     private val installedFor = WeakHashMap<ClassLoader, Boolean>()
     private val lastEffectAt = HashMap<String, Long>()
+    private var lastScreenEffectAt = 0L
 
     fun install(loader: ClassLoader) {
         // Registered through QQMessageViewListener below; avoid relying on a guessed
@@ -610,8 +611,9 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         val now = SystemClock.uptimeMillis()
         synchronized(lastEffectAt) {
             val previous = lastEffectAt[member.uin] ?: 0L
-            if (now - previous < 3_500L) return
+            if (now - previous < 3_500L || now - lastScreenEffectAt < 700L) return
             lastEffectAt[member.uin] = now
+            lastScreenEffectAt = now
             if (lastEffectAt.size > 128) lastEffectAt.entries.removeAll { now - it.value > 60_000L }
         }
         val activity = ContextUtils.getCurrentActivity() ?: return
@@ -624,6 +626,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         root.getLocationOnScreen(rootPoint)
         val targetX = (point[0] - rootPoint[0] + (avatar?.width ?: row.width) / 2f).coerceIn(0f, root.width.toFloat())
         val targetY = (point[1] - rootPoint[1] + (avatar?.height ?: row.height) / 2f).coerceIn(0f, root.height.toFloat())
+        root.findViewWithTag<View>("tnt_mark_screen_effect")?.let { root.removeView(it) }
         val overlay = ScreenEffectOverlay(activity, effects, targetX, targetY).apply {
             tag = "tnt_mark_screen_effect"
             isClickable = false
