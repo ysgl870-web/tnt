@@ -966,38 +966,81 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     private fun nameFromJson(text: String, id: String): String? {
         if (!id.matches(Regex("[0-9]{1,12}"))) return null
         val root = runCatching { org.json.JSONTokener(text).nextValue() }.getOrNull() ?: return null
-        val idKeys = setOf("item_id", "itemid", "itemId", "goods_id", "goodsid", "goodsId",
-            "dress_id", "dressid", "dressId", "bubble_id", "bubbleid", "bubbleId", "id")
-        val nameKeys = listOf("item_name", "itemName", "goods_name", "goodsName",
-            "dress_name", "dressName", "bubble_name", "bubbleName", "name", "title")
+
+        // Require an item-scoped identifier. A generic page {id, title} is not a product.
+        val strongIdKeys = setOf(
+            "item_id", "itemid", "itemId", "goods_id", "goodsid", "goodsId",
+            "dress_id", "dressid", "dressId", "bubble_id", "bubbleid", "bubbleId",
+            "product_id", "productId"
+        )
+        val explicitNameKeys = listOf(
+            "bubble_name", "bubbleName", "dress_name", "dressName",
+            "item_name", "itemName", "goods_name", "goodsName",
+            "theme_name", "themeName", "sub_name", "subName",
+            "str_name", "strName", "product_name", "productName"
+        )
+        val productContext = Regex("(bubble|dress|product|goods|iteminfo|vas|theme)", RegexOption.IGNORE_CASE)
+
+        fun idMatches(value: Any?): Boolean = when (value) {
+            is String -> value.trim().removeSuffix(".0") == id
+            is Number -> {
+                val n = value.toDouble()
+                n.isFinite() && n % 1.0 == 0.0 && n.toLong().toString() == id
+            }
+            else -> false
+        }
+
         fun valid(value: String): Boolean {
             val name = value.trim().replace(Regex("\\s+"), " ")
-            return name.length in 2..32 &&
-                name.any { it.code > 0x4E00 } &&
+            return name.length in 2..40 &&
+                name.any { it.isLetterOrDigit() } &&
+                !name.contains("http", true) &&
                 !isGenericBubbleName(name) &&
                 listOf("登录", "统一", "验证", "会员", "客服", "返回", "确认", "取消", "我的装扮").none { name.contains(it) }
         }
-        var budget = 3000
-        fun visit(value: Any?, depth: Int): String? {
-            if (value == null || depth > 12 || budget-- <= 0) return null
+
+        var budget = 5000
+        var bestName: String? = null
+        var bestScore = Int.MIN_VALUE
+        fun visit(value: Any?, depth: Int, path: String) {
+            if (value == null || depth > 14 || budget-- <= 0) return
             if (value is org.json.JSONObject) {
                 val keys = value.keys().asSequence().toList()
-                val matched = keys.any { key ->
-                    key in idKeys && value.opt(key)?.toString()?.trim()?.removeSuffix(".0") == id
-                }
-                if (matched) {
-                    for (key in nameKeys) {
+                val strongMatched = strongIdKeys.any { key -> value.has(key) && idMatches(value.opt(key)) }
+                val hasExplicitName = explicitNameKeys.any { value.opt(it) is String }
+                val appId = value.optString("app_id", value.optString("appId"))
+                val genericIdMatched = value.has("id") && idMatches(value.opt("id")) &&
+                    (appId == "2" || hasExplicitName || productContext.containsMatchIn(path))
+
+                if (strongMatched || genericIdMatched) {
+                    for ((index, key) in explicitNameKeys.withIndex()) {
                         val candidate = value.optString(key).trim()
-                        if (candidate.isNotBlank() && valid(candidate)) return candidate
+                        if (!valid(candidate)) continue
+                        val score = (if (strongMatched) 100 else 60) +
+                            (explicitNameKeys.size - index) +
+                            (if (productContext.containsMatchIn(path)) 8 else 0)
+                        if (score > bestScore) {
+                            bestScore = score
+                            bestName = candidate
+                        }
+                    }
+                    val genericName = value.optString("name").trim()
+                    if (valid(genericName)) {
+                        val score = (if (strongMatched) 90 else 50) +
+                            (if (productContext.containsMatchIn(path)) 8 else 0)
+                        if (score > bestScore) {
+                            bestScore = score
+                            bestName = genericName
+                        }
                     }
                 }
-                for (key in keys) visit(value.opt(key), depth + 1)?.let { return it }
+                for (key in keys) visit(value.opt(key), depth + 1, "$path.$key")
             } else if (value is org.json.JSONArray) {
-                for (index in 0 until value.length()) visit(value.opt(index), depth + 1)?.let { return it }
+                for (index in 0 until value.length()) visit(value.opt(index), depth + 1, "$path[]")
             }
-            return null
         }
-        return visit(root, 0)
+        visit(root, 0, "")
+        return bestName
     }
 
     /** QQ process context, for reading the host app's own data dir. */
@@ -1098,37 +1141,44 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                             (function() {
                               try {
                                 var target = "$id";
-                                var idKeys = ["item_id","itemid","itemId","goods_id","goodsid","goodsId","dress_id","dressid","dressId","bubble_id","bubbleid","bubbleId","id"];
-                                var nameKeys = ["item_name","itemName","goods_name","goodsName","dress_name","dressName","bubble_name","bubbleName","name","title"];
+                                var strongIdKeys = ["item_id","itemid","itemId","goods_id","goodsid","goodsId","dress_id","dressid","dressId","bubble_id","bubbleid","bubbleId","product_id","productId"];
+                                var explicitNameKeys = ["bubble_name","bubbleName","dress_name","dressName","item_name","itemName","goods_name","goodsName","theme_name","themeName","sub_name","subName","str_name","strName","product_name","productName"];
+                                var productContext = /(?:bubble|dress|product|goods|iteminfo|vas|theme)/i;
                                 function valid(v) {
                                   if (typeof v !== "string") return false;
-                                  v = v.replace(/\s+/g," ").trim();
-                                  return v.length >= 2 && v.length <= 32 && /[\u4e00-\u9fff]/.test(v) &&
-                                    !/(登录|统一|安全验证|验证码|会员|客服|返回|确认|取消|我的装扮)/.test(v) &&
-                                    !/^(QQ|SVIP|VIP|TNT)(\b|$)/i.test(v);
+                                  v = v.replace(/\\s+/g," ").trim();
+                                  return v.length >= 2 && v.length <= 40 && /[\\u4e00-\\u9fffA-Za-z]/.test(v) &&
+                                    !/(找回密码|忘记密码|手机统一登录|统一登录|立即登录|登录|安全验证|验证码|会员|客服|返回|确认|取消|我的装扮|装扮商城)/.test(v) &&
+                                    !/^(QQ|SVIP|VIP|TNT)(\\b|$)/i.test(v) && !/^https?:/i.test(v);
                                 }
                                 var seen = 0;
-                                function walk(node, depth) {
-                                  if (!node || depth > 12 || seen++ > 5000) return null;
+                                function walk(node, depth, path) {
+                                  if (!node || depth > 14 || seen++ > 5000) return null;
+                                  path = path || "";
                                   if (Array.isArray(node)) {
-                                    for (var i=0;i<node.length;i++) { var v=walk(node[i],depth+1); if(v) return v; }
+                                    for (var i=0;i<node.length;i++) { var v=walk(node[i],depth+1,path+"[]"); if(v) return v; }
                                     return null;
                                   }
                                   if (typeof node !== "object") return null;
                                   var keys = Object.keys(node);
-                                  var matched = false;
-                                  for (var k=0;k<keys.length;k++) {
-                                    if (idKeys.indexOf(keys[k]) >= 0 && String(node[keys[k]]) === target) { matched=true; break; }
-                                  }
-                                  if (matched) {
-                                    for (var n=0;n<nameKeys.length;n++) {
-                                      var candidate = node[nameKeys[n]];
-                                      if (valid(candidate)) return candidate.replace(/\s+/g," ").trim();
+                                  var strongMatched = keys.some(function(k){return strongIdKeys.indexOf(k)>=0 && String(node[k])===target;});
+                                  var hasExplicitName = explicitNameKeys.some(function(k){return typeof node[k]==="string";});
+                                  var appId = String(node.app_id || node.appId || "");
+                                  var genericIdMatched = String(node.id || "")===target &&
+                                    (appId==="2" || hasExplicitName || productContext.test(path));
+                                  if (strongMatched || genericIdMatched) {
+                                    for (var n=0;n<explicitNameKeys.length;n++) {
+                                      var candidate=node[explicitNameKeys[n]];
+                                      if (valid(candidate)) return candidate.replace(/\\s+/g," ").trim();
                                     }
+                                    if (valid(node.name)) return node.name.replace(/\\s+/g," ").trim();
                                   }
                                   for (var j=0;j<keys.length;j++) {
                                     var child=node[keys[j]];
-                                    if (child && typeof child === "object") { var found=walk(child,depth+1); if(found) return found; }
+                                    if (child && typeof child==="object") {
+                                      var found=walk(child,depth+1,path+"."+keys[j]);
+                                      if(found) return found;
+                                    }
                                   }
                                   return null;
                                 }
@@ -1153,7 +1203,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                                   fetch(u, {credentials:"include"}).then(function(r){return r.text();}).then(function(body) {
                                     try {
                                       var data = JSON.parse(body);
-                                      var found = walk(data, 0);
+                                      var found = walk(data, 0, "");
                                       if (found) window[cacheKey + "_name"] = found;
                                     } catch(e) {}
                                   }).catch(function(){});
@@ -1162,30 +1212,30 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                                   try { var parsed=JSON.parse(script.textContent||""); if(parsed) roots.push(parsed); } catch(e) {}
                                 });
                                 var result = null;
-                                for (var r=0;r<roots.length && !result;r++) result=walk(roots[r],0);
+                                for (var r=0;r<roots.length && !result;r++) result=walk(roots[r],0,"");
                                 if (!result) result = window[cacheKey + "_name"] || null;
                                 if (!result) {
-                                  var nodes = document.querySelectorAll("[data-item-id],[data-itemid],[item-id],[data-goods-id],[data-dress-id],[data-bubble-id]");
+                                  var nodes = document.querySelectorAll("[data-item-id],[data-itemid],[item-id],[data-goods-id],[data-dress-id],[data-bubble-id],[data-product-id]");
                                   for (var x=0;x<nodes.length && !result;x++) {
                                     var el=nodes[x];
-                                    var vals=[el.getAttribute("data-item-id"),el.getAttribute("data-itemid"),el.getAttribute("item-id"),el.getAttribute("data-goods-id"),el.getAttribute("data-dress-id"),el.getAttribute("data-bubble-id")];
+                                    var vals=[el.getAttribute("data-item-id"),el.getAttribute("data-itemid"),el.getAttribute("item-id"),el.getAttribute("data-goods-id"),el.getAttribute("data-dress-id"),el.getAttribute("data-bubble-id"),el.getAttribute("data-product-id")];
                                     if (!vals.some(function(v){return v && String(v)===target;})) continue;
-                                    var direct=[el.getAttribute("data-item-name"),el.getAttribute("data-goods-name"),el.getAttribute("data-dress-name"),el.getAttribute("aria-label")];
+                                    var direct=[el.getAttribute("data-bubble-name"),el.getAttribute("data-item-name"),el.getAttribute("data-goods-name"),el.getAttribute("data-dress-name"),el.getAttribute("data-product-name")];
                                     for(var d=0;d<direct.length && !result;d++) if(valid(direct[d])) result=direct[d].trim();
-                                    var names=el.querySelectorAll('[data-item-name],[data-goods-name],[data-dress-name],[class*="item-name"],[class*="goods-name"],[class*="dress-name"],[class*="bubble-name"],[class*="title"]');
+                                    var names=el.querySelectorAll('[data-bubble-name],[data-item-name],[data-goods-name],[data-dress-name],[data-product-name],[class*="item-name"],[class*="goods-name"],[class*="dress-name"],[class*="bubble-name"]');
                                     for(var y=0;y<names.length && !result;y++) {
                                       var child=names[y];
-                                      var candidate=child.getAttribute("data-item-name")||child.getAttribute("data-goods-name")||child.getAttribute("data-dress-name")||child.textContent||"";
-                                      if(valid(candidate)) result=candidate.replace(/\s+/g," ").trim();
+                                      var candidate=child.getAttribute("data-bubble-name")||child.getAttribute("data-item-name")||child.getAttribute("data-goods-name")||child.getAttribute("data-dress-name")||child.getAttribute("data-product-name")||child.textContent||"";
+                                      if(valid(candidate)) result=candidate.replace(/\\s+/g," ").trim();
                                     }
                                   }
                                 }
-                                return JSON.stringify({itemId:target, matched:!!result, name:result});
+                                return JSON.stringify({appId:2,itemId:target, matched:!!result, name:result});
                               } catch(e) { return JSON.stringify({itemId:target,matched:false,name:null}); }
                             })()
                         """.trimIndent()
                         view.evaluateJavascript(js) { raw ->
-                            val name = parseRenderedName(raw)
+                            val name = parseRenderedName(raw, id)
                             if (!name.isNullOrBlank() || attempts++ >= 9) {
                                 holder.set(name)
                                 latch.countDown()
@@ -1210,16 +1260,18 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         return holder.get()
     }
 
-    private fun parseRenderedName(raw: String?): String? {
+    private fun parseRenderedName(raw: String?, expectedId: String): String? {
         if (raw.isNullOrBlank() || raw == "null") return null
         val payload = runCatching {
             org.json.JSONObject(org.json.JSONTokener(raw).nextValue().toString())
         }.getOrNull() ?: return null
-        if (!payload.optBoolean("matched", false)) return null
+        if (!payload.optBoolean("matched", false) ||
+            payload.optString("itemId") != expectedId ||
+            payload.optInt("appId", 0) != 2) return null
         val name = payload.optString("name").trim().replace(Regex("\\s+"), " ")
-        if (name.length !in 2..32 || !name.any { it.code > 0x4E00 } ||
+        if (name.length !in 2..40 || !name.any { it.isLetterOrDigit() } ||
             isGenericBubbleName(name) ||
-            listOf("登录", "统一", "安全验证", "验证码", "会员", "客服", "返回", "确认", "取消", "我的装扮").any { name.contains(it) }
+            listOf("找回密码", "手机统一登录", "登录", "统一", "安全验证", "验证码", "会员", "客服", "返回", "确认", "取消", "我的装扮").any { name.contains(it) }
         ) return null
         return name
     }
