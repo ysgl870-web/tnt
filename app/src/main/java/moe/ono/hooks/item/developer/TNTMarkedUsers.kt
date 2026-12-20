@@ -348,7 +348,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             .setMultiChoiceItems(labels, checks) { _, which, checked -> checks[which] = checked }
             .setPositiveButton("应用到全部标记用户") { _, _ ->
                 val effects = keys.filterIndexed { index, _ -> checks[index] }
-                val array = JSONArray().also { out -> effects.forEach(out::put) }
+                val array = JSONArray().also { out -> effects.forEach { out.put(it) } }
                 ConfigManager.getDefaultConfig().edit().putString(KEY_EFFECTS, array.toString()).commit()
                 val members = readMembers().mapValues { (_, member) -> member.copy(effects = emptySet(), effectsCustom = false) }
                 persistMembers(members)
@@ -545,7 +545,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
     private fun removePetOverlays(ids: Set<String>) {
         val activity = ContextUtils.getCurrentActivity() ?: return
         val root = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
-        ids.forEach { uin -> root.findViewWithTag<View>("tnt_pet_$uin")?.let(root::removeView) }
+        ids.forEach { uin -> root.findViewWithTag<View>("tnt_pet_$uin")?.let { root.removeView(it) } }
     }
 
     private fun applyToMessageRow(row: View, record: MsgRecord) {
