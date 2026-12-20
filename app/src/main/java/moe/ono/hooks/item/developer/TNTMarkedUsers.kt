@@ -1256,7 +1256,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                 val age = now - line.born
                 if (age > 620L) { ribbonIterator.remove(); continue }
                 val fade = (1f - age / 620f).coerceIn(0f, 1f)
-                val bend = kotlin.math.sin(age / 90f) * dp(13).toFloat()
+                val bend = kotlin.math.sin(age / 90f) * dp(context, 13).toFloat()
                 val path = Path().apply {
                     moveTo(line.x1, line.y1)
                     quadTo((line.x1 + line.x2) * .5f + bend, (line.y1 + line.y2) * .5f - bend, line.x2, line.y2)
@@ -1495,7 +1495,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             return
         }
         val overlay = AvatarMotionOverlay(activity, members).apply {
-            tag = "tnt_avatar_motion_overlay"
+            this.tag = "tnt_avatar_motion_overlay"
             isClickable = false
             isFocusable = false
             updateMotion(
