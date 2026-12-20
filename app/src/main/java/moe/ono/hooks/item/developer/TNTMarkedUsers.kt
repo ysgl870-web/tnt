@@ -1691,10 +1691,6 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             // Build the silhouette from a continuous chain of cached group avatars,
             // matching the reference clip instead of showing a sparse stick figure.
             val avatarRadius = dp(3 + sizeLevel / 4).toFloat()
-            val links = arrayOf(
-                0 to 1, 1 to 2, 2 to 3, 2 to 4, 3 to 5, 5 to 7, 4 to 6, 6 to 8,
-                2 to 9, 9 to 10, 10 to 11, 11 to 12, 11 to 13, 12 to 14, 13 to 15
-            )
             var stamp = 0
             fun drawAvatar(x: Float, y: Float) {
                 val bitmap = avatars[stamp % avatars.size]
