@@ -1139,25 +1139,25 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                                 // The mall page loads its item payload asynchronously after DOM ready.
                                 // Fetch only same-origin item/detail JSON resources; never use document.title.
                                 var cacheKey = "__tntBubbleDetail_" + target;
-                                if (!window[cacheKey + "_started"]) {
-                                  window[cacheKey + "_started"] = true;
-                                  var urls = (performance.getEntriesByType("resource") || []).map(function(e){return e.name;})
-                                    .filter(function(u) {
-                                      try {
-                                        var parsed = new URL(u);
-                                        return parsed.origin === location.origin && /(api|detail|item|goods|dress|vas)/i.test(parsed.pathname + parsed.search);
-                                      } catch(e) { return false; }
-                                    }).slice(-24);
-                                  urls.forEach(function(u) {
-                                    fetch(u, {credentials:"include"}).then(function(r){return r.text();}).then(function(body) {
-                                      try {
-                                        var data = JSON.parse(body);
-                                        var found = walk(data, 0);
-                                        if (found) window[cacheKey + "_name"] = found;
-                                      } catch(e) {}
-                                    }).catch(function(){});
-                                  });
-                                }
+                                var fetchedUrls = window[cacheKey + "_urls"] || (window[cacheKey + "_urls"] = {});
+                                var urls = (performance.getEntriesByType("resource") || []).map(function(e){return e.name;})
+                                  .filter(function(u) {
+                                    try {
+                                      var parsed = new URL(u);
+                                      return parsed.origin === location.origin && /(api|detail|item|goods|dress|vas)/i.test(parsed.pathname + parsed.search);
+                                    } catch(e) { return false; }
+                                  }).slice(-32);
+                                urls.forEach(function(u) {
+                                  if (fetchedUrls[u]) return;
+                                  fetchedUrls[u] = true;
+                                  fetch(u, {credentials:"include"}).then(function(r){return r.text();}).then(function(body) {
+                                    try {
+                                      var data = JSON.parse(body);
+                                      var found = walk(data, 0);
+                                      if (found) window[cacheKey + "_name"] = found;
+                                    } catch(e) {}
+                                  }).catch(function(){});
+                                });
                                 Array.prototype.forEach.call(document.querySelectorAll('script[type="application/json"],script#__NEXT_DATA__,script[data-state]'),function(script) {
                                   try { var parsed=JSON.parse(script.textContent||""); if(parsed) roots.push(parsed); } catch(e) {}
                                 });
