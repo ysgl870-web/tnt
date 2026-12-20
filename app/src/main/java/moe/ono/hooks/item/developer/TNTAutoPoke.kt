@@ -646,7 +646,7 @@ internal object TNTAutoPoke {
                     dialog.dismiss()
                 }
             }
-            dialog.showTNTStarfield(context)
+            dialog.show()
         }
     }
 
