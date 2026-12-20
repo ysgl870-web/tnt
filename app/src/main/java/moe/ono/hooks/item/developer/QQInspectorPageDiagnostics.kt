@@ -112,6 +112,27 @@ internal object QQInspectorDiagnostics {
             .setNegativeButton("关闭", null)
             .create()
         dialog.show()
+        // QQ's host theme can be dark while TNT's diagnostic surface is paper-light.
+        // Explicitly style framework-owned title and action buttons as well as the report body.
+        val alertTitleId = activity.resources.getIdentifier("alertTitle", "id", "android")
+        dialog.findViewById<TextView>(alertTitleId)?.apply {
+            setTextColor(TNTColors.ink)
+            textSize = 16f
+            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+        }
+        dialog.getButton(android.app.Dialog.BUTTON_POSITIVE)?.apply {
+            setTextColor(TNTColors.accent)
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        dialog.getButton(android.app.Dialog.BUTTON_NEUTRAL)?.apply {
+            setTextColor(TNTColors.accentWarm)
+            textSize = 13f
+        }
+        dialog.getButton(android.app.Dialog.BUTTON_NEGATIVE)?.apply {
+            setTextColor(TNTColors.textMuted)
+            textSize = 13f
+        }
         dialog.window?.let { window ->
             val metrics = activity.resources.displayMetrics
             window.setBackgroundDrawable(GradientDrawable().apply {
@@ -119,6 +140,9 @@ internal object QQInspectorDiagnostics {
                 setColor(TNTColors.paperBright)
                 setStroke(dp(1), TNTColors.paperLine.toInt())
             })
+            window.decorView.setBackgroundColor(TNTColors.paperBright)
+            window.navigationBarColor = TNTColors.paperBright
+            window.statusBarColor = TNTColors.paperBright
             window.setLayout(
                 (metrics.widthPixels * .92f).toInt().coerceAtMost(dp(520)),
                 (metrics.heightPixels * .86f).toInt().coerceAtMost(dp(720))
