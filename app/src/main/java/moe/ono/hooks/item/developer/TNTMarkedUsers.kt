@@ -1317,7 +1317,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
 
 
     private val avatarMotionStyles = linkedMapOf(
-        "dance" to "自由舞步", "wave" to "挥手互动", "run" to "奔跑动作",
+        "dance" to "自由舞步", "basketball" to "篮球运球", "wave" to "挥手互动", "run" to "奔跑动作",
         "jump" to "弹跳律动", "groove" to "律动摇摆"
     )
 
@@ -1691,6 +1691,31 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             val sway = kotlin.math.sin(phase)
             val bounce = kotlin.math.abs(kotlin.math.sin(phase * 0.5f))
             when (style) {
+                "basketball" -> {
+                    // Low stance and alternating dribble arm: based on the Hoops sample's
+                    // avatar-team basketball concept, without importing its unrelated hooks.
+                    val dribble = kotlin.math.sin(phase * 1.6f)
+                    pose[4] += 0.025f
+                    pose[5] += 0.055f
+                    pose[10] = 0.28f + 0.05f * dribble
+                    pose[11] = 0.38f
+                    pose[12] = 0.34f + 0.06f * dribble
+                    pose[13] = 0.42f + 0.08f * kotlin.math.abs(dribble)
+                    pose[14] = 0.38f + 0.08f * dribble
+                    pose[15] = 0.56f + 0.10f * kotlin.math.abs(dribble)
+                    pose[16] = 0.46f + 0.10f * dribble
+                    pose[17] = 0.48f + 0.08f * kotlin.math.abs(dribble)
+                    pose[22] = 0.02f
+                    pose[23] = 0.66f
+                    pose[24] = -0.20f - 0.05f * dribble
+                    pose[25] = 0.80f
+                    pose[26] = -0.34f
+                    pose[27] = 0.98f
+                    pose[28] = 0.24f + 0.05f * dribble
+                    pose[29] = 0.80f
+                    pose[30] = 0.36f
+                    pose[31] = 0.98f
+                }
                 "wave" -> {
                     pose[10] = -0.30f + 0.08f * sway
                     pose[11] = 0.18f + 0.06f * kotlin.math.sin(phase * 1.7f)
@@ -1806,6 +1831,24 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                     val t = step.toFloat() / steps
                     drawAvatar(p1.x + dx*t, p1.y + dy*t)
                 }
+            }
+            if (style == "basketball") {
+                val phase = beat * 1.6f
+                val side = kotlin.math.sin(phase)
+                val ballX = cx + bodyWidth * (0.43f + 0.12f * side)
+                val ballY = top + bodyHeight * (0.57f + 0.20f * kotlin.math.abs(side))
+                val ballRadius = avatarRadius * 1.9f
+                avatarRect.set(ballX - ballRadius, ballY - ballRadius, ballX + ballRadius, ballY + ballRadius)
+                paint.style = Paint.Style.FILL
+                paint.color = 0xFFF28A28.toInt()
+                canvas.drawCircle(ballX, ballY, ballRadius, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = maxOf(1.2f, avatarRadius * 0.16f)
+                paint.color = 0xFF57331D.toInt()
+                canvas.drawArc(avatarRect, 0f, 180f, false, paint)
+                canvas.drawArc(avatarRect, 180f, 180f, false, paint)
+                canvas.drawLine(ballX - ballRadius, ballY, ballX + ballRadius, ballY, paint)
+                canvas.drawLine(ballX, ballY - ballRadius, ballX, ballY + ballRadius, paint)
             }
             if (now <= previewUntil || ConfigManager.getDefaultConfig().getBooleanOrFalse(KEY_AVATAR_MOTION_ENABLED)) {
                 postInvalidateDelayed(33L)
