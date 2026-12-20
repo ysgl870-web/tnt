@@ -1518,6 +1518,8 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         private data class Joint(val x: Float, val y: Float)
         private val density = resources.displayMetrics.density.coerceAtLeast(1f)
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val avatarRect = RectF()
+        private val avatarClip = Path()
         private val avatars = ArrayList<Bitmap>()
         private var avatarPaths: List<String> = emptyList()
         private var style = "dance"
@@ -1695,22 +1697,20 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             fun drawAvatar(x: Float, y: Float) {
                 val bitmap = avatars[stamp % avatars.size]
                 stamp++
-                val rect = RectF(x-avatarRadius, y-avatarRadius, x+avatarRadius, y+avatarRadius)
+                avatarRect.set(x-avatarRadius, y-avatarRadius, x+avatarRadius, y+avatarRadius)
                 val radius = avatarRadius * 0.27f
+                avatarClip.reset()
+                avatarClip.addRoundRect(avatarRect, radius, radius, Path.Direction.CW)
                 paint.style = Paint.Style.FILL
                 paint.alpha = 255
-                paint.setShadowLayer(dp(1).toFloat(), 0f, dp(1).toFloat(), 0x55000000)
-                canvas.drawRoundRect(rect, radius, radius, paint)
                 canvas.save()
-                val clip = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
-                canvas.clipPath(clip)
-                canvas.drawBitmap(bitmap, null, rect, paint)
+                canvas.clipPath(avatarClip)
+                canvas.drawBitmap(bitmap, null, avatarRect, paint)
                 canvas.restore()
-                paint.clearShadowLayer()
                 paint.style = Paint.Style.STROKE
-                paint.strokeWidth = maxOf(1f, dp(0).toFloat())
+                paint.strokeWidth = 1f
                 paint.color = 0x66FFFFFF
-                canvas.drawRoundRect(rect, radius, radius, paint)
+                canvas.drawRoundRect(avatarRect, radius, radius, paint)
             }
             // Sample every limb densely. A small overlap makes the avatar mosaic read
             // as one continuous dancing person, just like the video.
