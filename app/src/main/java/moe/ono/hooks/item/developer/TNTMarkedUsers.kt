@@ -10,8 +10,10 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Path
 import android.graphics.drawable.Drawable
 import android.view.View
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.Gravity
 import android.view.ViewGroup
@@ -69,6 +71,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
     private val badges = WeakHashMap<View, MarkBadgeDrawable>()
     private val renderedRows = WeakHashMap<View, MsgRecord>()
     private val installedFor = WeakHashMap<ClassLoader, Boolean>()
+    private val lastEffectAt = HashMap<String, Long>()
 
     fun install(loader: ClassLoader) {
         // Registered through QQMessageViewListener below; avoid relying on a guessed
@@ -323,11 +326,11 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
     }
 
     private val effectOptions = linkedMapOf(
-        "stars" to "星星划过（消息徽标闪耀）",
-        "crack" to "屏幕碎裂纹理（头像区域）",
+        "stars" to "星光横穿屏幕（大范围动画）",
+        "crack" to "屏幕碎裂（消息附近全屏裂纹）",
         "name_color" to "昵称/消息强调色",
         "emoji" to "搞怪表情徽标",
-        "pea" to "豌豆射手宠物特效"
+        "pea" to "远距离豌豆射手（向标记用户发射）"
     )
 
     private fun globalEffects(): Set<String> = runCatching {
@@ -443,7 +446,9 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             .setPositiveButton("创建 / 更新宠物") { _, _ ->
                 val selected = members.filterIndexed { index, _ -> checked[index] }
                 val withoutAvatar = selected.filter { !File(it.avatarPath).isFile }
-                savePetIds(selected.filter { File(it.avatarPath).isFile }.map { it.uin }.toSet())
+                val activeIds = selected.filter { File(it.avatarPath).isFile }.map { it.uin }.toSet()
+                savePetIds(activeIds)
+                // Reconcile both additions and removals; unchecked pets must disappear immediately.
                 showPetOverlays()
                 Toast.makeText(context,
                     if (withoutAvatar.isEmpty()) "已更新 QQ 界面宠物" else "部分头像尚未捕获，请在群聊中等对应用户发言后重试",
@@ -464,6 +469,16 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         if (activity.isFinishing || activity.isDestroyed) return
         val root = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
         val pets = readPetIds()
+        val activeTags = pets.map { "tnt_pet_$it" }.toSet()
+        // Remove stale overlay views when a pet is unchecked or its record was deleted.
+        for (index in root.childCount - 1 downTo 0) {
+            val child = root.getChildAt(index)
+            val tag = child.tag as? String
+            if (tag?.startsWith("tnt_pet_") == true && tag !in activeTags) {
+                child.animate().alpha(0f).scaleX(0.75f).scaleY(0.75f).setDuration(140L)
+                    .withEndAction { (child.parent as? ViewGroup)?.removeView(child) }.start()
+            }
+        }
         val members = readMembers()
         val positions = runCatching {
             JSONObject(ConfigManager.getDefaultConfig().getStringOrDefault(KEY_PET_POSITIONS, "{}"))
@@ -473,45 +488,80 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             val member = members[uin] ?: return@forEachIndexed
             val tagName = "tnt_pet_$uin"
             if (root.findViewWithTag<View>(tagName) != null) return@forEachIndexed
-            val card = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(dp(activity, 7), dp(activity, 7), dp(activity, 7), dp(activity, 7))
-                background = TNTUi.rounded(activity, TNTColors.paperBright, TNTColors.accentWarm, 16)
+            // A little character rather than a flat avatar tile: speech bubble, ears,
+            // round portrait, paws and a name tag form a recognizable chat pet.
+            val card = FrameLayout(activity).apply {
                 tag = tagName
-                elevation = dp(activity, 8).toFloat()
+                background = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+                elevation = dp(activity, 10).toFloat()
+                isClickable = true
+                contentDescription = "TNT 宠物 " + member.name
+            }
+            val bubble = TextView(activity).apply {
+                text = sayings.random()
+                textSize = 11f
+                setTextColor(Color.rgb(58, 49, 70))
+                maxLines = 2
+                gravity = Gravity.CENTER
+                setPadding(dp(activity, 8), dp(activity, 5), dp(activity, 8), dp(activity, 5))
+                background = TNTUi.rounded(activity, Color.WHITE, 0xFFFFC857.toInt(), 14)
+                elevation = dp(activity, 3).toFloat()
+            }
+            card.addView(bubble, FrameLayout.LayoutParams(dp(activity, 104), FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            })
+            val ears = TextView(activity).apply {
+                text = "ฅ^•ﻌ•^ฅ"
+                textSize = 20f
+                gravity = Gravity.CENTER
+                setTextColor(0xFF8C5B37.toInt())
+            }
+            card.addView(ears, FrameLayout.LayoutParams(dp(activity, 82), dp(activity, 30)).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                topMargin = dp(activity, 32)
+            })
+            val avatarFrame = FrameLayout(activity).apply {
+                background = TNTUi.rounded(activity, 0xFFFFE9C7.toInt(), 0xFFFFB84D.toInt(), 32)
+                clipToOutline = true
+                elevation = dp(activity, 5).toFloat()
             }
             val avatar = ImageView(activity).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 val bitmap = BitmapFactory.decodeFile(member.avatarPath)
                 if (bitmap != null) setImageBitmap(bitmap) else setImageResource(android.R.drawable.sym_def_app_icon)
+                clipToOutline = true
+                background = TNTUi.rounded(activity, Color.WHITE, Color.TRANSPARENT, 30)
             }
-            card.addView(avatar, LinearLayout.LayoutParams(dp(activity, 48), dp(activity, 48)))
-            card.addView(TextView(activity).apply {
-                text = member.name.ifBlank { uin }
-                textSize = 10f
-                setTextColor(TNTColors.ink)
-                maxLines = 1
+            avatarFrame.addView(avatar, FrameLayout.LayoutParams(dp(activity, 58), dp(activity, 58), Gravity.CENTER))
+            card.addView(avatarFrame, FrameLayout.LayoutParams(dp(activity, 62), dp(activity, 62)).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                topMargin = dp(activity, 49)
             })
-            val bubble = TextView(activity).apply {
-                text = sayings.random()
+            card.addView(TextView(activity).apply {
+                text = "🐾  " + member.name.ifBlank { uin } + "  🐾"
                 textSize = 10f
-                setTextColor(TNTColors.accentWarm)
-                maxLines = 2
+                setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
-            }
-            card.addView(bubble)
+                maxLines = 1
+                setPadding(dp(activity, 7), dp(activity, 3), dp(activity, 7), dp(activity, 3))
+                background = TNTUi.rounded(activity, 0xFF7652A2.toInt(), 0xFFBDA3E8.toInt(), 20)
+            }, FrameLayout.LayoutParams(dp(activity, 104), FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                topMargin = dp(activity, 114)
+            })
             card.setOnClickListener {
                 bubble.text = sayings.filterNot { line -> line == bubble.text }.randomOrNull() ?: sayings.random()
+                card.animate().rotationBy(if (card.rotation == 0f) 5f else -5f).setDuration(150L)
+                    .withEndAction { card.animate().rotation(0f).setDuration(150L).start() }.start()
             }
             var downX = 0f
             var downY = 0f
             var startLeft = 0
             var startTop = 0
             val position = positions.optJSONObject(uin) ?: JSONObject()
-            val params = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
-                leftMargin = position.optInt("x", dp(activity, 12 + index * 82))
-                topMargin = position.optInt("y", dp(activity, 180 + index * 24))
+            val params = FrameLayout.LayoutParams(dp(activity, 112), dp(activity, 148)).apply {
+                leftMargin = position.optInt("x", dp(activity, 12 + index * 116))
+                topMargin = position.optInt("y", dp(activity, 190 + index * 32))
                 gravity = Gravity.TOP or Gravity.START
             }
             card.setOnTouchListener { view, event ->
@@ -556,6 +606,162 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         ids.forEach { uin -> root.findViewWithTag<View>("tnt_pet_$uin")?.let { root.removeView(it) } }
     }
 
+    private fun triggerScreenEffects(row: View, member: MarkedMember, effects: Set<String>) {
+        val now = SystemClock.uptimeMillis()
+        synchronized(lastEffectAt) {
+            val previous = lastEffectAt[member.uin] ?: 0L
+            if (now - previous < 3_500L) return
+            lastEffectAt[member.uin] = now
+            if (lastEffectAt.size > 128) lastEffectAt.entries.removeAll { now - it.value > 60_000L }
+        }
+        val activity = ContextUtils.getCurrentActivity() ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        val root = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
+        val avatar = findAvatar(row)
+        val point = IntArray(2)
+        val rootPoint = IntArray(2)
+        (avatar ?: row).getLocationOnScreen(point)
+        root.getLocationOnScreen(rootPoint)
+        val targetX = (point[0] - rootPoint[0] + (avatar?.width ?: row.width) / 2f).coerceIn(0f, root.width.toFloat())
+        val targetY = (point[1] - rootPoint[1] + (avatar?.height ?: row.height) / 2f).coerceIn(0f, root.height.toFloat())
+        val overlay = ScreenEffectOverlay(activity, effects, targetX, targetY).apply {
+            tag = "tnt_mark_screen_effect"
+            isClickable = false
+            isFocusable = false
+        }
+        root.addView(overlay, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        overlay.postDelayed({
+            (overlay.parent as? ViewGroup)?.removeView(overlay)
+        }, 1_900L)
+    }
+
+    private class ScreenEffectOverlay(
+        context: Context,
+        private val effects: Set<String>,
+        private val targetX: Float,
+        private val targetY: Float
+    ) : View(context) {
+        private val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        private val started = SystemClock.uptimeMillis()
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val elapsed = SystemClock.uptimeMillis() - started
+            val progress = (elapsed / 1_650f).coerceIn(0f, 1f)
+            val fade = (1f - progress).coerceIn(0f, 1f)
+            if ("stars" in effects) drawStarTrail(canvas, progress, fade)
+            if ("crack" in effects) drawScreenCrack(canvas, progress, fade)
+            if ("pea" in effects) drawPeaShooter(canvas, progress, fade)
+            if (elapsed < 1_650L) postInvalidateDelayed(16L)
+        }
+
+        private fun drawStarTrail(canvas: Canvas, progress: Float, fade: Float) {
+            val y = height * 0.27f
+            val x = -dp(80) + (width + dp(160)) * progress
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(5).toFloat()
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.color = 0xFFFFD45E.toInt()
+            paint.alpha = (220 * fade).toInt()
+            canvas.drawLine(x - dp(95), y + dp(24), x, y, paint)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.WHITE
+            paint.alpha = (245 * fade).toInt()
+            canvas.drawCircle(x, y, dp(8).toFloat(), paint)
+            paint.color = 0xFFFFC94F.toInt()
+            canvas.drawCircle(x, y, dp(15).toFloat(), paint)
+            for (index in 0..4) {
+                val sx = (x - dp(55) + index * dp(27)).coerceIn(0f, width.toFloat())
+                val sy = y + kotlin.math.sin((index + progress * 7.0) * 1.4).toFloat() * dp(20)
+                drawStar(canvas, sx, sy, dp(if (index % 2 == 0) 10 else 6).toFloat(), fade)
+            }
+        }
+
+        private fun drawStar(canvas: Canvas, cx: Float, cy: Float, radius: Float, fade: Float) {
+            val path = Path()
+            for (index in 0 until 10) {
+                val angle = Math.PI * index / 5.0 - Math.PI / 2.0
+                val r = if (index % 2 == 0) radius else radius * 0.42f
+                val x = cx + kotlin.math.cos(angle).toFloat() * r
+                val y = cy + kotlin.math.sin(angle).toFloat() * r
+                if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+            paint.style = Paint.Style.FILL
+            paint.color = 0xFFFFD54F.toInt()
+            paint.alpha = (255 * fade).toInt()
+            canvas.drawPath(path, paint)
+        }
+
+        private fun drawScreenCrack(canvas: Canvas, progress: Float, fade: Float) {
+            val radius = dp(34) + dp(130) * progress
+            val path = Path()
+            for (ray in 0 until 12) {
+                val angle = Math.PI * 2.0 * ray / 12.0
+                val x1 = targetX + kotlin.math.cos(angle).toFloat() * dp(10)
+                val y1 = targetY + kotlin.math.sin(angle).toFloat() * dp(10)
+                val x2 = targetX + kotlin.math.cos(angle + 0.10).toFloat() * radius * 0.55f
+                val y2 = targetY + kotlin.math.sin(angle + 0.10).toFloat() * radius * 0.55f
+                val x3 = targetX + kotlin.math.cos(angle).toFloat() * radius
+                val y3 = targetY + kotlin.math.sin(angle).toFloat() * radius
+                path.moveTo(x1, y1); path.lineTo(x2, y2); path.lineTo(x3, y3)
+            }
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(4).toFloat()
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.color = 0xFFBDEBFF.toInt()
+            paint.alpha = (230 * fade).toInt()
+            canvas.drawPath(path, paint)
+            paint.strokeWidth = dp(1.5f).toInt().toFloat()
+            paint.color = Color.WHITE
+            paint.alpha = (255 * fade).toInt()
+            canvas.drawPath(path, paint)
+            paint.style = Paint.Style.FILL
+            paint.color = 0x55FFFFFF
+            paint.alpha = (70 * fade).toInt()
+            canvas.drawCircle(targetX, targetY, radius * 0.35f, paint)
+        }
+
+        private fun drawPeaShooter(canvas: Canvas, progress: Float, fade: Float) {
+            val shooterX = if (targetX > width * 0.52f) dp(54).toFloat() else width - dp(54).toFloat()
+            val shooterY = height * 0.68f
+            val direction = if (targetX > shooterX) 1f else -1f
+            paint.style = Paint.Style.FILL
+            paint.color = 0xFF3B9D55.toInt(); paint.alpha = (255 * fade).toInt()
+            canvas.drawOval(shooterX - dp(23), shooterY + dp(17), shooterX + dp(23), shooterY + dp(34), paint)
+            canvas.drawOval(shooterX - dp(26), shooterY + dp(8), shooterX - dp(5), shooterY + dp(20), paint)
+            canvas.drawOval(shooterX + dp(5), shooterY + dp(8), shooterX + dp(26), shooterY + dp(20), paint)
+            paint.color = 0xFF66C65A.toInt()
+            canvas.drawCircle(shooterX, shooterY, dp(24).toFloat(), paint)
+            paint.color = 0xFF2D8C48.toInt()
+            canvas.drawOval(shooterX + direction * dp(10), shooterY - dp(16), shooterX + direction * dp(43), shooterY + dp(3), paint)
+            paint.color = 0xFF174F35.toInt()
+            canvas.drawCircle(shooterX - dp(7), shooterY - dp(4), dp(3).toFloat(), paint)
+            paint.color = Color.WHITE
+            canvas.drawCircle(shooterX - dp(8), shooterY - dp(5), dp(1).toFloat(), paint)
+            paint.color = 0xFFB7ED66.toInt()
+            for (shot in 0..2) {
+                val shotProgress = (progress * 1.35f - shot * 0.24f).coerceIn(0f, 1f)
+                if (progress * 1.35f < shot * 0.24f) continue
+                val x = shooterX + (targetX - shooterX) * shotProgress
+                val y = shooterY - dp(8) + (targetY - shooterY) * shotProgress
+                canvas.drawCircle(x, y, dp(6).toFloat(), paint)
+                paint.color = 0xFF4D9E39.toInt()
+                canvas.drawCircle(x - dp(2), y - dp(2), dp(2).toFloat(), paint)
+                paint.color = 0xFFB7ED66.toInt()
+            }
+            paint.color = 0xFFFFD166.toInt()
+            paint.textSize = dp(12).toFloat()
+            paint.alpha = (255 * fade).toInt()
+            canvas.drawText("PEW!", shooterX - dp(23), shooterY + dp(53), paint)
+        }
+
+        private fun dp(value: Int): Int = (value * density + 0.5f).toInt()
+    }
+
     private fun applyToMessageRow(row: View, record: MsgRecord) {
         synchronized(renderedRows) { renderedRows[row] = record }
         // Restore previous colors first because QQ recycles view holders for different senders.
@@ -571,6 +777,9 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         if ("name_color" in effects) highlightSenderName(row, member.name)
         attachBadge(row, member, effects)
         capturePetAvatar(row, member)
+        if (effects.any { it == "stars" || it == "crack" || it == "pea" }) {
+            row.post { triggerScreenEffects(row, member, effects) }
+        }
         if (readPetIds().isNotEmpty()) row.post { showPetOverlays() }
     }
 
@@ -779,41 +988,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             canvas.drawRoundRect(badge, 7f * density, 7f * density, fillPaint)
             canvas.drawText(label, badge.left + 6f * density, badge.top + 11.8f * density, textPaint)
 
-            if ("stars" in effects) {
-                val sparkle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = 0xFFFFC857.toInt()
-                    textSize = 13f * density
-                    typeface = android.graphics.Typeface.DEFAULT_BOLD
-                }
-                canvas.drawText("✦", rect.left - 2f * density, rect.top + 7f * density, sparkle)
-                canvas.drawText("✧", rect.right - 8f * density, rect.top + 14f * density, sparkle)
-                canvas.drawText("✦", rect.right - 2f * density, rect.bottom - 2f * density, sparkle)
-            }
-            if ("crack" in effects) {
-                val crack = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.WHITE
-                    alpha = 220
-                    style = Paint.Style.STROKE
-                    strokeWidth = 1.5f * density
-                }
-                val path = android.graphics.Path().apply {
-                    moveTo(rect.centerX(), rect.top + rect.height() * .18f)
-                    lineTo(rect.centerX() - 4f * density, rect.centerY() - 2f * density)
-                    lineTo(rect.centerX() + 2f * density, rect.centerY() + 1f * density)
-                    lineTo(rect.right - 5f * density, rect.bottom - 4f * density)
-                    moveTo(rect.centerX() - 4f * density, rect.centerY() - 2f * density)
-                    lineTo(rect.left + 5f * density, rect.centerY() + 4f * density)
-                }
-                canvas.drawPath(path, crack)
-            }
-            if ("pea" in effects) {
-                val plant = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3A9D55.toInt(); style = Paint.Style.FILL }
-                val pea = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF8BD34A.toInt(); style = Paint.Style.FILL }
-                val x = (rect.right + 5f * density).coerceAtMost(bounds.width().toFloat() - 9f * density)
-                val y = (rect.bottom - 5f * density).coerceAtMost(bounds.height().toFloat() - 5f * density)
-                canvas.drawOval(x - 4f * density, y - 9f * density, x + 4f * density, y + 3f * density, plant)
-                canvas.drawCircle((x + 10f * density).coerceAtMost(bounds.width().toFloat() - 3f * density), y - 5f * density, 3f * density, pea)
-            }
+            // Large stars, cracks and the pea-shooter are rendered in a screen overlay, not here.
         }
 
         override fun setAlpha(alpha: Int) {
