@@ -187,22 +187,6 @@ internal object TNTAutoPoke {
         }
     }
 
-    internal fun observeMessageRecord(record: com.tencent.qqnt.kernel.nativeinterface.MsgRecord, loader: ClassLoader) {
-        hostLoader = loader
-        val chatType = runCatching { record.chatType }.getOrDefault(-1)
-        val peer = runCatching { record.peerUid }.getOrDefault("").toString()
-        if (chatType != moe.ono.bridge.ntapi.ChatTypeConstants.GROUP || peer.isBlank()) {
-            if (currentGroupUin.isNotBlank()) leaveGroup()
-            return
-        }
-        val group = resolveUidToUin(peer, loader)
-        if (group.toLongOrNull() == null) return
-        if (currentGroupUin != group) {
-            currentGroupUin = group
-            onGroupEntered(group, loader)
-        }
-    }
-
     internal fun currentGroup(): String = currentGroupUin
 
     internal fun fetchCurrentGroupMembers(callback: (List<TNTGroupMember>) -> Unit) {

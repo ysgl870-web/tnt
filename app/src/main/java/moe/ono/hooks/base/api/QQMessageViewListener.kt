@@ -84,15 +84,6 @@ class QQMessageViewListener : ApiHookItem() {
             moe.ono.hooks.item.developer.TNTMarkedUsers.onViewUpdateAfter(msgView, msgRecord)
         }.onFailure { Logger.w("TNT message observer failed: " + it.javaClass.simpleName) }
 
-        // The actual message record is a more reliable source of current group identity
-        // than probing QQ's obfuscated AIO builder method names.
-        runCatching {
-            moe.ono.hooks.item.developer.TNTAutoPoke.observeMessageRecord(
-                msgRecord,
-                msgRecord.javaClass.classLoader ?: this.javaClass.classLoader
-            )
-        }.onFailure { Logger.w("TNT auto-poke group context update failed: " + it.javaClass.simpleName) }
-
         val peerUid = msgRecord.peerUid
         val msgSeq = msgRecord.msgSeq
         val isSendBySelf = msgRecord.senderUin == QAppUtils.getCurrentUin().toLong()
