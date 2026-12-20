@@ -10,6 +10,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.util.Base64
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
@@ -18,6 +19,7 @@ import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -36,6 +38,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
@@ -101,6 +104,121 @@ object TNTFontLibrary {
     }
 
     fun count(): Int = read().length()
+
+    /** Export QQ font metadata and small local TTF/OTF files for the user's own QQ account. */
+    fun exportCloudJson(): String {
+        val rows = read()
+        require(rows.length() <= 100) { "字体收藏超过云端单次 100 条限制，请先清理重复记录" }
+        val fonts = JSONArray()
+        var totalBytes = 0L
+        for (index in 0 until rows.length()) {
+            val row = rows.optJSONObject(index) ?: continue
+            val id = row.optString("id").trim()
+            if (!id.matches(Regex("[A-Za-z0-9._:-]{1,120}"))) continue
+            val fontId = row.optInt("fontId", 0)
+            val item = JSONObject()
+                .put("id", id)
+                .put("fontId", fontId)
+                .put("name", row.optString("name").ifBlank { id }.take(80))
+                .put("imageUrl", row.optString("imageUrl"))
+            val localPath = row.optString("ttfPath")
+            if (localPath.isNotBlank()) {
+                val file = File(localPath)
+                require(file.isFile && file.length() > 0L) { "字体文件不存在：${row.optString("name")}" }
+                require(file.length() <= 2L * 1024L * 1024L) { "字体文件超过单个 2 MB 限制：${file.name}" }
+                val bytes = file.readBytes()
+                val magic = if (bytes.size >= 4) String(bytes, 0, 4, Charsets.US_ASCII) else ""
+                val format = when {
+                    bytes.copyOfRange(0, 4).contentEquals(byteArrayOf(0, 1, 0, 0)) -> "ttf"
+                    magic == "OTTO" -> "otf"
+                    magic == "wOFF" -> "woff"
+                    magic == "wOF2" -> "woff2"
+                    else -> throw IllegalArgumentException("字体文件格式不受支持：${file.name}")
+                }
+                totalBytes += bytes.size
+                require(totalBytes <= 5L * 1024L * 1024L) { "字体文件总量超过 5 MB 限制，请分批上传" }
+                item.put("format", format)
+                    .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                    .put("sha256", MessageDigest.getInstance("SHA-256").digest(bytes)
+                        .joinToString("") { "%02x".format(it) })
+            }
+            fonts.put(item)
+        }
+        require(fonts.length() > 0) { "字体库为空，没有可上传的数据" }
+        return JSONObject().put("format", "TNT-FONTS").put("version", 1)
+            .put("exportedAt", System.currentTimeMillis()).put("fonts", fonts).toString()
+    }
+
+    /** Merge downloaded fonts by stable font ID. Local files are restored into TNT's private folder. */
+    fun importCloudJson(context: Context, raw: String): Int {
+        val root = JSONObject(raw)
+        val fonts = root.optJSONObject("backup")?.optJSONArray("fonts")
+            ?: root.optJSONArray("fonts")
+            ?: root.optJSONObject("data")?.optJSONObject("backup")?.optJSONArray("fonts")
+            ?: throw IllegalArgumentException("云端字体备份缺少 fonts 列表")
+        val current = read()
+        val fontDir = File(context.filesDir, "tnt_fonts/cloud")
+        var merged = 0
+        for (index in 0 until fonts.length()) {
+            val incoming = fonts.optJSONObject(index) ?: continue
+            val id = incoming.optString("id").trim()
+            if (!id.matches(Regex("[A-Za-z0-9._:-]{1,120}"))) continue
+            val name = incoming.optString("name").trim().ifBlank { id }.take(80)
+            val fontId = incoming.optInt("fontId", 0)
+            var restoredPath = ""
+            val encoded = incoming.optString("data")
+            if (encoded.isNotBlank()) {
+                val bytes = runCatching { Base64.decode(encoded, Base64.DEFAULT) }
+                    .getOrElse { throw IllegalArgumentException("字体数据损坏：$name") }
+                require(bytes.isNotEmpty() && bytes.size <= 2 * 1024 * 1024) { "字体文件大小无效：$name" }
+                val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
+                    .joinToString("") { "%02x".format(it) }
+                val expected = incoming.optString("sha256")
+                require(expected.isBlank() || expected.equals(hash, true)) { "字体 SHA-256 校验失败：$name" }
+                val magic = if (bytes.size >= 4) String(bytes, 0, 4, Charsets.US_ASCII) else ""
+                val format = when {
+                    bytes.copyOfRange(0, 4).contentEquals(byteArrayOf(0, 1, 0, 0)) -> "ttf"
+                    magic == "OTTO" -> "otf"
+                    magic == "wOFF" -> "woff"
+                    magic == "wOF2" -> "woff2"
+                    else -> throw IllegalArgumentException("字体文件格式不受支持：$name")
+                }
+                if (!fontDir.exists() && !fontDir.mkdirs()) throw IllegalStateException("无法创建本地字体目录")
+                val safeName = id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
+                val target = File(fontDir, "$safeName.$format")
+                val temp = File(fontDir, "$safeName.$format.tmp")
+                FileOutputStream(temp).use { output ->
+                    output.write(bytes)
+                    output.fd.sync()
+                }
+                if (!temp.renameTo(target)) {
+                    temp.copyTo(target, overwrite = true)
+                    temp.delete()
+                }
+                restoredPath = target.absolutePath
+                if (format == "ttf" || format == "otf") {
+                    runCatching { Typeface.createFromFile(target) }.onSuccess {
+                        typefaceCache[target.absolutePath] = it
+                    }
+                }
+            }
+            var old: JSONObject? = null
+            for (position in 0 until current.length()) {
+                val candidate = current.optJSONObject(position) ?: continue
+                if (candidate.optString("id") == id) { old = candidate; break }
+            }
+            val row = old ?: JSONObject().put("id", id).also { current.put(it) }
+            row.put("id", id).put("fontId", fontId).put("name", name)
+            if (incoming.optString("imageUrl").startsWith("https://")) row.put("imageUrl", incoming.optString("imageUrl"))
+            if (restoredPath.isNotBlank()) {
+                row.put("ttfPath", restoredPath).put("size", File(restoredPath).length())
+            }
+            if (fontId > 0 && !row.has("createdAt")) row.put("createdAt", System.currentTimeMillis())
+            merged++
+        }
+        persist(current)
+        return merged
+    }
 
     fun addFontId(fontId: Int, name: String? = null, note: String? = null): JSONObject? {
         if (fontId <= 0) return null
@@ -282,6 +400,41 @@ object TNTFontLibrary {
             setTextColor(TNTColors.textSecondary)
             setPadding(0, 0, 0, 10)
         })
+        val cloudActions = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(context, 4), 0, dp(context, 12))
+        }
+        cloudActions.addView(Button(context).apply {
+            text = "上传字体到云端"
+            isAllCaps = false
+            setOnClickListener {
+                runCatching { exportCloudJson() }.onSuccess { payload ->
+                    moe.ono.util.TNTCloudPresence.uploadFontBackup(payload) { ok, message ->
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure {
+                    Toast.makeText(context, "准备字体备份失败：${it.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(context, 44), 1f).apply { marginEnd = dp(context, 6) })
+        cloudActions.addView(Button(context).apply {
+            text = "从云端下发"
+            isAllCaps = false
+            setOnClickListener {
+                moe.ono.util.TNTCloudPresence.downloadFontBackup { ok, payload, message ->
+                    if (ok) {
+                        runCatching { importCloudJson(context, payload) }.onSuccess { count ->
+                            Toast.makeText(context, "字体同步完成：合并 $count 条 · $message", Toast.LENGTH_LONG).show()
+                        }.onFailure {
+                            Toast.makeText(context, "字体下载成功，但本地合并失败：${it.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
+                        }
+                    } else Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }, LinearLayout.LayoutParams(0, dp(context, 44), 1f).apply { marginStart = dp(context, 6) })
+        root.addView(cloudActions, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
         if (rows.length() == 0) {
             root.addView(TextView(context).apply {
                 text = "字体库为空。开启「字体库与重定向」后，收到带字体的消息会自动收录；也可以手动添加字体 ID 或导入 TTF/OTF。"
