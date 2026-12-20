@@ -44,48 +44,77 @@ public class NativeCoreBridge {
      * @param ctx Application context
      * @throws LinkageError if failed to load native library
      */
-    public static void initializeMmkvForPrimaryNativeLibrary(@NonNull Context ctx) {
+    public static synchronized void initializeMmkvForPrimaryNativeLibrary(@NonNull Context ctx) {
         if (sPrimaryNativeLibraryInitialized) {
             return;
         }
-        File filesDir = ctx.getExternalMediaDirs()[0];
-        if (filesDir == null) {
-            filesDir = ctx.getFilesDir();
+
+        // Never place durable module settings on shared/external media storage.
+        // Android may expose a different external-media mount after QQ is restarted,
+        // which makes MMKV appear empty even though the previous database still exists.
+        // Internal app filesDir is stable for the lifetime of the QQ installation.
+        File mmkvDir = new File(ctx.getFilesDir(), "tnt_mmkv");
+        if (!mmkvDir.exists() && !mmkvDir.mkdirs() && !mmkvDir.isDirectory()) {
+            throw new IllegalStateException("Cannot create private TNT MMKV directory: " + mmkvDir);
         }
 
-        File mmkvDir = new File(filesDir, "ono_mmkv");
-        if (!mmkvDir.exists()) {
-            mmkvDir.mkdirs();
-        }
-        // MMKV requires a ".tmp" cache directory, we have to create it manually
-        File cacheDir = new File(mmkvDir, ".tmp");
-        if (!cacheDir.exists()) {
-            cacheDir.mkdir();
-        }
-        File oldDir = new File(ctx.getFilesDir(), "ono_mmkv");
-        if (oldDir.exists() && oldDir.isDirectory()) {
-            File[] files = oldDir.listFiles();
-            if (files == null) return;
+        // Migrate databases written by previous TNT/Ono versions. Copy, do not move:
+        // if migration is interrupted, the old database remains available for retry.
+        File legacyInternalDir = new File(ctx.getFilesDir(), "ono_mmkv");
+        migrateLegacyMmkvDirectory(legacyInternalDir, mmkvDir);
 
-            for (File src : files) {
-                if (!src.isFile()) continue;
-                File dest = new File(mmkvDir, src.getName());
-                if (!dest.exists()) {
-                    try {
-                        copyFile(src, dest);
-                        Logger.i("Copy config file: " + src.getName());
-                    } catch (IOException e) {
-                        Logger.e(e);
-                    }
-                }
+        File[] externalMediaDirs = ctx.getExternalMediaDirs();
+        if (externalMediaDirs != null) {
+            for (File externalMediaDir : externalMediaDirs) {
+                if (externalMediaDir == null) continue;
+                File legacyExternalDir = new File(externalMediaDir, "ono_mmkv");
+                migrateLegacyMmkvDirectory(legacyExternalDir, mmkvDir);
             }
-
-            FileUtils.deleteFile(oldDir);
         }
+
+        // MMKV requires a ".tmp" cache directory.
+        File cacheDir = new File(mmkvDir, ".tmp");
+        if (!cacheDir.exists() && !cacheDir.mkdirs() && !cacheDir.isDirectory()) {
+            throw new IllegalStateException("Cannot create TNT MMKV cache directory: " + cacheDir);
+        }
+
         MMKV.initialize(ctx, mmkvDir.getAbsolutePath());
-        MMKV.mmkvWithID("global_config", MMKV.MULTI_PROCESS_MODE);
-        MMKV.mmkvWithID("global_cache", MMKV.MULTI_PROCESS_MODE);
+        MMKV globalConfig = MMKV.mmkvWithID("global_config", MMKV.MULTI_PROCESS_MODE);
+        MMKV globalCache = MMKV.mmkvWithID("global_cache", MMKV.MULTI_PROCESS_MODE);
+        if (globalConfig == null || globalCache == null) {
+            throw new IllegalStateException("Failed to open TNT MMKV stores at " + mmkvDir);
+        }
+        Logger.i("TNT MMKV ready: " + mmkvDir.getAbsolutePath()
+                + ", configKeys=" + globalConfig.count()
+                + ", cacheKeys=" + globalCache.count());
         sPrimaryNativeLibraryInitialized = true;
+    }
+
+    /**
+     * Copy legacy MMKV database files into the stable private directory.
+     * Existing destination files always win, and legacy sources are never deleted.
+     */
+    private static void migrateLegacyMmkvDirectory(@NonNull File sourceDir, @NonNull File targetDir) {
+        if (!sourceDir.isDirectory() || sourceDir.getAbsolutePath().equals(targetDir.getAbsolutePath())) {
+            return;
+        }
+        File[] files = sourceDir.listFiles();
+        if (files == null) {
+            Logger.w("Cannot list legacy TNT MMKV directory: " + sourceDir);
+            return;
+        }
+        for (File source : files) {
+            if (!source.isFile() || ".tmp".equals(source.getName())) continue;
+            File target = new File(targetDir, source.getName());
+            if (target.exists()) continue;
+            try {
+                copyFile(source, target);
+                Logger.i("Migrated legacy TNT MMKV file: " + source.getName()
+                        + " from " + sourceDir.getAbsolutePath());
+            } catch (IOException error) {
+                Logger.e("Failed to migrate legacy TNT MMKV file: " + source, error);
+            }
+        }
     }
 
 }
