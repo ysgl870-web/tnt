@@ -15,6 +15,7 @@ import de.robv.android.xposed.XposedHelpers;
 import moe.ono.config.ConfigManager;
 import moe.ono.hooks._core.factory.ExceptionFactory;
 import moe.ono.startup.HybridClassLoader;
+import moe.ono.util.TNTCloudPresence;
 
 /**
  * 所有hook功能的基础类,都应该要继承这个类
@@ -176,6 +177,7 @@ public abstract class BaseHookItem {
      * 真正执行接口方法的地方 ，这么写可以很便捷的捕获异常和子类重写
      */
     protected void tryExecute(XC_MethodHook.MethodHookParam param, HookAction hookAction) {
+        if (TNTCloudPresence.isAccountBanned()) return;
         try {
             hookAction.call(param);
         } catch (Throwable throwable) {
