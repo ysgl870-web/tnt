@@ -737,7 +737,9 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             paint.color = 0xFF66C65A.toInt()
             canvas.drawCircle(shooterX, shooterY, dp(24).toFloat(), paint)
             paint.color = 0xFF2D8C48.toInt()
-            canvas.drawOval(shooterX + direction * dp(10), shooterY - dp(16), shooterX + direction * dp(43), shooterY + dp(3), paint)
+            val muzzleA = shooterX + direction * dp(10)
+            val muzzleB = shooterX + direction * dp(43)
+            canvas.drawOval(minOf(muzzleA, muzzleB), shooterY - dp(16), maxOf(muzzleA, muzzleB), shooterY + dp(3), paint)
             paint.color = 0xFF174F35.toInt()
             canvas.drawCircle(shooterX - dp(7), shooterY - dp(4), dp(3).toFloat(), paint)
             paint.color = Color.WHITE
