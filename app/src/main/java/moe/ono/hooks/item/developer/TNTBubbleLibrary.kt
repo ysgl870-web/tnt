@@ -958,21 +958,46 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         return null
     }
 
+    /**
+     * Only accept a name from a structured product object whose own item ID matches.
+     * A generic page title, navigation label, login shell or unrelated "name" field
+     * is never considered a bubble name.
+     */
     private fun nameFromJson(text: String, id: String): String? {
-        val patterns = listOf(
-            Regex("""(?i)["'](?:itemName|item_name|bubbleName|bubble_name|dressName|name|title)["']\s*[:=]\s*["']([^"'\\]{2,40})["']"""),
-            Regex("""(?i)(?:itemName|bubbleName|name|title)\s*=\s*["']([^"'\\]{2,40})["']""")
-        )
-        for (pattern in patterns) {
-            pattern.findAll(text.take(300_000)).forEach { match ->
-                val value = match.groupValues[1].trim()
-                if (value.length in 2..24 &&
-                    !isGenericBubbleName(value) &&
-                    value.any { it.code > 0x4E00 }
-                ) return value
-            }
+        if (!id.matches(Regex("[0-9]{1,12}"))) return null
+        val root = runCatching { org.json.JSONTokener(text).nextValue() }.getOrNull() ?: return null
+        val idKeys = setOf("item_id", "itemid", "itemId", "goods_id", "goodsid", "goodsId",
+            "dress_id", "dressid", "dressId", "bubble_id", "bubbleid", "bubbleId", "id")
+        val nameKeys = listOf("item_name", "itemName", "goods_name", "goodsName",
+            "dress_name", "dressName", "bubble_name", "bubbleName", "name", "title")
+        fun valid(value: String): Boolean {
+            val name = value.trim().replace(Regex("\\s+"), " ")
+            return name.length in 2..32 &&
+                name.any { it.code > 0x4E00 } &&
+                !isGenericBubbleName(name) &&
+                listOf("登录", "统一", "验证", "会员", "客服", "返回", "确认", "取消", "我的装扮").none { name.contains(it) }
         }
-        return null
+        var budget = 3000
+        fun visit(value: Any?, depth: Int): String? {
+            if (value == null || depth > 12 || budget-- <= 0) return null
+            if (value is org.json.JSONObject) {
+                val keys = value.keys().asSequence().toList()
+                val matched = keys.any { key ->
+                    key in idKeys && value.opt(key)?.toString()?.trim()?.trimEnd(".0") == id
+                }
+                if (matched) {
+                    for (key in nameKeys) {
+                        val candidate = value.optString(key).trim()
+                        if (candidate.isNotBlank() && valid(candidate)) return candidate
+                    }
+                }
+                for (key in keys) visit(value.opt(key), depth + 1)?.let { return it }
+            } else if (value is org.json.JSONArray) {
+                for (index in 0 until value.length()) visit(value.opt(index), depth + 1)?.let { return it }
+            }
+            return null
+        }
+        return visit(root, 0)
     }
 
     /** QQ process context, for reading the host app's own data dir. */
@@ -1069,11 +1094,73 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 web.webViewClient = object : WebViewClient() {
                     private var attempts = 0
                     private fun inspect(view: WebView) {
-                        val js = "(function(){try{" +
-                            "var b=document.body?document.body.innerText:'';" +
-                            "var m=document.querySelector('meta[property=\\\"og:title\\\"]');" +
-                            "return JSON.stringify({t:document.title||'',og:m?m.content:'',b:b.slice(0,6000)});" +
-                            "}catch(e){return ''}})()"
+                        val js = """
+                            (function() {
+                              try {
+                                var target = "${id}";
+                                var idKeys = ["item_id","itemid","itemId","goods_id","goodsid","goodsId","dress_id","dressid","dressId","bubble_id","bubbleid","bubbleId","id"];
+                                var nameKeys = ["item_name","itemName","goods_name","goodsName","dress_name","dressName","bubble_name","bubbleName","name","title"];
+                                function valid(v) {
+                                  if (typeof v !== "string") return false;
+                                  v = v.replace(/\\s+/g," ").trim();
+                                  return v.length >= 2 && v.length <= 32 && /[\\u4e00-\\u9fff]/.test(v) &&
+                                    !/(登录|统一|安全验证|验证码|会员|客服|返回|确认|取消|我的装扮)/.test(v) &&
+                                    !/^(QQ|SVIP|VIP|TNT)(\\b|$)/i.test(v);
+                                }
+                                var seen = 0;
+                                function walk(node, depth) {
+                                  if (!node || depth > 12 || seen++ > 5000) return null;
+                                  if (Array.isArray(node)) {
+                                    for (var i=0;i<node.length;i++) { var v=walk(node[i],depth+1); if(v) return v; }
+                                    return null;
+                                  }
+                                  if (typeof node !== "object") return null;
+                                  var keys = Object.keys(node);
+                                  var matched = false;
+                                  for (var k=0;k<keys.length;k++) {
+                                    if (idKeys.indexOf(keys[k]) >= 0 && String(node[keys[k]]) === target) { matched=true; break; }
+                                  }
+                                  if (matched) {
+                                    for (var n=0;n<nameKeys.length;n++) {
+                                      var candidate = node[nameKeys[n]];
+                                      if (valid(candidate)) return candidate.replace(/\\s+/g," ").trim();
+                                    }
+                                  }
+                                  for (var j=0;j<keys.length;j++) {
+                                    var child=node[keys[j]];
+                                    if (child && typeof child === "object") { var found=walk(child,depth+1); if(found) return found; }
+                                  }
+                                  return null;
+                                }
+                                var roots = [];
+                                ["__INITIAL_STATE__","__INITIAL_DATA__","__APP_DATA__","__NUXT__","__NEXT_DATA__","__APOLLO_STATE__","__PRELOADED_STATE__"].forEach(function(k) {
+                                  try { if (window[k]) roots.push(window[k]); } catch(e) {}
+                                });
+                                Array.prototype.forEach.call(document.querySelectorAll('script[type="application/json"],script#__NEXT_DATA__,script[data-state]'),function(script) {
+                                  try { var parsed=JSON.parse(script.textContent||""); if(parsed) roots.push(parsed); } catch(e) {}
+                                });
+                                var result = null;
+                                for (var r=0;r<roots.length && !result;r++) result=walk(roots[r],0);
+                                if (!result) {
+                                  var nodes = document.querySelectorAll("[data-item-id],[data-itemid],[item-id],[data-goods-id],[data-dress-id],[data-bubble-id]");
+                                  for (var x=0;x<nodes.length && !result;x++) {
+                                    var el=nodes[x];
+                                    var vals=[el.getAttribute("data-item-id"),el.getAttribute("data-itemid"),el.getAttribute("item-id"),el.getAttribute("data-goods-id"),el.getAttribute("data-dress-id"),el.getAttribute("data-bubble-id")];
+                                    if (!vals.some(function(v){return v && String(v)===target;})) continue;
+                                    var direct=[el.getAttribute("data-item-name"),el.getAttribute("data-goods-name"),el.getAttribute("data-dress-name"),el.getAttribute("aria-label")];
+                                    for(var d=0;d<direct.length && !result;d++) if(valid(direct[d])) result=direct[d].trim();
+                                    var names=el.querySelectorAll('[data-item-name],[data-goods-name],[data-dress-name],[class*="item-name"],[class*="goods-name"],[class*="dress-name"],[class*="bubble-name"],[class*="title"]');
+                                    for(var y=0;y<names.length && !result;y++) {
+                                      var child=names[y];
+                                      var candidate=child.getAttribute("data-item-name")||child.getAttribute("data-goods-name")||child.getAttribute("data-dress-name")||child.textContent||"";
+                                      if(valid(candidate)) result=candidate.replace(/\\s+/g," ").trim();
+                                    }
+                                  }
+                                }
+                                return JSON.stringify({itemId:target, matched:!!result, name:result});
+                              } catch(e) { return JSON.stringify({itemId:"${id}",matched:false,name:null}); }
+                            })()
+                        """.trimIndent()
                         view.evaluateJavascript(js) { raw ->
                             val name = parseRenderedName(raw)
                             if (!name.isNullOrBlank() || attempts++ >= 9) {
@@ -1102,45 +1189,16 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
 
     private fun parseRenderedName(raw: String?): String? {
         if (raw.isNullOrBlank() || raw == "null") return null
-        val decoded = runCatching {
-            val json = org.json.JSONObject(org.json.JSONTokener(raw).nextValue().toString())
-            listOf(json.optString("t"), json.optString("b")).joinToString("\n")
+        val payload = runCatching {
+            org.json.JSONObject(org.json.JSONTokener(raw).nextValue().toString())
         }.getOrNull() ?: return null
-        val lines = decoded.replace("\\n", "\n")
-            .replace("\\t", " ")
-            .split('\n')
-            .map { it.replace(Regex("\\s+"), " ").trim(' ', '\t', '\r', '\u0000', '-', ':', '：') }
-            .filter { it.isNotEmpty() }
-        fun valid(value: String): Boolean =
-            value.length in 2..32 &&
-                value.any { it.code > 0x4E00 } &&
-                !value.contains("登录") &&
-                !value.contains("统一") &&
-                !value.contains("安全验证") &&
-                !value.contains("SVIP", true) &&
-                !value.contains("QQ轻松聊出趣") &&
-                !value.contains("http", true) &&
-                !value.contains("立即开通") &&
-                !value.contains("确认") &&
-                !value.contains("取消") &&
-                !value.contains("返回") &&
-                !value.contains("客服") &&
-                !value.contains("我的装扮") &&
-                !isGenericBubbleName(value)
-        // Prefer values explicitly paired with a product-name label in the rendered Kuikly page.
-        for (index in lines.indices) {
-            val line = lines[index]
-            if (line.contains("气泡名称") || line.contains("商品名称") || line.contains("装扮名称")) {
-                val sameLine = line.substringAfter("：", "").substringAfter(":", "").trim()
-                if (valid(sameLine)) return sameLine
-                for (next in index + 1..minOf(index + 2, lines.lastIndex)) {
-                    if (valid(lines[next])) return lines[next]
-                }
-            }
-        }
-        // The Kuikly page may render the product title without a field label. Ignore
-        // navigation/login text and accept a short Chinese product title; digits are allowed.
-        return lines.firstOrNull { valid(it) }
+        if (!payload.optBoolean("matched", false)) return null
+        val name = payload.optString("name").trim().replace(Regex("\\s+"), " ")
+        if (name.length !in 2..32 || !name.any { it.code > 0x4E00 } ||
+            isGenericBubbleName(name) ||
+            listOf("登录", "统一", "安全验证", "验证码", "会员", "客服", "返回", "确认", "取消", "我的装扮").any { name.contains(it) }
+        ) return null
+        return name
     }
 
     private fun persistMetadata(updated: JSONObject) {
