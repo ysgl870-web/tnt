@@ -650,10 +650,10 @@ object TNTFontLibrary {
                             "var bg=[].slice.call(document.querySelectorAll('*')).map(function(e){var v=getComputedStyle(e).backgroundImage||'';var m=v.match(/url\\([\\\"']?(.*?)[\\\"']?\\)/);return m?m[1]:''}).filter(Boolean).slice(0,100);" +
                             "var scripts=[].slice.call(document.scripts||[]).map(function(e){return e.textContent||''}).filter(function(t){return /font|dress|item|goods|name|preview/i.test(t)}).join('\\n').slice(0,12000);" +
                             "var targetId = '$fontId';" +
-                            "var idKeys=['item_id','itemId','goods_id','goodsId','dress_id','dressId','font_id','fontId','id'];" +
-                            "var nameKeys=['item_name','itemName','goods_name','goodsName','dress_name','dressName','font_name','fontName','name'];" +
+                            "var strongIdKeys=['font_id','fontId','item_id','itemId','goods_id','goodsId','dress_id','dressId','product_id','productId'];" +
+                            "var nameKeys=['font_name','fontName','item_name','itemName','goods_name','goodsName','dress_name','dressName','theme_name','themeName','sub_name','subName','str_name','strName','product_name','productName','name'];" +
                             "var imageKeys=['preview_url','previewUrl','image_url','imageUrl','cover_url','coverUrl','pic_url','picUrl','icon_url','iconUrl'];" +
-                            "function findProduct(node,depth,budget){if(!node||depth>12||budget.n++>5000)return null;if(Array.isArray(node)){for(var i=0;i<node.length;i++){var r=findProduct(node[i],depth+1,budget);if(r)return r;}return null;}if(typeof node!=='object')return null;var keys=Object.keys(node);var matched=keys.some(function(k){return idKeys.indexOf(k)>=0&&String(node[k])===targetId;});if(matched){var n='',im='';for(var a=0;a<nameKeys.length;a++){var v=node[nameKeys[a]];if(typeof v==='string'&&v.trim().length>=2&&v.trim().length<=32&&!/(登录|验证|会员|客服|返回|取消|装扮商城)/.test(v)){n=v.trim();break;}}for(var b=0;b<imageKeys.length;b++){var q=node[imageKeys[b]];if(typeof q==='string'&&/^https:\\/\\//i.test(q)){im=q;break;}}if(n||im)return {name:n,image:im};}for(var j=0;j<keys.length;j++){var child=node[keys[j]];if(child&&typeof child==='object'){var found=findProduct(child,depth+1,budget);if(found)return found;}}return null;}" +
+                            "function findProduct(node,depth,budget){if(!node||depth>14||budget.n++>7000)return null;if(Array.isArray(node)){for(var i=0;i<node.length;i++){var r=findProduct(node[i],depth+1,budget);if(r)return r;}return null;}if(typeof node!=='object')return null;var keys=Object.keys(node);var strongMatched=keys.some(function(k){return strongIdKeys.indexOf(k)>=0&&String(node[k])===targetId;});var appId=String(node.app_id||node.appId||'');var genericMatched=String(node.id||'')===targetId&&appId==='5';if(strongMatched||genericMatched){var n='',im='';for(var a=0;a<nameKeys.length;a++){var v=node[nameKeys[a]];if(typeof v==='string'&&v.trim().length>=2&&v.trim().length<=40&&!/(找回密码|忘记密码|登录|统一登录|安全验证|验证码|会员|客服|返回|取消|装扮商城)/.test(v)){n=v.trim();break;}}for(var b=0;b<imageKeys.length;b++){var q=node[imageKeys[b]];if(typeof q==='string'&&/^https:\\/\\//i.test(q)){im=q;break;}}if(n||im)return {id:targetId,name:n,image:im};}for(var j=0;j<keys.length;j++){var child=node[keys[j]];if(child&&typeof child==='object'){var found=findProduct(child,depth+1,budget);if(found)return found;}}return null;}" +
                             "var roots=[];['__INITIAL_STATE__','__INITIAL_DATA__','__APP_DATA__','__NUXT__','__NEXT_DATA__','__APOLLO_STATE__','__PRELOADED_STATE__'].forEach(function(k){try{if(window[k])roots.push(window[k]);}catch(e){}});" +
                             "[].slice.call(document.querySelectorAll('script[type=application/json],script#__NEXT_DATA__,script[data-state]')).forEach(function(el){try{roots.push(JSON.parse(el.textContent||''));}catch(e){}});" +
                             "var product=null;roots.forEach(function(root){if(!product)product=findProduct(root,0,{n:0});});" +
@@ -661,10 +661,10 @@ object TNTFontLibrary {
                             "var fetchedUrls=window.__tntFontFetchedUrls||(window.__tntFontFetchedUrls={});" +
                             "(performance.getEntriesByType('resource')||[]).map(function(e){return e.name;}).filter(function(u){try{var p=new URL(u);return p.origin===location.origin&&/(api|detail|item|goods|dress|font|vas)/i.test(p.pathname+p.search);}catch(e){return false;}}).slice(-32).forEach(function(u){if(fetchedUrls[u])return;fetchedUrls[u]=true;fetch(u,{credentials:'include'}).then(function(r){return r.text();}).then(function(t){try{var p=findProduct(JSON.parse(t),0,{n:0});if(p)window.__tntFontProduct=p;}catch(e){}}).catch(function(){});});" +
                             "var productData=window.__tntFontProduct||{};" +
-                            "return JSON.stringify({productName:productData.name||'',productImage:productData.image||'',title:document.title||'',og:m?m.content:'',body:b.slice(0,8000),images:imgs,backgrounds:bg,scripts:scripts});" +
+                            "return JSON.stringify({productId:productData.id||'',productName:productData.name||'',productImage:productData.image||'',images:imgs,backgrounds:bg});" +
                             "}catch(e){return ''}})()"
                         view.evaluateJavascript(script) { raw ->
-                            val detail = parseFontDom(raw)
+                            val detail = parseFontDom(raw, fontId)
                             if (detail?.first != null || detail?.second != null || attempts++ >= 9) {
                                 result.set(detail)
                                 latch.countDown()
@@ -691,48 +691,25 @@ object TNTFontLibrary {
         return result.get()
     }
 
-    private fun parseFontDom(raw: String?): Pair<String?, String?>? {
-        if (raw.isNullOrBlank() || raw == "null") return null
+    private fun parseFontDom(raw: String?, expectedFontId: Int): Pair<String?, String?>? {
+        if (raw.isNullOrBlank() || raw == "null" || expectedFontId <= 0) return null
         val jsonText = runCatching {
             org.json.JSONObject(org.json.JSONTokener(raw).nextValue().toString())
         }.getOrNull() ?: return null
-        val title = jsonText.optString("title")
-        val og = jsonText.optString("og")
-        val body = jsonText.optString("body")
-        val scripts = jsonText.optString("scripts")
+
+        // Names are trusted only when the structured product object was matched to this font ID.
+        val returnedId = jsonText.optString("productId").toLongOrNull()
         val productName = jsonText.optString("productName").trim()
-        val productImage = jsonText.optString("productImage").trim()
-        val lines = (listOf(body, scripts).joinToString("\\n"))
-            .replace("\\n", "\n")
-            .split('\n')
-            .map { it.replace(Regex("\\s+"), " ").trim() }
-            .filter { it.isNotBlank() }
-        fun isName(value: String): Boolean =
-            value.length in 2..32 && !isRejectedFontName(value) &&
-                !value.contains("http", true) &&
-                (value.any { it.code > 0x4E00 } || value.any { it.isLetter() })
-        var name: String? = productName.takeIf { isName(it) }
-        for (index in lines.indices) {
-            val line = lines[index]
-            if (line.contains("字体名称") || line.contains("装扮名称") ||
-                line.contains("商品名称") || line.contains("字体名")) {
-                val inline = line.substringAfter("：", "").substringAfter(":", "").trim()
-                if (isName(inline)) { name = inline; break }
-                for (next in index + 1..minOf(index + 3, lines.lastIndex)) {
-                    if (isName(lines[next])) { name = lines[next]; break }
-                }
-                if (name != null) break
-            }
-        }
-        // Never treat the mall page title or unrelated navigation text as a product name.
-        if (name == null) {
-            val labeled = lines.firstOrNull { it.contains("字体名称") || it.contains("商品名称") || it.contains("字体名") }
-            val candidate = labeled?.let { it.substringAfter("：", "").substringAfter(":", "").trim() }
-            name = candidate?.takeIf { isName(it) }
+        val matchedName = productName.takeIf {
+            returnedId == expectedFontId.toLong() && it.isNotBlank() && !isRejectedFontName(it)
         }
 
+        // Image candidates may be present even when the name payload is unavailable.
+        val productImage = jsonText.optString("productImage").trim()
         val candidates = ArrayList<Triple<String, String, Int>>()
-        if (productImage.startsWith("https://")) candidates.add(Triple(productImage, "font item preview product", 10000000))
+        if (productImage.startsWith("https://")) {
+            candidates.add(Triple(productImage, "font item preview product", 10000000))
+        }
         val images = jsonText.optJSONArray("images")
         if (images != null) for (index in 0 until images.length()) {
             val item = images.optJSONObject(index) ?: continue
@@ -757,7 +734,7 @@ object TNTFontLibrary {
         }
         val image = candidates.distinctBy { it.first }.maxByOrNull(::score)
             ?.takeIf { score(it) > Int.MIN_VALUE }?.first
-        return if (name != null || image != null) name to image else null
+        return if (matchedName != null || image != null) matchedName to image else null
     }
 
     private fun isRejectedFontName(value: String): Boolean {
