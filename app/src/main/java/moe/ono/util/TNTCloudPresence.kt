@@ -42,6 +42,7 @@ object TNTCloudPresence {
     private const val KEY_SYNC_TIME = "tnt.cloud.sync_time"
     private const val KEY_SYNC_ERROR = "tnt.cloud.sync_error"
     private const val KEY_PRIVACY_NOTICE_SHOWN = "tnt.cloud.privacy_notice_shown"
+    private const val KEY_ACCOUNT_BANNED = "tnt.cloud.account_banned"
     private const val PREF_NOTICE = "tnt_cloud_notices"
     private const val HEARTBEAT_MS = 60_000L
     private val main = Handler(Looper.getMainLooper())
@@ -408,8 +409,9 @@ object TNTCloudPresence {
                 if (!TNTCloudPresence.isEnabled()) {
                     Toast.makeText(context, "请先勾选并保存数据同步授权", Toast.LENGTH_SHORT).show()
                 } else {
+                    config.edit().putBoolean(KEY_ACCOUNT_BANNED, false).apply()
                     refresh()
-                    Toast.makeText(context, "已触发同步；稍后重新打开此页面查看结果", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "已重新验证云端账号；稍后查看同步状态", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -484,6 +486,7 @@ object TNTCloudPresence {
      */
     private fun ensureClientToken(config: ConfigManager, account: Long, status: String = "online"): String {
         if (!isEnabled()) throw IOException("请先在 TNT 云端设置中启用授权")
+        if (config.getBooleanOrFalse(KEY_ACCOUNT_BANNED)) throw IOException("该 QQ 号已被管理员禁用，云端同步已暂停；解除禁用后可手动重新验证")
         if (account < 1000L) throw IOException("QQ 账号信息尚未就绪，请进入 QQ 主界面后重试")
         val server = configuredBaseUrl()
         val localDeviceId = config.getStringOrDefault(KEY_DEVICE, "").ifBlank {
@@ -591,9 +594,13 @@ object TNTCloudPresence {
                     .apply()
                 config.edit().remove(KEY_BIND_CODE).apply()
             } catch (failure: Throwable) {
+                val reason = failure.message ?: failure.javaClass.simpleName
+                val banned = reason.contains("已被管理员禁用")
                 config.edit()
-                    .putString(KEY_SYNC_STATUS, "同步失败")
-                    .putString(KEY_SYNC_ERROR, (failure.message ?: failure.javaClass.simpleName).take(120))
+                    .putBoolean(KEY_ACCOUNT_BANNED, banned)
+                    .remove(KEY_CLIENT_TOKEN)
+                    .putString(KEY_SYNC_STATUS, if (banned) "QQ 账号已被管理员禁用" else "同步失败")
+                    .putString(KEY_SYNC_ERROR, reason.take(120))
                     .apply()
                 android.util.Log.w("TNT-Cloud", "Presence request failed", failure)
                 // Network failures never interrupt QQ lifecycle; details remain in TNT logs.
