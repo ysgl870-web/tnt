@@ -1009,10 +1009,11 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 val strongMatched = strongIdKeys.any { key -> value.has(key) && idMatches(value.opt(key)) }
                 val hasExplicitName = explicitNameKeys.any { value.opt(it) is String }
                 val appId = value.optString("app_id", value.optString("appId"))
+                val categoryMatches = appId.isBlank() || appId == "2"
                 val genericIdMatched = value.has("id") && idMatches(value.opt("id")) &&
                     (appId == "2" || hasExplicitName || productContext.containsMatchIn(path))
 
-                if (strongMatched || genericIdMatched) {
+                if (categoryMatches && (strongMatched || genericIdMatched)) {
                     for ((index, key) in explicitNameKeys.withIndex()) {
                         val candidate = value.optString(key).trim()
                         if (!valid(candidate)) continue
@@ -1164,9 +1165,10 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                                   var strongMatched = keys.some(function(k){return strongIdKeys.indexOf(k)>=0 && String(node[k])===target;});
                                   var hasExplicitName = explicitNameKeys.some(function(k){return typeof node[k]==="string";});
                                   var appId = String(node.app_id || node.appId || "");
+                                  var categoryMatches = !appId || appId==="2";
                                   var genericIdMatched = String(node.id || "")===target &&
                                     (appId==="2" || hasExplicitName || productContext.test(path));
-                                  if (strongMatched || genericIdMatched) {
+                                  if (categoryMatches && (strongMatched || genericIdMatched)) {
                                     for (var n=0;n<explicitNameKeys.length;n++) {
                                       var candidate=node[explicitNameKeys[n]];
                                       if (valid(candidate)) return candidate.replace(/\\s+/g," ").trim();
