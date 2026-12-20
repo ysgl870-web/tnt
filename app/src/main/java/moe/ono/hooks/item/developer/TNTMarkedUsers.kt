@@ -560,7 +560,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             return
         }
         val effects = effectsFor(member)
-        if ("name_color" in effects) highlightMessageText(row)
+        if ("name_color" in effects) highlightSenderName(row, member.name)
         attachBadge(row, member, effects)
         capturePetAvatar(row, member)
         if (readPetIds().isNotEmpty()) row.post { showPetOverlays() }
@@ -572,6 +572,26 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                 val previous = synchronized(originals) { originals.remove(view) }
                 if (previous != null) runCatching { view.setTextColor(previous) }
             }
+        }
+    }
+
+    private fun highlightSenderName(root: View, senderName: String) {
+        if (senderName.isBlank()) return
+        val candidates = ArrayList<TextView>()
+        walk(root) { view ->
+            if (view !is TextView) return@walk
+            val value = view.text?.toString()?.trim().orEmpty()
+            if (value == senderName || value.startsWith(senderName + " ") || value.startsWith(senderName + "·")) {
+                candidates.add(view)
+            }
+        }
+        val target = candidates.minByOrNull { it.width * it.height }
+        if (target != null) {
+            synchronized(originals) { originals[target] = target.currentTextColor }
+            target.setTextColor(TNTColors.accentWarm)
+        } else {
+            // Some compact QQ layouts omit the sender label; retain a visible fallback.
+            highlightMessageText(root)
         }
     }
 
