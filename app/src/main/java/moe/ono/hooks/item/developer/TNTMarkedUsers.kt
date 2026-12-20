@@ -1333,117 +1333,147 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
     fun showAvatarMotionSettings(context: Context) {
         val cfg = ConfigManager.getDefaultConfig()
         val ready = readMembers().values.filter { File(it.avatarPath).isFile }
+        val styleKeys = avatarMotionStyles.keys.toList()
+        var currentStyle = cfg.getStringOrDefault(KEY_AVATAR_MOTION_STYLE, "dance")
+            .takeIf { it in avatarMotionStyles } ?: "dance"
+        val initialSpeed = cfg.getIntOrDefault(KEY_AVATAR_MOTION_SPEED, 5).coerceIn(1, 10)
+        val initialScale = cfg.getIntOrDefault(KEY_AVATAR_MOTION_SCALE, 4).coerceIn(2, 7)
+
+        val panel = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12))
+            background = TNTUi.rounded(context, TNTColors.paperBright, TNTColors.paperLine, 20)
+        }
+        fun section(title: String, subtitle: String? = null): LinearLayout {
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(context, 14), dp(context, 12), dp(context, 14), dp(context, 12))
+                background = TNTUi.rounded(context, TNTColors.cardBackground, TNTColors.cardStroke, 16)
+            }
+            card.addView(TNTUi.label(context, title, 14f, TNTColors.ink, true))
+            if (!subtitle.isNullOrBlank()) {
+                card.addView(TNTUi.label(context, subtitle, 11f, TNTColors.textMuted).apply {
+                    setPadding(0, dp(context, 4), 0, 0)
+                })
+            }
+            panel.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(context, 10)
+            })
+            return card
+        }
+        fun actionButton(label: String, action: () -> Unit): android.widget.Button =
+            android.widget.Button(context).apply {
+                text = label
+                isAllCaps = false
+                textSize = 13f
+                setTextColor(TNTColors.accentWarm)
+                background = TNTUi.rounded(context, TNTColors.paperRaised, TNTColors.paperLine, 13)
+                setPadding(dp(context, 10), 0, dp(context, 10), 0)
+                minHeight = dp(context, 42)
+                setOnClickListener { action() }
+            }
+
+        panel.addView(TNTUi.label(context, "TNT SIGNAL  /  AVATAR MOTION", 11f, TNTColors.accent, true))
+        panel.addView(TNTUi.label(context, "把群友头像编排成一个连续运动的角色。参数会在保存后立即作用于当前动画。", 12f, TNTColors.textSecondary).apply {
+            setPadding(0, dp(context, 5), 0, dp(context, 12))
+        })
+
         val enabled = CheckBox(context).apply {
             text = "开启群友头像动作"
             textSize = 14f
             setTextColor(TNTColors.ink)
+            isButtonTintList = android.content.res.ColorStateList.valueOf(TNTColors.accent)
             isChecked = cfg.getBooleanOrFalse(KEY_AVATAR_MOTION_ENABLED)
         }
-        val count = TextView(context).apply {
-            text = "已缓存头像：" + ready.size + " 人 · 当前参与：" + selectedMotionMembers().size + " 人"
-            textSize = 12f
-            setTextColor(TNTColors.textSecondary)
-            setPadding(0, dp(context, 4), 0, dp(context, 10))
-        }
-        val styleKeys = avatarMotionStyles.keys.toList()
-        var currentStyle = cfg.getStringOrDefault(KEY_AVATAR_MOTION_STYLE, "dance")
-            .takeIf { it in avatarMotionStyles } ?: "dance"
-        val styleButton = android.widget.Button(context).apply {
-            text = "动作模式 · " + avatarMotionStyles[currentStyle]
-            isAllCaps = false
-            setOnClickListener {
-                AlertDialog.Builder(context).setTitle("选择动作编排")
-                    .setSingleChoiceItems(avatarMotionStyles.values.toTypedArray(), styleKeys.indexOf(currentStyle)) { dialog, which ->
-                        currentStyle = styleKeys[which]
-                        text = "动作模式 · " + avatarMotionStyles[currentStyle]
-                        dialog.dismiss()
-                    }.setNegativeButton("取消", null).showTNTStarfield(context)
+        val status = TNTUi.label(
+            context,
+            "已缓存头像：${ready.size} 人  ·  当前参与：${selectedMotionMembers().size} 人",
+            12f, TNTColors.textSecondary
+        )
+        val actorCard = section("动作演员", "仅使用本地缓存头像，不会上传头像。")
+        actorCard.addView(enabled)
+        actorCard.addView(status)
+        actorCard.addView(actionButton("选择参与动作的群友头像") {
+            if (ready.isEmpty()) {
+                Toast.makeText(context, "还没有缓存头像，请先在群聊中让已标记群友发言", Toast.LENGTH_LONG).show()
+                return@actionButton
             }
+            val savedRaw = cfg.getStringOrDefault(KEY_AVATAR_MOTION_MEMBERS, "*")
+            val saved = if (savedRaw == "*") ready.map { it.uin }.toSet() else runCatching {
+                val arr = JSONArray(savedRaw)
+                (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }.toSet()
+            }.getOrDefault(emptySet())
+            val checks = BooleanArray(ready.size) { ready[it].uin in saved }
+            AlertDialog.Builder(context).setTitle("动作演员 · 选择头像")
+                .setMultiChoiceItems(ready.map { it.label() }.toTypedArray(), checks) { _, which, checked -> checks[which] = checked }
+                .setPositiveButton("保存选择") { _, _ ->
+                    val array = JSONArray()
+                    ready.filterIndexed { index, _ -> checks[index] }.take(20).forEach { array.put(it.uin) }
+                    cfg.edit().putString(KEY_AVATAR_MOTION_MEMBERS, array.toString()).apply()
+                    status.text = "已缓存头像：${ready.size} 人  ·  当前参与：${checks.count { it }.coerceAtMost(20)} 人"
+                    Toast.makeText(context, "已保存头像演员名单", Toast.LENGTH_SHORT).show()
+                }
+                .setNeutralButton("全选") { _, _ ->
+                    val array = JSONArray()
+                    ready.take(20).forEach { array.put(it.uin) }
+                    cfg.edit().putString(KEY_AVATAR_MOTION_MEMBERS, array.toString()).apply()
+                    status.text = "已缓存头像：${ready.size} 人  ·  当前参与：${ready.size.coerceAtMost(20)} 人"
+                }
+                .setNegativeButton("取消", null).showTNTStarfield(context)
+        })
+
+        val motionCard = section("动作编排", "不同模式采用不同的肢体轨迹，不再共用同一套舞蹈姿势。")
+        val styleButton = actionButton("动作模式 · ${avatarMotionStyles[currentStyle]}") {}
+        styleButton.setOnClickListener {
+            AlertDialog.Builder(context).setTitle("选择动作编排")
+                .setSingleChoiceItems(avatarMotionStyles.values.toTypedArray(), styleKeys.indexOf(currentStyle)) { dialog, which ->
+                    currentStyle = styleKeys[which]
+                    styleButton.text = "动作模式 · ${avatarMotionStyles[currentStyle]}"
+                    dialog.dismiss()
+                }.setNegativeButton("取消", null).showTNTStarfield(context)
         }
-        val speed = cfg.getIntOrDefault(KEY_AVATAR_MOTION_SPEED, 5).coerceIn(1, 10)
-        val speedLabel = TextView(context).apply {
-            text = "动作速度：" + speed + " / 10"
-            textSize = 12f
-            setTextColor(TNTColors.textSecondary)
+        motionCard.addView(styleButton)
+
+        val speedLabel = TNTUi.label(context, "动作速度：${initialSpeed} / 10", 12f, TNTColors.textSecondary)
+        val speedSeek = android.widget.SeekBar(context).apply {
+            max = 9
+            progress = initialSpeed - 1
+            progressTintList = android.content.res.ColorStateList.valueOf(TNTColors.accent)
+            thumbTintList = android.content.res.ColorStateList.valueOf(TNTColors.accent)
         }
-        val speedSeek = android.widget.SeekBar(context).apply { max = 9; progress = speed - 1 }
         speedSeek.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
-                speedLabel.text = "动作速度：" + (progress + 1) + " / 10"
+                speedLabel.text = "动作速度：${progress + 1} / 10"
             }
             override fun onStartTrackingTouch(bar: android.widget.SeekBar?) = Unit
             override fun onStopTrackingTouch(bar: android.widget.SeekBar?) = Unit
         })
-        val scale = cfg.getIntOrDefault(KEY_AVATAR_MOTION_SCALE, 4).coerceIn(2, 7)
-        val scaleLabel = TextView(context).apply {
-            text = "头像尺寸：" + scale + " / 7"
-            textSize = 12f
-            setTextColor(TNTColors.textSecondary)
-            setPadding(0, dp(context, 8), 0, 0)
+        motionCard.addView(speedLabel)
+        motionCard.addView(speedSeek, LinearLayout.LayoutParams(-1, dp(context, 38)))
+
+        val scaleLabel = TNTUi.label(context, "头像大小：${initialScale} / 7", 12f, TNTColors.textSecondary)
+        val scaleSeek = android.widget.SeekBar(context).apply {
+            max = 5
+            progress = initialScale - 2
+            progressTintList = android.content.res.ColorStateList.valueOf(TNTColors.accent)
+            thumbTintList = android.content.res.ColorStateList.valueOf(TNTColors.accent)
         }
-        val scaleSeek = android.widget.SeekBar(context).apply { max = 5; progress = scale - 2 }
         scaleSeek.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
-                scaleLabel.text = "头像尺寸：" + (progress + 2) + " / 7"
+                scaleLabel.text = "头像大小：${progress + 2} / 7"
             }
             override fun onStartTrackingTouch(bar: android.widget.SeekBar?) = Unit
             override fun onStopTrackingTouch(bar: android.widget.SeekBar?) = Unit
         })
-        val choose = android.widget.Button(context).apply {
-            text = "选择参与动作的群友头像"
-            isAllCaps = false
-            setOnClickListener {
-                if (ready.isEmpty()) {
-                    Toast.makeText(context, "还没有缓存头像，请先在群聊中让已标记群友发言", Toast.LENGTH_LONG).show()
-                    return@setOnClickListener
-                }
-                val savedRaw = cfg.getStringOrDefault(KEY_AVATAR_MOTION_MEMBERS, "*")
-                val saved = if (savedRaw == "*") ready.map { it.uin }.toSet() else runCatching {
-                    val arr = JSONArray(savedRaw)
-                    (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }.toSet()
-                }.getOrDefault(emptySet())
-                val checks = BooleanArray(ready.size) { ready[it].uin in saved }
-                AlertDialog.Builder(context).setTitle("动作演员 · 选择头像")
-                    .setMultiChoiceItems(ready.map { it.label() }.toTypedArray(), checks) { _, which, checked -> checks[which] = checked }
-                    .setPositiveButton("保存选择") { _, _ ->
-                        val array = JSONArray()
-                        ready.filterIndexed { index, _ -> checks[index] }.take(20).forEach { array.put(it.uin) }
-                        cfg.edit().putString(KEY_AVATAR_MOTION_MEMBERS, array.toString()).apply()
-                        count.text = "已缓存头像：" + ready.size + " 人 · 当前参与：" + checks.count { it }.coerceAtMost(20) + " 人"
-                        Toast.makeText(context, "已保存头像演员名单", Toast.LENGTH_SHORT).show()
-                    }.setNeutralButton("全选") { _, _ ->
-                        val array = JSONArray()
-                        ready.take(20).forEach { array.put(it.uin) }
-                        cfg.edit().putString(KEY_AVATAR_MOTION_MEMBERS, array.toString()).apply()
-                        count.text = "已缓存头像：" + ready.size + " 人 · 当前参与：" + ready.size.coerceAtMost(20) + " 人"
-                    }.setNegativeButton("取消", null).showTNTStarfield(context)
-            }
-        }
-        val panel = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(context, 18), dp(context, 14), dp(context, 18), dp(context, 10))
-            background = TNTUi.rounded(context, TNTColors.paperBright, TNTColors.paperLine, 20)
-            addView(TextView(context).apply {
-                text = "AVATAR MOTION  /  群友头像编舞"
-                textSize = 12f
-                setTextColor(TNTColors.accent)
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setPadding(0, 0, 0, dp(context, 6))
-            })
-            addView(enabled)
-            addView(count)
-            addView(choose, LinearLayout.LayoutParams(-1, dp(context, 42)))
-            addView(styleButton, LinearLayout.LayoutParams(-1, dp(context, 42)).apply { topMargin = dp(context, 6) })
-            addView(speedLabel)
-            addView(speedSeek, LinearLayout.LayoutParams(-1, dp(context, 34)))
-            addView(scaleLabel)
-            addView(scaleSeek, LinearLayout.LayoutParams(-1, dp(context, 34)))
-            addView(TNTUi.label(context,
-                "头像会排列成动态人形骨架，随动作编排摆动、挥手、奔跑或跳跃。只使用本地已缓存的群友头像，不会额外上传头像。",
-                11f, TNTColors.textMuted).apply { setPadding(0, dp(context, 8), 0, 0) })
-        }
+        motionCard.addView(scaleLabel)
+        motionCard.addView(scaleSeek, LinearLayout.LayoutParams(-1, dp(context, 38)))
+
+        panel.addView(TNTUi.label(context,
+            "提示：头像演员来自已标记用户的本地缓存。先在群聊中让对应成员发言，再回到这里选择头像。预览持续 5 秒；开启后会持续循环。",
+            11f, TNTColors.textMuted).apply { setPadding(dp(context, 2), dp(context, 2), dp(context, 2), dp(context, 4)) })
+
         AlertDialog.Builder(context).setTitle("TNT · 群友头像动作")
-            .setView(ScrollView(context).apply { addView(panel) })
+            .setView(ScrollView(context).apply { isFillViewport = true; addView(panel) })
             .setPositiveButton("保存并应用") { _, _ ->
                 cfg.edit()
                     .putBoolean(KEY_AVATAR_MOTION_ENABLED, enabled.isChecked)
@@ -1654,6 +1684,57 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             }
         }
 
+        /** Apply the selected choreography to the shared smooth keyframe rig. */
+        private fun motionPose(time: Float): FloatArray {
+            val pose = dancePose(time)
+            val phase = time * 6.28318f
+            val sway = kotlin.math.sin(phase)
+            val bounce = kotlin.math.abs(kotlin.math.sin(phase * 0.5f))
+            when (style) {
+                "wave" -> {
+                    pose[10] = -0.30f + 0.08f * sway
+                    pose[11] = 0.18f + 0.06f * kotlin.math.sin(phase * 1.7f)
+                    pose[14] = -0.42f + 0.06f * sway
+                    pose[15] = 0.02f + 0.08f * kotlin.math.sin(phase * 1.7f)
+                    pose[16] = 0.30f + 0.10f * sway
+                    pose[17] = 0.18f + 0.05f * kotlin.math.sin(phase * 1.7f)
+                }
+                "run" -> {
+                    pose[22] = -0.20f - 0.18f * sway
+                    pose[23] = 0.75f + 0.06f * bounce
+                    pose[24] = 0.20f + 0.18f * sway
+                    pose[25] = 0.75f + 0.06f * (1f - bounce)
+                    pose[26] = -0.34f - 0.22f * sway
+                    pose[27] = 0.96f - 0.10f * bounce
+                    pose[28] = 0.34f + 0.22f * sway
+                    pose[29] = 0.96f - 0.10f * (1f - bounce)
+                    pose[10] = -0.22f - 0.12f * sway
+                    pose[11] = 0.26f + 0.08f * bounce
+                    pose[14] = 0.22f + 0.12f * sway
+                    pose[15] = 0.26f + 0.08f * (1f - bounce)
+                }
+                "jump" -> {
+                    pose[11] -= 0.10f * bounce
+                    pose[15] -= 0.12f * bounce
+                    pose[17] -= 0.12f * bounce
+                    pose[23] = 0.76f - 0.18f * bounce
+                    pose[25] = 0.76f - 0.18f * bounce
+                    pose[27] = 0.98f - 0.30f * bounce
+                    pose[29] = 0.98f - 0.30f * bounce
+                }
+                "groove" -> {
+                    val hip = sway * 0.12f
+                    pose[18] += hip
+                    pose[20] += hip * 1.25f
+                    pose[22] += hip * 1.6f
+                    pose[24] += hip * 1.6f
+                    pose[2] += sway * 0.035f
+                    pose[4] += sway * 0.025f
+                }
+            }
+            return pose
+        }
+
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             if (avatars.isEmpty()) return
@@ -1667,13 +1748,13 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             // Coordinates are normalized to the dancer's own bounds, so portrait and
             // landscape QQ windows keep the same proportions.
             val elapsed = (now - started) / 1000f
-            val tempo = (0.72f + speed * 0.12f)
+            val tempo = (0.42f + speed * 0.16f)
             val beat = elapsed * tempo
             val bodyWidth = minOf(width * 0.56f, height * 0.39f)
             val bodyHeight = minOf(height * 0.43f, bodyWidth * 1.58f)
             val cx = width * 0.5f
             val top = height * 0.29f
-            val pose = dancePose(beat)
+            val pose = motionPose(beat)
             val bounce = kotlin.math.sin(beat * 6.28318f) * 0.012f
             val drift = kotlin.math.sin(beat * 3.14159f) * 0.018f
             val nodes = ArrayList<Joint>(16)
@@ -1692,7 +1773,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             )
             // Build the silhouette from a continuous chain of cached group avatars,
             // matching the reference clip instead of showing a sparse stick figure.
-            val avatarRadius = dp(3 + sizeLevel / 4).toFloat()
+            val avatarRadius = dpF(2.2f + (sizeLevel - 2) * 0.85f)
             var stamp = 0
             fun drawAvatar(x: Float, y: Float) {
                 val bitmap = avatars[stamp % avatars.size]
@@ -1731,7 +1812,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             }
         }
 
-        private fun dp(value: Int): Int = (value * density + .5f).toInt()
+        private fun dp(value: Int): Int = (value * density + .5f).toInt()\n\n        private fun dpF(value: Float): Float = value * density
 
         override fun onDetachedFromWindow() {
             avatars.forEach { if (!it.isRecycled) it.recycle() }
