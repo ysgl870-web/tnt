@@ -6,6 +6,8 @@ import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.widget.Button
+import android.widget.ArrayAdapter
+import android.widget.ListView
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -460,7 +462,7 @@ internal object TNTAutoPoke {
             Toast.makeText(ctx, "拍一拍发送失败：" + (error.message ?: error.javaClass.simpleName), Toast.LENGTH_LONG).show()
         }
         if (synchronized(sendQueue) { sendQueue.isNotEmpty() }) {
-            val seconds = config().getIntOrDefault(KEY_INTERVAL, 10).coerceIn(10, 600)
+            val seconds = config().getIntOrDefault(KEY_INTERVAL, 15).coerceIn(12, 600)
             val task = Runnable { sendNextPoke(generation) }
             nextSend = task
             main.postDelayed(task, seconds * 1000L)
@@ -518,7 +520,7 @@ internal object TNTAutoPoke {
         }
         val person = numberInput(context, cfg.getIntOrDefault(KEY_PERSON_LIMIT, 1).toString(), "同一人每天最多次数")
         val daily = numberInput(context, cfg.getIntOrDefault(KEY_DAILY_LIMIT, 5).toString(), "每天最多发送次数")
-        val interval = numberInput(context, cfg.getIntOrDefault(KEY_INTERVAL, 10).toString(), "发送间隔（秒，最少 10 秒）")
+        val interval = numberInput(context, cfg.getIntOrDefault(KEY_INTERVAL, 15).toString(), "发送间隔（秒，最少 12 秒）")
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpOf(context, 18), dpOf(context, 12), dpOf(context, 18), dpOf(context, 8))
@@ -556,9 +558,9 @@ internal object TNTAutoPoke {
                     .putString(KEY_TARGETS, selected.joinToString(","))
                     .putInt(KEY_PERSON_LIMIT, personMax.coerceIn(1, 10))
                     .putInt(KEY_DAILY_LIMIT, dailyMax.coerceIn(1, 100))
-                    .putInt(KEY_INTERVAL, seconds.coerceIn(10, 600))
+                    .putInt(KEY_INTERVAL, seconds.coerceIn(12, 600))
                     .apply()
-                Toast.makeText(context, if (enabled.isChecked) "自动拍一拍已开启（间隔不少于 10 秒）" else "自动拍一拍已关闭", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, if (enabled.isChecked) "自动拍一拍已开启（每位对象依次发送，间隔不少于 12 秒）" else "自动拍一拍已关闭", Toast.LENGTH_LONG).show()
                 if (enabled.isChecked && currentGroupUin.isNotBlank()) {
                     hostLoader?.let { onGroupEntered(currentGroupUin, it) }
                 } else if (!enabled.isChecked) {
@@ -583,19 +585,68 @@ internal object TNTAutoPoke {
                 Toast.makeText(context, "当前群没有可读取的成员资料", Toast.LENGTH_LONG).show()
                 return@loadGroupMembers
             }
-            val labels = members.map { it.displayName + "   " + it.uin }.toTypedArray()
-            AlertDialog.Builder(context)
-                .setTitle("选择当前群友 · " + members.size + " 人")
-                .setItems(labels) { _, which ->
-                    members.getOrNull(which)?.let { member ->
-                        val selected = parseTargets(targetInput.text?.toString().orEmpty()).toMutableList()
-                        if (member.uin !in selected) selected.add(member.uin)
-                        targetInput.setText(selected.joinToString(","))
-                        targetInput.setSelection(targetInput.text?.length ?: 0)
-                    }
+            val selected = parseTargets(targetInput.text?.toString().orEmpty()).toMutableSet()
+            val filtered = members.toMutableList()
+            val search = TNTUi.searchField(context, "搜索群昵称、群名片或 QQ 号（支持部分匹配）")
+            val list = ListView(context).apply { dividerHeight = dpOf(context, 1) }
+            val labels = ArrayAdapter(context, android.R.layout.simple_list_item_1, ArrayList<String>())
+            list.adapter = labels
+            val count = TNTUi.label(context, "", 12f, TNTColors.textSecondary)
+            fun refresh(query: String = search.text?.toString().orEmpty()) {
+                filtered.clear()
+                val key = query.trim().lowercase(Locale.ROOT)
+                filtered.addAll(members.filter {
+                    key.isBlank() || it.uin.contains(key) ||
+                        it.displayName.lowercase(Locale.ROOT).contains(key) ||
+                        it.nick.lowercase(Locale.ROOT).contains(key) ||
+                        it.card.lowercase(Locale.ROOT).contains(key) ||
+                        it.remark.lowercase(Locale.ROOT).contains(key)
+                })
+                labels.clear()
+                filtered.forEach { member ->
+                    labels.add((if (member.uin in selected) "✓  " else "＋  ") +
+                        member.displayName + "   ·   " + member.uin)
                 }
+                count.text = "已选 ${selected.size} 人 · 当前显示 ${filtered.size} 人"
+            }
+            search.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = refresh(s?.toString().orEmpty())
+                override fun afterTextChanged(s: android.text.Editable?) = Unit
+            })
+            val panel = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dpOf(context, 16), dpOf(context, 8), dpOf(context, 16), dpOf(context, 4))
+                addView(search, LinearLayout.LayoutParams(-1, dpOf(context, 46)))
+                addView(count, LinearLayout.LayoutParams(-1, dpOf(context, 32)))
+                addView(list, LinearLayout.LayoutParams(-1, dpOf(context, 340)))
+            }
+            refresh("")
+            val dialog = AlertDialog.Builder(context)
+                .setTitle("选择当前群友 · ${members.size} 人")
+                .setView(panel)
+                .setPositiveButton("完成", null)
+                .setNeutralButton("全选搜索结果", null)
                 .setNegativeButton("取消", null)
-                .showTNTStarfield(context)
+                .create()
+            list.setOnItemClickListener { _, _, position, _ ->
+                val member = filtered.getOrNull(position) ?: return@setOnItemClickListener
+                if (!selected.add(member.uin)) selected.remove(member.uin)
+                refresh()
+            }
+            dialog.setOnShowListener {
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                    filtered.forEach { selected.add(it.uin) }
+                    refresh()
+                    Toast.makeText(context, "已选中当前搜索结果", Toast.LENGTH_SHORT).show()
+                }
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    targetInput.setText(selected.joinToString(","))
+                    targetInput.setSelection(targetInput.text?.length ?: 0)
+                    dialog.dismiss()
+                }
+            }
+            dialog.showTNTStarfield(context)
         }
     }
 
