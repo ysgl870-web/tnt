@@ -4,6 +4,7 @@ import android.content.Context;
 
 import de.robv.android.xposed.XC_MethodHook;
 import moe.ono.util.SyncUtils;
+import moe.ono.util.TNTCloudPresence;
 
 public abstract class BaseClickableFunctionHookItem extends BaseHookItem {
 
@@ -28,13 +29,13 @@ public abstract class BaseClickableFunctionHookItem extends BaseHookItem {
     }
 
     public boolean getAlwaysRun() {
-        return alwaysRun;
+        return alwaysRun && !TNTCloudPresence.isAccountBanned();
     }
 
 
 
     public boolean isEnabled() {
-        return enabled;
+        return enabled && !TNTCloudPresence.isAccountBanned();
     }
 
     public void setEnabled(boolean enabled) {
