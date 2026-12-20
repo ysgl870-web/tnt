@@ -305,6 +305,75 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             .showTNTStarfield(context)
     }
 
+    private val effectOptions = linkedMapOf(
+        "stars" to "星星划过（消息徽标闪耀）",
+        "crack" to "屏幕碎裂纹理（头像区域）",
+        "name_color" to "昵称/消息强调色",
+        "emoji" to "搞怪表情徽标",
+        "pea" to "豌豆射手宠物特效"
+    )
+
+    private fun globalEffects(): Set<String> = runCatching {
+        val raw = JSONArray(ConfigManager.getDefaultConfig().getStringOrDefault(KEY_EFFECTS, """["stars","name_color","emoji","pea"]"""))
+        (0 until raw.length()).mapNotNull { raw.optString(it).takeIf(String::isNotBlank) }.toSet()
+    }.getOrDefault(setOf("stars", "name_color", "emoji", "pea"))
+
+    private fun effectsFor(member: MarkedMember): Set<String> =
+        if (member.effectsCustom) member.effects else globalEffects()
+
+    private fun showEffectsSettings(context: Context) {
+        val current = globalEffects()
+        val keys = effectOptions.keys.toList()
+        val checks = BooleanArray(keys.size) { keys[it] in current }
+        val labels = keys.map { effectOptions[it] ?: it }.toTypedArray()
+        AlertDialog.Builder(context)
+            .setTitle("标记特效 · 全局默认")
+            .setMultiChoiceItems(labels, checks) { _, which, checked -> checks[which] = checked }
+            .setPositiveButton("应用到全部标记用户") { _, _ ->
+                val effects = keys.filterIndexed { index, _ -> checks[index] }
+                val array = JSONArray().also { out -> effects.forEach(out::put) }
+                ConfigManager.getDefaultConfig().edit().putString(KEY_EFFECTS, array.toString()).commit()
+                val members = readMembers().mapValues { (_, member) -> member.copy(effects = emptySet(), effectsCustom = false) }
+                persistMembers(members)
+                Toast.makeText(context, "已更新全部标记用户的特效", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("为指定用户设置") { _, _ ->
+                val effects = keys.filterIndexed { index, _ -> checks[index] }.toSet()
+                showPerUserEffectsPicker(context, effects)
+            }
+            .setNegativeButton("取消", null)
+            .showTNTStarfield(context)
+    }
+
+    private fun showPerUserEffectsPicker(context: Context, effects: Set<String>) {
+        val members = readMembers().values.toList()
+        if (members.isEmpty()) {
+            Toast.makeText(context, "请先标记至少一位群友", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = members.map { it.label() }.toTypedArray()
+        val checked = BooleanArray(members.size)
+        AlertDialog.Builder(context)
+            .setTitle("选择应用特效的标记用户")
+            .setMultiChoiceItems(labels, checked) { _, which, value -> checked[which] = value }
+            .setPositiveButton("应用") { _, _ ->
+                val updated = readMembers()
+                members.forEachIndexed { index, member ->
+                    if (checked[index]) updated[member.uin] = member.copy(effects = effects, effectsCustom = true)
+                }
+                persistMembers(updated)
+                Toast.makeText(context, "已为选中的用户单独设置特效", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("全选") { _, _ ->
+                val updated = readMembers()
+                members.forEach { updated[it.uin] = it.copy(effects = effects, effectsCustom = true) }
+                persistMembers(updated)
+                Toast.makeText(context, "已为全部标记用户设置特效", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("返回", null)
+            .showTNTStarfield(context)
+    }
+
     private fun applyToMessageRow(row: View, record: MsgRecord) {
         synchronized(renderedRows) { renderedRows[row] = record }
         // Restore previous colors first because QQ recycles view holders for different senders.
