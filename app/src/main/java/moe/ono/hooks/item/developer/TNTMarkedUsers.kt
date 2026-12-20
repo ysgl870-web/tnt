@@ -1667,10 +1667,10 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             val elapsed = (now - started) / 1000f
             val tempo = (0.72f + speed * 0.12f)
             val beat = elapsed * tempo
-            val bodyWidth = minOf(width * 0.72f, height * 0.58f)
-            val bodyHeight = minOf(height * 0.52f, bodyWidth * 1.58f)
+            val bodyWidth = minOf(width * 0.56f, height * 0.39f)
+            val bodyHeight = minOf(height * 0.43f, bodyWidth * 1.58f)
             val cx = width * 0.5f
-            val top = height * 0.19f
+            val top = height * 0.29f
             val pose = dancePose(beat)
             val bounce = kotlin.math.sin(beat * 6.28318f) * 0.012f
             val drift = kotlin.math.sin(beat * 3.14159f) * 0.018f
@@ -1688,27 +1688,47 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                 0 to 1, 1 to 2, 2 to 3, 2 to 4, 3 to 5, 5 to 7, 4 to 6, 6 to 8,
                 2 to 9, 9 to 10, 10 to 11, 11 to 12, 11 to 13, 12 to 14, 13 to 15
             )
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(5).toFloat()
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.color = 0xAA9DDCFF.toInt()
-            links.forEach { (a, b) -> canvas.drawLine(nodes[a].x, nodes[a].y, nodes[b].x, nodes[b].y, paint) }
-            val avatarSize = dp(17 + sizeLevel * 2).toFloat()
-            nodes.forEachIndexed { index, point ->
-                val bitmap = avatars[index % avatars.size]
-                val rect = RectF(point.x - avatarSize, point.y - avatarSize, point.x + avatarSize, point.y + avatarSize)
-                val clip = Path().apply { addRoundRect(rect, dp(7).toFloat(), dp(7).toFloat(), Path.Direction.CW) }
-                canvas.save()
+            // Build the silhouette from a continuous chain of cached group avatars,
+            // matching the reference clip instead of showing a sparse stick figure.
+            val avatarRadius = dp(3 + sizeLevel / 4).toFloat()
+            val links = arrayOf(
+                0 to 1, 1 to 2, 2 to 3, 2 to 4, 3 to 5, 5 to 7, 4 to 6, 6 to 8,
+                2 to 9, 9 to 10, 10 to 11, 11 to 12, 11 to 13, 12 to 14, 13 to 15
+            )
+            var stamp = 0
+            fun drawAvatar(x: Float, y: Float) {
+                val bitmap = avatars[stamp % avatars.size]
+                stamp++
+                val rect = RectF(x-avatarRadius, y-avatarRadius, x+avatarRadius, y+avatarRadius)
+                val radius = avatarRadius * 0.27f
                 paint.style = Paint.Style.FILL
-                paint.color = Color.WHITE
-                canvas.drawRoundRect(rect, dp(8).toFloat(), dp(8).toFloat(), paint)
+                paint.alpha = 255
+                paint.setShadowLayer(dp(1).toFloat(), 0f, dp(1).toFloat(), 0x55000000)
+                canvas.drawRoundRect(rect, radius, radius, paint)
+                canvas.save()
+                val clip = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
                 canvas.clipPath(clip)
                 canvas.drawBitmap(bitmap, null, rect, paint)
                 canvas.restore()
+                paint.clearShadowLayer()
                 paint.style = Paint.Style.STROKE
-                paint.strokeWidth = dp(2).toFloat()
-                paint.color = 0xEEFFFFFF.toInt()
-                canvas.drawRoundRect(rect, dp(8).toFloat(), dp(8).toFloat(), paint)
+                paint.strokeWidth = maxOf(1f, dp(0).toFloat())
+                paint.color = 0x66FFFFFF
+                canvas.drawRoundRect(rect, radius, radius, paint)
+            }
+            // Sample every limb densely. A small overlap makes the avatar mosaic read
+            // as one continuous dancing person, just like the video.
+            links.forEach { (from, to) ->
+                val p1 = nodes[from]
+                val p2 = nodes[to]
+                val dx = p2.x - p1.x
+                val dy = p2.y - p1.y
+                val distance = kotlin.math.sqrt(dx*dx + dy*dy)
+                val steps = maxOf(1, (distance / (avatarRadius * 1.48f)).toInt())
+                for (step in 0..steps) {
+                    val t = step.toFloat() / steps
+                    drawAvatar(p1.x + dx*t, p1.y + dy*t)
+                }
             }
             if (now <= previewUntil || ConfigManager.getDefaultConfig().getBooleanOrFalse(KEY_AVATAR_MOTION_ENABLED)) {
                 postInvalidateDelayed(33L)
