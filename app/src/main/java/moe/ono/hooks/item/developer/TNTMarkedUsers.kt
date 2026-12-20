@@ -2,6 +2,7 @@ package moe.ono.hooks.item.developer
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -17,6 +18,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.Gravity
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.CheckBox
 import android.widget.ArrayAdapter
 import android.widget.EditText
@@ -61,6 +63,9 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
     private const val KEY_EFFECTS = "tnt.marked_users.effects"
     private const val KEY_PETS = "tnt.marked_users.pets"
     private const val KEY_PET_POSITIONS = "tnt.marked_users.pet_positions"
+    private const val KEY_TRAIL_ENABLED = "tnt.marked_users.scroll_trail_enabled"
+    private const val KEY_TRAIL_TYPE = "tnt.marked_users.scroll_trail_type"
+    private const val KEY_TRAIL_DENSITY = "tnt.marked_users.scroll_trail_density"
     private const val HOOK_CLASS = "com.tencent.mobileqq.aio.msglist.holder.AIOBubbleMsgItemVB"
 
     private data class MarkedMember(val uin: String, val name: String, val effects: Set<String> = emptySet(), val effectsCustom: Boolean = false, val avatarPath: String = "") {
@@ -73,6 +78,9 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
     private val installedFor = WeakHashMap<ClassLoader, Boolean>()
     private val lastEffectAt = HashMap<String, Long>()
     private var lastScreenEffectAt = 0L
+    private val scrollObservers = WeakHashMap<View, ViewTreeObserver.OnScrollChangedListener>()
+    private val lastScrollPositions = WeakHashMap<View, IntArray>()
+    private var lastTrailEmitAt = 0L
 
     fun install(loader: ClassLoader) {
         // Registered through QQMessageViewListener below; avoid relying on a guessed
@@ -82,7 +90,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
 
     override fun onViewUpdateAfter(msgItemView: View, msgRecord: Any) {
         val record = msgRecord as? MsgRecord ?: return
-        msgItemView.post { applyToMessageRow(msgItemView, record) }
+        msgItemView.post { applyToMessageRow(msgItemView, record); installScrollTrailObserver(msgItemView) }
     }
 
     private fun findViewField(owner: Any): View? {
@@ -297,6 +305,11 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                 text = "宠物扮演 · 管理 QQ 界面宠物"
                 isAllCaps = false
                 setOnClickListener { showPetManager(context) }
+            }, LinearLayout.LayoutParams(-1, dp(context, 42)))
+            addView(android.widget.Button(context).apply {
+                text = "页面滑动拖尾 · 类型与效果设置"
+                isAllCaps = false
+                setOnClickListener { showScrollTrailSettings(context) }
             }, LinearLayout.LayoutParams(-1, dp(context, 42)))
             addView(summary)
             addView(clear, LinearLayout.LayoutParams(
@@ -559,6 +572,11 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             var downY = 0f
             var startLeft = 0
             var startTop = 0
+            var longPressed = false
+            val longPress = Runnable {
+                longPressed = true
+                openPrivateChat(activity, uin)
+            }
             val position = positions.optJSONObject(uin) ?: JSONObject()
             val params = FrameLayout.LayoutParams(dp(activity, 112), dp(activity, 148)).apply {
                 leftMargin = position.optInt("x", dp(activity, 12 + index * 116))
@@ -571,21 +589,28 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                     MotionEvent.ACTION_DOWN -> {
                         downX = event.rawX; downY = event.rawY
                         startLeft = lp.leftMargin; startTop = lp.topMargin
+                        longPressed = false
+                        view.removeCallbacks(longPress)
+                        view.postDelayed(longPress, 560L)
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
+                        val moved = kotlin.math.abs(event.rawX - downX) + kotlin.math.abs(event.rawY - downY)
+                        if (moved > dp(activity, 9)) view.removeCallbacks(longPress)
                         lp.leftMargin = (startLeft + event.rawX - downX).toInt().coerceIn(0, (root.width - view.width).coerceAtLeast(0))
                         lp.topMargin = (startTop + event.rawY - downY).toInt().coerceIn(0, (root.height - view.height).coerceAtLeast(0))
                         view.layoutParams = lp
                         true
                     }
                     MotionEvent.ACTION_UP -> {
+                        view.removeCallbacks(longPress)
                         val moved = kotlin.math.abs(event.rawX - downX) + kotlin.math.abs(event.rawY - downY)
-                        if (moved < dp(activity, 8)) view.performClick()
+                        if (!longPressed && moved < dp(activity, 8)) view.performClick()
                         positions.put(uin, JSONObject().put("x", lp.leftMargin).put("y", lp.topMargin))
                         ConfigManager.getDefaultConfig().edit().putString(KEY_PET_POSITIONS, positions.toString()).apply()
                         true
                     }
+                    MotionEvent.ACTION_CANCEL -> { view.removeCallbacks(longPress); true }
                     else -> true
                 }
             }
@@ -1014,6 +1039,211 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
 
         @Deprecated("Deprecated in Java")
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+
+    private fun openPrivateChat(context: Context, uin: String) {
+        val activity = ContextUtils.getCurrentActivity() ?: return
+        if (!uin.matches(Regex("[1-9][0-9]{4,11}")) || activity.isFinishing || activity.isDestroyed) return
+        // Open QQ's own conversation Activity, not the profile card or an external URL.
+        val intent = Intent().setClassName("com.tencent.mobileqq", "com.tencent.mobileqq.activity.ChatActivity")
+            .putExtra("uin", uin).putExtra("uintype", 0)
+        runCatching { activity.startActivity(intent) }.onFailure {
+            runCatching {
+                activity.startActivity(Intent().setClassName("com.tencent.mobileqq", "com.tencent.mobileqq.activity.SplashActivity")
+                    .putExtra("uin", uin).putExtra("uintype", 0))
+            }.onFailure { error ->
+                Toast.makeText(activity, "打开聊天失败：" + (error.message ?: "QQ 未响应"), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private val trailOptions = linkedMapOf(
+        "stardust" to "星尘流光", "aurora" to "极光丝带", "sakura" to "樱花飘落",
+        "flame" to "炽焰粒子", "bubble" to "梦幻泡泡", "lightning" to "电弧闪烁",
+        "heart" to "爱心轨迹", "snow" to "冰晶雪花", "pixel" to "像素方块",
+        "comet" to "彗星尾迹", "rainbow" to "彩虹光带", "leaf" to "绿叶旋舞"
+    )
+
+    private fun showScrollTrailSettings(context: Context) {
+        val cfg = ConfigManager.getDefaultConfig()
+        val enabled = CheckBox(context).apply {
+            text = "开启页面滑动拖尾"
+            setTextColor(TNTColors.ink)
+            isChecked = cfg.getBooleanOrFalse(KEY_TRAIL_ENABLED)
+        }
+        val keys = trailOptions.keys.toList()
+        val current = cfg.getStringOrDefault(KEY_TRAIL_TYPE, "stardust").takeIf { it in trailOptions } ?: "stardust"
+        val density = cfg.getIntOrDefault(KEY_TRAIL_DENSITY, 2).coerceIn(1, 4)
+        val densityLabel = TextView(context).apply {
+            text = "粒子密度：" + density + " / 4"
+            textSize = 13f
+            setTextColor(TNTColors.textSecondary)
+        }
+        val seek = android.widget.SeekBar(context).apply { max = 3; progress = density - 1 }
+        seek.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                densityLabel.text = "粒子密度：" + (progress + 1) + " / 4"
+            }
+            override fun onStartTrackingTouch(bar: android.widget.SeekBar?) = Unit
+            override fun onStopTrackingTouch(bar: android.widget.SeekBar?) = Unit
+        })
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 18), dp(context, 8), dp(context, 18), dp(context, 8))
+            addView(enabled)
+            addView(densityLabel)
+            addView(seek, LinearLayout.LayoutParams(-1, dp(context, 42)))
+            addView(TNTUi.label(context, "滑动 QQ 页面时生成动态粒子尾迹；模块设置与 TNT 悬浮探测面板共用配置。",
+                11f, TNTColors.textMuted))
+        }
+        AlertDialog.Builder(context).setTitle("页面滑动拖尾 · " + (trailOptions[current] ?: "星尘流光"))
+            .setSingleChoiceItems(trailOptions.values.toTypedArray(), keys.indexOf(current)) { dialog, which ->
+                cfg.edit().putString(KEY_TRAIL_TYPE, keys[which]).apply()
+                dialog.dismiss()
+                showScrollTrailSettings(context)
+            }
+            .setView(content)
+            .setPositiveButton("保存") { _, _ ->
+                cfg.edit().putBoolean(KEY_TRAIL_ENABLED, enabled.isChecked)
+                    .putInt(KEY_TRAIL_DENSITY, seek.progress + 1).apply()
+                Toast.makeText(context, if (enabled.isChecked) "拖尾已启用" else "拖尾已关闭", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("预览") { _, _ ->
+                val activity = ContextUtils.getCurrentActivity()
+                if (activity != null) ScrollTrailRuntime.preview(activity, current)
+            }
+            .setNegativeButton("关闭", null).showTNTStarfield(context)
+    }
+
+    private fun installScrollTrailObserver(row: View) {
+        if (scrollObservers.containsKey(row)) return
+        val observer = row.viewTreeObserver
+        if (!observer.isAlive) return
+        val initial = IntArray(2)
+        row.getLocationOnScreen(initial)
+        lastScrollPositions[row] = initial.copyOf()
+        val listener = ViewTreeObserver.OnScrollChangedListener {
+            if (!row.isAttachedToWindow || !ConfigManager.getDefaultConfig().getBooleanOrFalse(KEY_TRAIL_ENABLED)) return@OnScrollChangedListener
+            val current = IntArray(2)
+            row.getLocationOnScreen(current)
+            val previous = lastScrollPositions[row]
+            lastScrollPositions[row] = current.copyOf()
+            if (previous == null) return@OnScrollChangedListener
+            val dx = current[0] - previous[0]
+            val dy = current[1] - previous[1]
+            if (kotlin.math.abs(dx) + kotlin.math.abs(dy) < dp(row.context, 4) ||
+                kotlin.math.abs(dx) > dp(row.context, 180) || kotlin.math.abs(dy) > dp(row.context, 240)) return@OnScrollChangedListener
+            val now = SystemClock.uptimeMillis()
+            synchronized(this) {
+                if (now - lastTrailEmitAt < 30L) return@OnScrollChangedListener
+                lastTrailEmitAt = now
+            }
+            val activity = ContextUtils.getCurrentActivity() ?: return@OnScrollChangedListener
+            if (activity.isFinishing || activity.isDestroyed) return@OnScrollChangedListener
+            ScrollTrailRuntime.emit(activity, previous[0] + row.width / 2f, previous[1] + row.height / 2f,
+                current[0] + row.width / 2f, current[1] + row.height / 2f,
+                ConfigManager.getDefaultConfig().getStringOrDefault(KEY_TRAIL_TYPE, "stardust"),
+                ConfigManager.getDefaultConfig().getIntOrDefault(KEY_TRAIL_DENSITY, 2).coerceIn(1, 4))
+        }
+        runCatching { observer.addOnScrollChangedListener(listener) }
+        scrollObservers[row] = listener
+        row.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) = Unit
+            override fun onViewDetachedFromWindow(view: View) {
+                runCatching { if (observer.isAlive) observer.removeOnScrollChangedListener(listener) }
+                scrollObservers.remove(row)
+                lastScrollPositions.remove(row)
+                row.removeOnAttachStateChangeListener(this)
+            }
+        })
+    }
+
+    private object ScrollTrailRuntime {
+        private const val TAG = "tnt_scroll_trail_overlay"
+        fun preview(activity: android.app.Activity, type: String) {
+            val root = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
+            val overlay = root.findViewWithTag<ScrollTrailOverlay>(TAG) ?: ScrollTrailOverlay(activity).also {
+                it.tag = TAG
+                root.addView(it, FrameLayout.LayoutParams(-1, -1))
+            }
+            overlay.addTrail(root.width * .22f, root.height * .70f, root.width * .78f, root.height * .30f, type, 3)
+        }
+        fun emit(activity: android.app.Activity, x1: Float, y1: Float, x2: Float, y2: Float, type: String, amount: Int) {
+            val root = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
+            val xy = IntArray(2)
+            root.getLocationOnScreen(xy)
+            val overlay = root.findViewWithTag<ScrollTrailOverlay>(TAG) ?: ScrollTrailOverlay(activity).also {
+                it.tag = TAG
+                root.addView(it, FrameLayout.LayoutParams(-1, -1))
+            }
+            overlay.addTrail(x1 - xy[0], y1 - xy[1], x2 - xy[0], y2 - xy[1], type, amount)
+        }
+    }
+
+    private class ScrollTrailOverlay(context: Context) : View(context) {
+        private data class Particle(val x: Float, val y: Float, val vx: Float, val vy: Float,
+                                    val size: Float, val born: Long, val color: Int, val shape: Int)
+        private val particles = ArrayList<Particle>(180)
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        init { isClickable = false; isFocusable = false; setBackgroundColor(Color.TRANSPARENT) }
+        fun addTrail(x1: Float, y1: Float, x2: Float, y2: Float, type: String, amount: Int) {
+            val colors = when (type) {
+                "aurora" -> intArrayOf(0xFF63E7C5.toInt(), 0xFF6CA9FF.toInt(), 0xFFC18BFF.toInt())
+                "sakura" -> intArrayOf(0xFFFFA9C9.toInt(), 0xFFFFD2E2.toInt(), Color.WHITE)
+                "flame" -> intArrayOf(0xFFFF653D.toInt(), 0xFFFFB347.toInt(), 0xFFFFE17A.toInt())
+                "bubble" -> intArrayOf(0xFF8DE8FF.toInt(), 0xFFBCA7FF.toInt(), Color.WHITE)
+                "lightning" -> intArrayOf(0xFF9FEAFF.toInt(), 0xFF6B8CFF.toInt(), Color.WHITE)
+                "heart" -> intArrayOf(0xFFFF6FAE.toInt(), 0xFFFFA6C8.toInt(), 0xFFFFD5E4.toInt())
+                "snow" -> intArrayOf(0xFFBDEBFF.toInt(), Color.WHITE, 0xFF80CFFF.toInt())
+                "pixel" -> intArrayOf(0xFF70E0FF.toInt(), 0xFF9C8CFF.toInt(), 0xFFFFC56B.toInt())
+                "comet" -> intArrayOf(0xFFFFD66B.toInt(), Color.WHITE, 0xFF9DEBFF.toInt())
+                "rainbow" -> intArrayOf(0xFFFF6B6B.toInt(), 0xFFFFC56B.toInt(), 0xFF8BEA9B.toInt(), 0xFF73CFFF.toInt(), 0xFFB68CFF.toInt())
+                "leaf" -> intArrayOf(0xFF8BCF78.toInt(), 0xFFB6E59A.toInt(), 0xFFFFE29A.toInt())
+                else -> intArrayOf(0xFFFFD76A.toInt(), Color.WHITE, 0xFF9BD8FF.toInt())
+            }
+            val count = (amount * 3).coerceIn(3, 12)
+            val now = SystemClock.uptimeMillis()
+            repeat(count) { i ->
+                val t = (i + 1f) / (count + 1f)
+                val angle = i * 2.3999632f
+                val speed = (0.4f + (i % 4) * .2f) * density
+                particles.add(Particle(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t,
+                    kotlin.math.cos(angle) * speed, kotlin.math.sin(angle) * speed - .3f * density,
+                    (2f + i % 4) * density, now, colors[i % colors.size], i % 6))
+            }
+            while (particles.size > 180) particles.removeAt(0)
+            invalidate()
+            postInvalidateOnAnimation()
+        }
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val now = SystemClock.uptimeMillis()
+            val it = particles.iterator()
+            while (it.hasNext()) {
+                val p = it.next()
+                val age = now - p.born
+                if (age > 1050L) { it.remove(); continue }
+                val t = age / 1050f
+                val x = p.x + p.vx * age / 16f
+                val y = p.y + p.vy * age / 16f + t * t * 10f * density
+                paint.color = p.color
+                paint.alpha = ((1f - t) * 235).toInt().coerceIn(0, 255)
+                paint.style = if (p.shape % 3 == 0) Paint.Style.STROKE else Paint.Style.FILL
+                paint.strokeWidth = 1.3f * density
+                val z = p.size * (1f - .25f * t)
+                when (p.shape) {
+                    0 -> canvas.drawCircle(x, y, z, paint)
+                    1 -> canvas.drawOval(x-z, y-z*.6f, x+z, y+z*.6f, paint)
+                    2 -> canvas.drawRect(x-z, y-z, x+z, y+z, paint)
+                    3 -> { canvas.drawCircle(x-z*.35f,y-z*.2f,z*.65f,paint); canvas.drawCircle(x+z*.35f,y-z*.2f,z*.65f,paint); canvas.drawCircle(x,y+z*.35f,z*.75f,paint) }
+                    4 -> { canvas.drawLine(x-z,y,x+z,y,paint); canvas.drawLine(x,y-z,x,y+z,paint) }
+                    else -> canvas.drawCircle(x,y,z*.55f,paint)
+                }
+            }
+            if (particles.isNotEmpty()) postInvalidateOnAnimation()
+        }
     }
 
     private fun dp(context: Context, value: Int): Int =
