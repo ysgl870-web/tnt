@@ -734,6 +734,74 @@ object TNTCloudPresence {
         }, "TNT-Bubble-Download").start()
     }
 
+    /** Manual font-library backup. QQ font IDs and local TTF/OTF bytes share one QQ-owned archive. */
+    @JvmStatic
+    fun uploadFontBackup(json: String, callback: (Boolean, String) -> Unit) {
+        if (!isEnabled()) { callback(false, "请先在云端设置中启用云端授权"); return }
+        val config = ConfigManager.getDefaultConfig()
+        Thread({
+            try {
+                val token = ensureBubbleBackupToken(config)
+                val root = JSONObject(json)
+                val fonts = root.optJSONArray("fonts") ?: throw IOException("字体备份格式无效")
+                if (fonts.length() == 0) throw IOException("本地字体库为空，已阻止空数据覆盖云端备份")
+                val response = postJson(
+                    configuredBaseUrl() + "/api.php?action=font_backup_upload",
+                    token, JSONObject().put("fonts", fonts)
+                )
+                main.post { callback(true, "已上传/合并 ${response.optInt("count")} 条字体记录（文件 ${response.optInt("bytes")} B）") }
+            } catch (error: Throwable) {
+                val message = error.message ?: "字体上传失败"
+                config.edit().putString(KEY_SYNC_ERROR, message.take(120)).apply()
+                main.post { callback(false, message) }
+            }
+        }, "TNT-Font-Upload").start()
+    }
+
+    /** Download is user-triggered; local metadata and font files are merged by stable ID. */
+    @JvmStatic
+    fun downloadFontBackup(callback: (Boolean, String, String) -> Unit) {
+        if (!isEnabled()) { callback(false, "", "请先在云端设置中启用云端授权"); return }
+        val config = ConfigManager.getDefaultConfig()
+        Thread({
+            try {
+                val token = ensureBubbleBackupToken(config)
+                val connection = (URL(configuredBaseUrl() + "/api.php?action=font_backup_download").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 15000
+                    readTimeout = 45000
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Authorization", "Bearer " + token)
+                }
+                val result = try {
+                    val code = connection.responseCode
+                    val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                    val body = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val json = JSONObject(body)
+                    if (code !in 200..299 || !json.optBoolean("ok", false)) {
+                        val reason = json.optString("error").ifBlank { "HTTP " + code }
+                        if (code == 401 || code == 403) throw IOException(reason + "；请确认云端设备绑定状态")
+                        throw IOException(reason)
+                    }
+                    json
+                } finally {
+                    connection.disconnect()
+                }
+                val fonts = result.optJSONObject("backup")?.optJSONArray("fonts")
+                    ?: result.optJSONArray("fonts")
+                    ?: result.optJSONObject("data")?.optJSONObject("backup")?.optJSONArray("fonts")
+                    ?: org.json.JSONArray()
+                val payload = JSONObject().put("format", "TNT-FONTS").put("version", 1)
+                    .put("fonts", fonts).toString()
+                main.post { callback(true, payload, "云端有 " + fonts.length() + " 条字体记录") }
+            } catch (error: Throwable) {
+                val message = error.message ?: "字体下载失败"
+                config.edit().putString(KEY_SYNC_ERROR, message.take(120)).apply()
+                main.post { callback(false, "", message) }
+            }
+        }, "TNT-Font-Download").start()
+    }
+
     private fun getJson(endpoint: String): JSONObject {
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
