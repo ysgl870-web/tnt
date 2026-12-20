@@ -539,6 +539,14 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                 }
             }
             root.addView(card, params)
+            val autoSay = object : Runnable {
+                override fun run() {
+                    if (!card.isAttachedToWindow) return
+                    bubble.text = sayings.filterNot { line -> line == bubble.text }.randomOrNull() ?: sayings.random()
+                    card.postDelayed(this, 45_000L)
+                }
+            }
+            card.postDelayed(autoSay, 45_000L)
         }
     }
 
