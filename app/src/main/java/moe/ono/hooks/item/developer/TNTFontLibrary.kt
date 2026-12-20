@@ -724,8 +724,11 @@ object TNTFontLibrary {
             }
         }
         // Never treat the mall page title or unrelated navigation text as a product name.
-        if (name == null) name = lines.firstOrNull { isName(it) && (it.contains("字体名称") || it.contains("商品名称") || it.contains("字体名")) }
-            ?.substringAfter("：", "").substringAfter(":", "").trim().takeIf { isName(it) }
+        if (name == null) {
+            val labeled = lines.firstOrNull { it.contains("字体名称") || it.contains("商品名称") || it.contains("字体名") }
+            val candidate = labeled?.let { it.substringAfter("：", "").substringAfter(":", "").trim() }
+            name = candidate?.takeIf { isName(it) }
+        }
 
         val candidates = ArrayList<Triple<String, String, Int>>()
         if (productImage.startsWith("https://")) candidates.add(Triple(productImage, "font item preview product", 10000000))
