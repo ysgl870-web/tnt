@@ -120,16 +120,16 @@ internal object QQInspectorDiagnostics {
             textSize = 16f
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
         }
-        dialog.getButton(android.app.Dialog.BUTTON_POSITIVE)?.apply {
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.apply {
             setTextColor(TNTColors.accent)
             textSize = 13f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
-        dialog.getButton(android.app.Dialog.BUTTON_NEUTRAL)?.apply {
+        dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)?.apply {
             setTextColor(TNTColors.accentWarm)
             textSize = 13f
         }
-        dialog.getButton(android.app.Dialog.BUTTON_NEGATIVE)?.apply {
+        dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)?.apply {
             setTextColor(TNTColors.textMuted)
             textSize = 13f
         }
@@ -143,6 +143,8 @@ internal object QQInspectorDiagnostics {
             window.decorView.setBackgroundColor(TNTColors.paperBright)
             window.navigationBarColor = TNTColors.paperBright
             window.statusBarColor = TNTColors.paperBright
+            window.decorView.systemUiVisibility = window.decorView.systemUiVisibility or
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
             window.setLayout(
                 (metrics.widthPixels * .92f).toInt().coerceAtMost(dp(520)),
                 (metrics.heightPixels * .86f).toInt().coerceAtMost(dp(720))
