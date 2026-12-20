@@ -1201,7 +1201,10 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
     private class ScrollTrailOverlay(context: Context) : View(context) {
         private data class Particle(val x: Float, val y: Float, val vx: Float, val vy: Float,
                                     val size: Float, val born: Long, val color: Int, val shape: Int)
+        private data class TrailLine(val x1: Float, val y1: Float, val x2: Float, val y2: Float,
+                                     val born: Long, val color: Int, val width: Float)
         private val particles = ArrayList<Particle>(180)
+        private val ribbons = ArrayList<TrailLine>(48)
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val density = resources.displayMetrics.density.coerceAtLeast(1f)
         init { isClickable = false; isFocusable = false; setBackgroundColor(Color.TRANSPARENT) }
@@ -1228,6 +1231,9 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             }
             val count = (amount * 3).coerceIn(3, 12)
             val now = SystemClock.uptimeMillis()
+            val ribbonWidth = when (type) { "ribbon", "neon" -> 7f; "aurora", "rainbow" -> 5f; else -> 2.2f }
+            ribbons.add(TrailLine(x1, y1, x2, y2, now, colors[0], ribbonWidth * density))
+            while (ribbons.size > 48) ribbons.removeAt(0)
             repeat(count) { i ->
                 val t = (i + 1f) / (count + 1f)
                 val angle = i * 2.3999632f
@@ -1244,6 +1250,29 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val now = SystemClock.uptimeMillis()
+            val ribbonIterator = ribbons.iterator()
+            while (ribbonIterator.hasNext()) {
+                val line = ribbonIterator.next()
+                val age = now - line.born
+                if (age > 620L) { ribbonIterator.remove(); continue }
+                val fade = (1f - age / 620f).coerceIn(0f, 1f)
+                val bend = kotlin.math.sin(age / 90f) * dp(13).toFloat()
+                val path = Path().apply {
+                    moveTo(line.x1, line.y1)
+                    quadTo((line.x1 + line.x2) * .5f + bend, (line.y1 + line.y2) * .5f - bend, line.x2, line.y2)
+                }
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.ROUND
+                paint.strokeWidth = line.width
+                paint.color = line.color
+                paint.alpha = (165 * fade).toInt()
+                canvas.drawPath(path, paint)
+                paint.strokeWidth = maxOf(1f, line.width * .28f)
+                paint.color = Color.WHITE
+                paint.alpha = (150 * fade).toInt()
+                canvas.drawPath(path, paint)
+            }
             val it = particles.iterator()
             while (it.hasNext()) {
                 val p = it.next()
@@ -1282,7 +1311,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                     else -> canvas.drawCircle(x,y,z*.55f,paint)
                 }
             }
-            if (particles.isNotEmpty()) postInvalidateOnAnimation()
+            if (particles.isNotEmpty() || ribbons.isNotEmpty()) postInvalidateOnAnimation()
         }
     }
 
@@ -1294,11 +1323,11 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
 
     private fun selectedMotionMembers(): List<MarkedMember> {
         val members = readMembers().values.filter { File(it.avatarPath).isFile }
-        val raw = runCatching {
-            JSONArray(ConfigManager.getDefaultConfig().getStringOrDefault(KEY_AVATAR_MOTION_MEMBERS, "[]"))
-        }.getOrDefault(JSONArray())
+        val saved = ConfigManager.getDefaultConfig().getStringOrDefault(KEY_AVATAR_MOTION_MEMBERS, "*")
+        if (saved == "*") return members.take(20)
+        val raw = runCatching { JSONArray(saved) }.getOrDefault(JSONArray())
         val selected = (0 until raw.length()).mapNotNull { raw.optString(it).takeIf(String::isNotBlank) }.toSet()
-        return (if (selected.isEmpty()) members else members.filter { it.uin in selected }).take(20)
+        return members.filter { it.uin in selected }.take(20)
     }
 
     fun showAvatarMotionSettings(context: Context) {
@@ -1326,7 +1355,6 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                 AlertDialog.Builder(context).setTitle("选择动作编排")
                     .setSingleChoiceItems(avatarMotionStyles.values.toTypedArray(), styleKeys.indexOf(currentStyle)) { dialog, which ->
                         currentStyle = styleKeys[which]
-                        cfg.edit().putString(KEY_AVATAR_MOTION_STYLE, currentStyle).apply()
                         text = "动作模式 · " + avatarMotionStyles[currentStyle]
                         dialog.dismiss()
                     }.setNegativeButton("取消", null).showTNTStarfield(context)
@@ -1369,11 +1397,12 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                     Toast.makeText(context, "还没有缓存头像，请先在群聊中让已标记群友发言", Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }
-                val saved = runCatching {
-                    val arr = JSONArray(cfg.getStringOrDefault(KEY_AVATAR_MOTION_MEMBERS, "[]"))
+                val savedRaw = cfg.getStringOrDefault(KEY_AVATAR_MOTION_MEMBERS, "*")
+                val saved = if (savedRaw == "*") ready.map { it.uin }.toSet() else runCatching {
+                    val arr = JSONArray(savedRaw)
                     (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }.toSet()
                 }.getOrDefault(emptySet())
-                val checks = BooleanArray(ready.size) { saved.isEmpty() || ready[it].uin in saved }
+                val checks = BooleanArray(ready.size) { ready[it].uin in saved }
                 AlertDialog.Builder(context).setTitle("动作演员 · 选择头像")
                     .setMultiChoiceItems(ready.map { it.label() }.toTypedArray(), checks) { _, which, checked -> checks[which] = checked }
                     .setPositiveButton("保存选择") { _, _ ->
