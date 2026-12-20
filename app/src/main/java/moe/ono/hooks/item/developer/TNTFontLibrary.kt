@@ -649,7 +649,18 @@ object TNTFontLibrary {
                             "var imgs=[].slice.call(document.images||[]).map(function(i){return {src:i.currentSrc||i.src||i.getAttribute('data-src')||'',alt:i.alt||'',w:i.naturalWidth||i.width||0,h:i.naturalHeight||i.height||0}});" +
                             "var bg=[].slice.call(document.querySelectorAll('*')).map(function(e){var v=getComputedStyle(e).backgroundImage||'';var m=v.match(/url\\([\\\"']?(.*?)[\\\"']?\\)/);return m?m[1]:''}).filter(Boolean).slice(0,100);" +
                             "var scripts=[].slice.call(document.scripts||[]).map(function(e){return e.textContent||''}).filter(function(t){return /font|dress|item|goods|name|preview/i.test(t)}).join('\\n').slice(0,12000);" +
-                            "return JSON.stringify({title:document.title||'',og:m?m.content:'',body:b.slice(0,8000),images:imgs,backgrounds:bg,scripts:scripts});" +
+                            "var targetId = '$fontId';" +
+                            "var idKeys=['item_id','itemId','goods_id','goodsId','dress_id','dressId','font_id','fontId','id'];" +
+                            "var nameKeys=['item_name','itemName','goods_name','goodsName','dress_name','dressName','font_name','fontName','name'];" +
+                            "var imageKeys=['preview_url','previewUrl','image_url','imageUrl','cover_url','coverUrl','pic_url','picUrl','icon_url','iconUrl'];" +
+                            "function findProduct(node,depth,budget){if(!node||depth>12||budget.n++>5000)return null;if(Array.isArray(node)){for(var i=0;i<node.length;i++){var r=findProduct(node[i],depth+1,budget);if(r)return r;}return null;}if(typeof node!=='object')return null;var keys=Object.keys(node);var matched=keys.some(function(k){return idKeys.indexOf(k)>=0&&String(node[k])===targetId;});if(matched){var n='',im='';for(var a=0;a<nameKeys.length;a++){var v=node[nameKeys[a]];if(typeof v==='string'&&v.trim().length>=2&&v.trim().length<=32&&!/(登录|验证|会员|客服|返回|取消|装扮商城)/.test(v)){n=v.trim();break;}}for(var b=0;b<imageKeys.length;b++){var q=node[imageKeys[b]];if(typeof q==='string'&&/^https:\\/\\//i.test(q)){im=q;break;}}if(n||im)return {name:n,image:im};}for(var j=0;j<keys.length;j++){var child=node[keys[j]];if(child&&typeof child==='object'){var found=findProduct(child,depth+1,budget);if(found)return found;}}return null;}" +
+                            "var roots=[];['__INITIAL_STATE__','__INITIAL_DATA__','__APP_DATA__','__NUXT__','__NEXT_DATA__','__APOLLO_STATE__','__PRELOADED_STATE__'].forEach(function(k){try{if(window[k])roots.push(window[k]);}catch(e){}});" +
+                            "[].slice.call(document.querySelectorAll('script[type=application/json],script#__NEXT_DATA__,script[data-state]')).forEach(function(el){try{roots.push(JSON.parse(el.textContent||''));}catch(e){}});" +
+                            "var product=null;roots.forEach(function(root){if(!product)product=findProduct(root,0,{n:0});});" +
+                            "if(product)window.__tntFontProduct=product;" +
+                            "if(!window.__tntFontFetchStarted){window.__tntFontFetchStarted=true;(performance.getEntriesByType('resource')||[]).map(function(e){return e.name;}).filter(function(u){try{var p=new URL(u);return p.origin===location.origin&&/(api|detail|item|goods|dress|font|vas)/i.test(p.pathname+p.search);}catch(e){return false;}}).slice(-24).forEach(function(u){fetch(u,{credentials:'include'}).then(function(r){return r.text();}).then(function(t){try{var p=findProduct(JSON.parse(t),0,{n:0});if(p)window.__tntFontProduct=p;}catch(e){}}).catch(function(){});});}" +
+                            "var productData=window.__tntFontProduct||{};" +
+                            "return JSON.stringify({productName:productData.name||'',productImage:productData.image||'',title:document.title||'',og:m?m.content:'',body:b.slice(0,8000),images:imgs,backgrounds:bg,scripts:scripts});" +
                             "}catch(e){return ''}})()"
                         view.evaluateJavascript(script) { raw ->
                             val detail = parseFontDom(raw)
@@ -688,7 +699,9 @@ object TNTFontLibrary {
         val og = jsonText.optString("og")
         val body = jsonText.optString("body")
         val scripts = jsonText.optString("scripts")
-        val lines = (listOf(title, og, body, scripts).joinToString("\\n"))
+        val productName = jsonText.optString("productName").trim()
+        val productImage = jsonText.optString("productImage").trim()
+        val lines = (listOf(body, scripts).joinToString("\\n"))
             .replace("\\n", "\n")
             .split('\n')
             .map { it.replace(Regex("\\s+"), " ").trim() }
@@ -697,7 +710,7 @@ object TNTFontLibrary {
             value.length in 2..32 && !isRejectedFontName(value) &&
                 !value.contains("http", true) &&
                 (value.any { it.code > 0x4E00 } || value.any { it.isLetter() })
-        var name: String? = null
+        var name: String? = productName.takeIf { isName(it) }
         for (index in lines.indices) {
             val line = lines[index]
             if (line.contains("字体名称") || line.contains("装扮名称") ||
@@ -710,10 +723,12 @@ object TNTFontLibrary {
                 if (name != null) break
             }
         }
-        if (name == null) name = listOf(title, og).firstOrNull { isName(it.trim()) }?.trim()
-        if (name == null) name = lines.firstOrNull { isName(it) && !it.contains("字体") }
+        // Never treat the mall page title or unrelated navigation text as a product name.
+        if (name == null) name = lines.firstOrNull { isName(it) && (it.contains("字体名称") || it.contains("商品名称") || it.contains("字体名")) }
+            ?.substringAfter("：", "").substringAfter(":", "").trim().takeIf { isName(it) }
 
         val candidates = ArrayList<Triple<String, String, Int>>()
+        if (productImage.startsWith("https://")) candidates.add(Triple(productImage, "font item preview product", 10000000))
         val images = jsonText.optJSONArray("images")
         if (images != null) for (index in 0 until images.length()) {
             val item = images.optJSONObject(index) ?: continue
