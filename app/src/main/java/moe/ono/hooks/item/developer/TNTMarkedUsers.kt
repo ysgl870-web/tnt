@@ -3,6 +3,8 @@ package moe.ono.hooks.item.developer
 import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
@@ -10,6 +12,8 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.view.View
+import android.view.MotionEvent
+import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.CheckBox
 import android.widget.ArrayAdapter
@@ -17,6 +21,7 @@ import android.widget.EditText
 import android.widget.ListView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -30,6 +35,9 @@ import moe.ono.hooks.base.api.QQMessageViewListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.WeakHashMap
+import java.io.File
+import java.io.FileOutputStream
+import moe.ono.util.ContextUtils
 
 @HookItem(
     path = "抓取区/标记用户",
@@ -49,9 +57,11 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
     private const val KEY_ENABLED = "tnt.marked_users.enabled"
     private const val KEY_MEMBERS = "tnt.marked_users.members"
     private const val KEY_EFFECTS = "tnt.marked_users.effects"
+    private const val KEY_PETS = "tnt.marked_users.pets"
+    private const val KEY_PET_POSITIONS = "tnt.marked_users.pet_positions"
     private const val HOOK_CLASS = "com.tencent.mobileqq.aio.msglist.holder.AIOBubbleMsgItemVB"
 
-    private data class MarkedMember(val uin: String, val name: String, val effects: Set<String> = emptySet(), val effectsCustom: Boolean = false) {
+    private data class MarkedMember(val uin: String, val name: String, val effects: Set<String> = emptySet(), val effectsCustom: Boolean = false, val avatarPath: String = "") {
         fun label(): String = (name.ifBlank { "未命名群友" }) + "  ·  " + uin
     }
 
