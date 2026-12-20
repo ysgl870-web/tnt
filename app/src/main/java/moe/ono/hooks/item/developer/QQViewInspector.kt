@@ -1694,6 +1694,8 @@ private class InspectorOverlay private constructor(
             colors = intArrayOf(TNTColors.accentWarm, TNTColors.ink))
         addRow("✧  页面滑动拖尾设置" to { TNTMarkedUsers.showScrollTrailSettings(activity) },
             colors = intArrayOf(TNTColors.accent, TNTColors.ink))
+        addRow("✦  群友头像动作编排" to { TNTMarkedUsers.showAvatarMotionSettings(activity) },
+            colors = intArrayOf(TNTColors.accentWarm, TNTColors.accent))
 
         addSection("TRANSLATION & BUBBLES  /  翻译与气泡", "本地 AI 识别翻译 · 重定向气泡收藏")
         addRow("文/A  自动翻译设置" to { TNTAutoTranslate.showSettings(activity) },
