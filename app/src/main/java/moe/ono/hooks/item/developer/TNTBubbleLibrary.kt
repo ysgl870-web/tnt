@@ -1102,10 +1102,10 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                                 var nameKeys = ["item_name","itemName","goods_name","goodsName","dress_name","dressName","bubble_name","bubbleName","name","title"];
                                 function valid(v) {
                                   if (typeof v !== "string") return false;
-                                  v = v.replace(/\\s+/g," ").trim();
-                                  return v.length >= 2 && v.length <= 32 && /[\\u4e00-\\u9fff]/.test(v) &&
+                                  v = v.replace(/\s+/g," ").trim();
+                                  return v.length >= 2 && v.length <= 32 && /[\u4e00-\u9fff]/.test(v) &&
                                     !/(登录|统一|安全验证|验证码|会员|客服|返回|确认|取消|我的装扮)/.test(v) &&
-                                    !/^(QQ|SVIP|VIP|TNT)(\\b|$)/i.test(v);
+                                    !/^(QQ|SVIP|VIP|TNT)(\b|$)/i.test(v);
                                 }
                                 var seen = 0;
                                 function walk(node, depth) {
@@ -1123,7 +1123,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                                   if (matched) {
                                     for (var n=0;n<nameKeys.length;n++) {
                                       var candidate = node[nameKeys[n]];
-                                      if (valid(candidate)) return candidate.replace(/\\s+/g," ").trim();
+                                      if (valid(candidate)) return candidate.replace(/\s+/g," ").trim();
                                     }
                                   }
                                   for (var j=0;j<keys.length;j++) {
@@ -1153,7 +1153,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                                     for(var y=0;y<names.length && !result;y++) {
                                       var child=names[y];
                                       var candidate=child.getAttribute("data-item-name")||child.getAttribute("data-goods-name")||child.getAttribute("data-dress-name")||child.textContent||"";
-                                      if(valid(candidate)) result=candidate.replace(/\\s+/g," ").trim();
+                                      if(valid(candidate)) result=candidate.replace(/\s+/g," ").trim();
                                     }
                                   }
                                 }
