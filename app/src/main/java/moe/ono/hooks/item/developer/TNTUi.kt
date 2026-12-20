@@ -9,6 +9,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -58,6 +59,37 @@ internal object TNTUi {
             background = rounded(context, TNTColors.paperBright, TNTColors.paperLine, 14)
             minHeight = dpOf(context, 48)
             contentDescription = hint
+        }
+
+
+    /** Consistent cloud-theme action button for every TNT settings panel. */
+    fun styleButton(context: Context, button: Button, primary: Boolean = false) {
+        val fill = if (primary) TNTColors.accent else TNTColors.paperRaised
+        val stroke = if (primary) TNTColors.accent else TNTColors.paperLine
+        button.apply {
+            isAllCaps = false
+            textSize = 13f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(if (primary) Color.WHITE else TNTColors.ink)
+            minHeight = dpOf(context, 46)
+            minimumHeight = dpOf(context, 46)
+            setPadding(dpOf(context, 14), dpOf(context, 8), dpOf(context, 14), dpOf(context, 8))
+            gravity = Gravity.CENTER
+            background = RippleDrawable(
+                ColorStateList.valueOf(TNTColors.ripple),
+                rounded(context, fill, stroke, 14),
+                rounded(context, TNTColors.paperBright, Color.TRANSPARENT, 14)
+            )
+            stateListAnimator = null
+            elevation = 0f
+        }
+    }
+
+    fun sectionCard(context: Context, paddingDp: Int = 14): LinearLayout =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpOf(context, paddingDp), dpOf(context, paddingDp), dpOf(context, paddingDp), dpOf(context, paddingDp))
+            background = rounded(context, TNTColors.cardBackground, TNTColors.cardStroke, 18)
         }
 
     fun emptyState(context: Context, title: String, detail: String): LinearLayout =
