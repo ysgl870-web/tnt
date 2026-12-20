@@ -119,7 +119,8 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                 result[uin] = MarkedMember(
                     uin, row.optString("name"),
                     (row.optJSONArray("effects")?.let { arr -> (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { value -> value.isNotBlank() } }.toSet() } ?: emptySet()),
-                    row.optBoolean("effectsCustom", false)
+                    row.optBoolean("effectsCustom", false),
+                    row.optString("avatarPath")
                 )
             }
         }
@@ -135,6 +136,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                 member.effects.forEach { effects.put(it) }
                 row.put("effects", effects).put("effectsCustom", true)
             }
+            if (member.avatarPath.isNotBlank()) row.put("avatarPath", member.avatarPath)
             array.put(row)
         }
         ConfigManager.getDefaultConfig().edit().putString(KEY_MEMBERS, array.toString()).commit()
@@ -287,6 +289,11 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                 isAllCaps = false
                 setOnClickListener { showEffectsSettings(context) }
             }, LinearLayout.LayoutParams(-1, dp(context, 42)))
+            addView(android.widget.Button(context).apply {
+                text = "宠物扮演 · 管理 QQ 界面宠物"
+                isAllCaps = false
+                setOnClickListener { showPetManager(context) }
+            }, LinearLayout.LayoutParams(-1, dp(context, 42)))
             addView(summary)
             addView(clear, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(context, 42)
@@ -398,6 +405,8 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         val effects = effectsFor(member)
         if ("name_color" in effects) highlightMessageText(row)
         attachBadge(row, member, effects)
+        capturePetAvatar(row, member)
+        if (readPetIds().isNotEmpty()) row.post { showPetOverlays() }
     }
 
     private fun restoreTextColors(root: View) {
