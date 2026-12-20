@@ -99,6 +99,11 @@ object TNTCloudPresence {
     }.getOrDefault(false)
 
     @JvmStatic
+    fun isAccountBanned(): Boolean = runCatching {
+        ConfigManager.getDefaultConfig().getBooleanOrFalse(KEY_ACCOUNT_BANNED)
+    }.getOrDefault(false)
+
+    @JvmStatic
     fun configuredBaseUrl(): String = DEFAULT_SERVER
 
     @JvmStatic
@@ -596,12 +601,12 @@ object TNTCloudPresence {
             } catch (failure: Throwable) {
                 val reason = failure.message ?: failure.javaClass.simpleName
                 val banned = reason.contains("已被管理员禁用")
-                config.edit()
+                val editor = config.edit()
                     .putBoolean(KEY_ACCOUNT_BANNED, banned)
-                    .remove(KEY_CLIENT_TOKEN)
                     .putString(KEY_SYNC_STATUS, if (banned) "QQ 账号已被管理员禁用" else "同步失败")
                     .putString(KEY_SYNC_ERROR, reason.take(120))
-                    .apply()
+                if (banned) editor.remove(KEY_CLIENT_TOKEN)
+                editor.apply()
                 android.util.Log.w("TNT-Cloud", "Presence request failed", failure)
                 // Network failures never interrupt QQ lifecycle; details remain in TNT logs.
             } finally {
