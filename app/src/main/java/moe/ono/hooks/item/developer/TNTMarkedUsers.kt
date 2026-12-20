@@ -12,6 +12,9 @@ import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CheckBox
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.ListView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -45,9 +48,10 @@ class TNTMarkedUsersEntry : BaseClickableFunctionHookItem() {
 internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener {
     private const val KEY_ENABLED = "tnt.marked_users.enabled"
     private const val KEY_MEMBERS = "tnt.marked_users.members"
+    private const val KEY_EFFECTS = "tnt.marked_users.effects"
     private const val HOOK_CLASS = "com.tencent.mobileqq.aio.msglist.holder.AIOBubbleMsgItemVB"
 
-    private data class MarkedMember(val uin: String, val name: String) {
+    private data class MarkedMember(val uin: String, val name: String, val effects: Set<String> = emptySet(), val effectsCustom: Boolean = false) {
         fun label(): String = (name.ifBlank { "未命名群友" }) + "  ·  " + uin
     }
 
@@ -102,7 +106,11 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             val row = raw.optJSONObject(index) ?: continue
             val uin = row.optString("uin")
             if (uin.matches(Regex("[1-9][0-9]{4,11}"))) {
-                result[uin] = MarkedMember(uin, row.optString("name"))
+                result[uin] = MarkedMember(
+                    uin, row.optString("name"),
+                    (row.optJSONArray("effects")?.let { arr -> (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { value -> value.isNotBlank() } }.toSet() } ?: emptySet()),
+                    row.optBoolean("effectsCustom", false)
+                )
             }
         }
         return result
@@ -111,7 +119,13 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
     private fun persistMembers(members: Map<String, MarkedMember>) {
         val array = JSONArray()
         members.values.forEach { member ->
-            array.put(JSONObject().put("uin", member.uin).put("name", member.name.take(80)))
+            val row = JSONObject().put("uin", member.uin).put("name", member.name.take(80))
+            if (member.effectsCustom) {
+                val effects = JSONArray()
+                member.effects.forEach { effects.put(it) }
+                row.put("effects", effects).put("effectsCustom", true)
+            }
+            array.put(row)
         }
         ConfigManager.getDefaultConfig().edit().putString(KEY_MEMBERS, array.toString()).commit()
         refreshRenderedRows()
@@ -162,31 +176,76 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                         return@fetchCurrentGroupMembers
                     }
                     val current = readMembers()
-                    val labels = members.map { it.displayName + "   " + it.uin }.toTypedArray()
-                    val checked = BooleanArray(members.size) { index -> current.containsKey(members[index].uin) }
                     val selected = LinkedHashMap(current)
-                    AlertDialog.Builder(context)
-                        .setTitle("当前群成员 · " + members.size + " 人")
-                        .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
-                            val member = members.getOrNull(which) ?: return@setMultiChoiceItems
-                            if (isChecked) {
-                                selected[member.uin] = MarkedMember(member.uin, member.displayName)
-                            } else {
-                                selected.remove(member.uin)
-                            }
+                    val filtered = members.toMutableList()
+                    val search = EditText(context).apply {
+                        hint = "搜索 QQ 号、昵称或群名片（支持部分匹配）"
+                        textSize = 14f
+                        setSingleLine(true)
+                        setPadding(dp(context, 12), dp(context, 8), dp(context, 12), dp(context, 8))
+                        setTextColor(TNTColors.ink)
+                        setHintTextColor(TNTColors.textMuted)
+                    }
+                    val list = ListView(context)
+                    val adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1, ArrayList<String>())
+                    list.adapter = adapter
+                    val count = TNTUi.label(context, "", 12f, TNTColors.textSecondary)
+                    fun refresh(query: String = search.text?.toString().orEmpty()) {
+                        val key = query.trim().lowercase(java.util.Locale.ROOT)
+                        filtered.clear()
+                        filtered.addAll(members.filter { member ->
+                            key.isBlank() || member.uin.contains(key) ||
+                                member.displayName.lowercase(java.util.Locale.ROOT).contains(key) ||
+                                member.nick.lowercase(java.util.Locale.ROOT).contains(key) ||
+                                member.card.lowercase(java.util.Locale.ROOT).contains(key) ||
+                                member.remark.lowercase(java.util.Locale.ROOT).contains(key)
+                        })
+                        adapter.clear()
+                        filtered.forEach { member ->
+                            adapter.add((if (selected.containsKey(member.uin)) "✓  " else "＋  ") +
+                                member.displayName + "   ·   " + member.uin)
                         }
-                        .setPositiveButton("保存标记名单") { _, _ ->
-                            persistMembers(selected)
-                            refreshSummary()
-                            Toast.makeText(context, "已标记 " + selected.size + " 人", Toast.LENGTH_SHORT).show()
-                        }
-                        .setNeutralButton("全选当前群") { _, _ ->
-                            members.forEach { selected[it.uin] = MarkedMember(it.uin, it.displayName) }
-                            persistMembers(selected)
-                            refreshSummary()
-                        }
+                        count.text = "已标记 ${selected.size} 人 · 当前显示 ${filtered.size} 人"
+                    }
+                    search.addTextChangedListener(object : android.text.TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = refresh(s?.toString().orEmpty())
+                        override fun afterTextChanged(s: android.text.Editable?) = Unit
+                    })
+                    val pickerPanel = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(context, 16), dp(context, 8), dp(context, 16), dp(context, 4))
+                        addView(search, LinearLayout.LayoutParams(-1, dp(context, 46)))
+                        addView(count, LinearLayout.LayoutParams(-1, dp(context, 30)))
+                        addView(list, LinearLayout.LayoutParams(-1, dp(context, 340)))
+                    }
+                    refresh("")
+                    val picker = AlertDialog.Builder(context)
+                        .setTitle("当前群成员 · ${members.size} 人")
+                        .setView(pickerPanel)
+                        .setPositiveButton("保存标记名单", null)
+                        .setNeutralButton("全选搜索结果", null)
                         .setNegativeButton("取消", null)
-                        .showTNTStarfield(context)
+                        .create()
+                    list.setOnItemClickListener { _, _, which, _ ->
+                        val member = filtered.getOrNull(which) ?: return@setOnItemClickListener
+                        if (selected.containsKey(member.uin)) selected.remove(member.uin)
+                        else selected[member.uin] = MarkedMember(member.uin, member.displayName)
+                        refresh()
+                    }
+                    picker.setOnShowListener {
+                        picker.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                            filtered.forEach { selected[it.uin] = MarkedMember(it.uin, it.displayName) }
+                            refresh()
+                        }
+                        picker.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                            persistMembers(selected)
+                            refreshSummary()
+                            Toast.makeText(context, "已标记 ${selected.size} 人", Toast.LENGTH_SHORT).show()
+                            picker.dismiss()
+                        }
+                    }
+                    picker.show()
                 }
             }
         }
@@ -213,6 +272,11 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             addView(fetch, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(context, 46)
             ).apply { topMargin = dp(context, 8) })
+            addView(android.widget.Button(context).apply {
+                text = "标记特效设置"
+                isAllCaps = false
+                setOnClickListener { showEffectsSettings(context) }
+            }, LinearLayout.LayoutParams(-1, dp(context, 42)))
             addView(summary)
             addView(clear, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(context, 42)
