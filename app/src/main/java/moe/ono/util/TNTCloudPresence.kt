@@ -83,6 +83,7 @@ object TNTCloudPresence {
     @Volatile private var lastAnnouncementCheckAt = 0L
     @Volatile private var foregroundActivity = WeakReference<Activity>(null)
     @Volatile private var privacyDialogShowing = false
+    @Volatile private var accountBanCache: Boolean? = null
 
     private val heartbeat = object : Runnable {
         override fun run() {
@@ -101,7 +102,8 @@ object TNTCloudPresence {
     @JvmStatic
     fun isAccountBanned(): Boolean = runCatching {
         val config = ConfigManager.getDefaultConfig()
-        if (!config.getBooleanOrFalse(KEY_ACCOUNT_BANNED)) return@runCatching false
+        val banned = accountBanCache ?: config.getBooleanOrFalse(KEY_ACCOUNT_BANNED).also { accountBanCache = it }
+        if (!banned) return@runCatching false
         val current = runCatching {
             val longUin = AppRuntimeHelper.getLongAccountUin()
             if (longUin >= 1000L) longUin.toString() else AppRuntimeHelper.getAccount()?.trim().orEmpty()
@@ -110,6 +112,7 @@ object TNTCloudPresence {
         if (current.isNotBlank() && blocked.isNotBlank() && current != blocked) {
             config.edit().putBoolean(KEY_ACCOUNT_BANNED, false)
                 .remove(KEY_CLIENT_TOKEN).remove(KEY_BOUND_ACCOUNT).apply()
+            accountBanCache = false
             false
         } else true
     }.getOrDefault(false)
@@ -426,6 +429,7 @@ object TNTCloudPresence {
                     Toast.makeText(context, "请先勾选并保存数据同步授权", Toast.LENGTH_SHORT).show()
                 } else {
                     config.edit().putBoolean(KEY_ACCOUNT_BANNED, false).apply()
+                    accountBanCache = false
                     refresh()
                     Toast.makeText(context, "已重新验证云端账号；稍后查看同步状态", Toast.LENGTH_LONG).show()
                 }
@@ -594,6 +598,7 @@ object TNTCloudPresence {
         if (config.getBooleanOrFalse(KEY_ACCOUNT_BANNED) && blockedAccount.isNotBlank() && blockedAccount != account.toString()) {
             config.edit().putBoolean(KEY_ACCOUNT_BANNED, false)
                 .remove(KEY_CLIENT_TOKEN).remove(KEY_BOUND_ACCOUNT).apply()
+            accountBanCache = false
         }
         if (config.getBooleanOrFalse(KEY_ACCOUNT_BANNED)) return
         val server = configuredBaseUrl()
@@ -624,6 +629,7 @@ object TNTCloudPresence {
                     .putString(KEY_SYNC_ERROR, reason.take(120))
                 if (banned) editor.remove(KEY_CLIENT_TOKEN)
                 editor.apply()
+                accountBanCache = banned
                 if (banned) {
                     val toastContext = foregroundActivity.get() ?: appContext
                     toastContext?.let { target ->
