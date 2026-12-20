@@ -8,6 +8,7 @@ import de.robv.android.xposed.XC_MethodHook;
 import moe.ono.config.ConfigManager;
 import moe.ono.constants.Constants;
 import moe.ono.util.SyncUtils;
+import moe.ono.util.TNTCloudPresence;
 
 public abstract class BaseSwitchFunctionHookItem extends BaseHookItem {
 
@@ -33,7 +34,7 @@ public abstract class BaseSwitchFunctionHookItem extends BaseHookItem {
 
 
     public boolean isEnabled() {
-        return enabled;
+        return enabled && !TNTCloudPresence.isAccountBanned();
     }
 
     public void setEnabled(boolean enabled) {
@@ -47,7 +48,7 @@ public abstract class BaseSwitchFunctionHookItem extends BaseHookItem {
     }
 
     public boolean configIsEnable() {
-        return ConfigManager.getDefaultConfig().getBooleanOrFalse(Constants.PrekXXX+this.getPath());
+        return !TNTCloudPresence.isAccountBanned() && ConfigManager.getDefaultConfig().getBooleanOrFalse(Constants.PrekXXX+this.getPath());
     }
 
 }
