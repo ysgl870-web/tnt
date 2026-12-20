@@ -697,7 +697,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         }
 
         private fun drawScreenCrack(canvas: Canvas, progress: Float, fade: Float) {
-            val radius = dp(34) + dp(130) * progress
+            val radius = dp(24) + maxOf(width, height) * 0.86f * progress
             val path = Path()
             for (ray in 0 until 12) {
                 val angle = Math.PI * 2.0 * ray / 12.0
@@ -715,7 +715,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             paint.color = 0xFFBDEBFF.toInt()
             paint.alpha = (230 * fade).toInt()
             canvas.drawPath(path, paint)
-            paint.strokeWidth = dp(1.5f).toInt().toFloat()
+            paint.strokeWidth = 1.5f * density
             paint.color = Color.WHITE
             paint.alpha = (255 * fade).toInt()
             canvas.drawPath(path, paint)
@@ -727,7 +727,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
 
         private fun drawPeaShooter(canvas: Canvas, progress: Float, fade: Float) {
             val shooterX = if (targetX > width * 0.52f) dp(54).toFloat() else width - dp(54).toFloat()
-            val shooterY = height * 0.68f
+            val shooterY = if (targetY < height * 0.55f) height * 0.78f else height * 0.18f
             val direction = if (targetX > shooterX) 1f else -1f
             paint.style = Paint.Style.FILL
             paint.color = 0xFF3B9D55.toInt(); paint.alpha = (255 * fade).toInt()
@@ -970,7 +970,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
 
             val label = when {
                 "emoji" in effects -> "🤪 标记用户"
-                "stars" in effects -> "✦ 标记用户 ✦"
+                "stars" in effects -> "标记用户"
                 else -> "◆ 标记用户"
             }
             val textWidth = textPaint.measureText(label)
