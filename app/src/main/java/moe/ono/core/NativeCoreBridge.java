@@ -60,9 +60,7 @@ public class NativeCoreBridge {
 
         // Migrate databases written by previous TNT/Ono versions. Copy, do not move:
         // if migration is interrupted, the old database remains available for retry.
-        File legacyInternalDir = new File(ctx.getFilesDir(), "ono_mmkv");
-        migrateLegacyMmkvDirectory(legacyInternalDir, mmkvDir);
-
+        // Prefer the previous active external location before the older internal fallback.
         File[] externalMediaDirs = ctx.getExternalMediaDirs();
         if (externalMediaDirs != null) {
             for (File externalMediaDir : externalMediaDirs) {
@@ -71,6 +69,8 @@ public class NativeCoreBridge {
                 migrateLegacyMmkvDirectory(legacyExternalDir, mmkvDir);
             }
         }
+        File legacyInternalDir = new File(ctx.getFilesDir(), "ono_mmkv");
+        migrateLegacyMmkvDirectory(legacyInternalDir, mmkvDir);
 
         // MMKV requires a ".tmp" cache directory.
         File cacheDir = new File(mmkvDir, ".tmp");
@@ -106,7 +106,7 @@ public class NativeCoreBridge {
         for (File source : files) {
             if (!source.isFile() || ".tmp".equals(source.getName())) continue;
             File target = new File(targetDir, source.getName());
-            if (target.exists()) continue;
+            if (target.exists() && (target.length() > 0 || source.length() == 0)) continue;
             try {
                 copyFile(source, target);
                 Logger.i("Migrated legacy TNT MMKV file: " + source.getName()
