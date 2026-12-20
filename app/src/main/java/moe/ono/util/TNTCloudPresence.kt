@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.DialogInterface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
@@ -74,6 +75,7 @@ object TNTCloudPresence {
         }
     }
 
+    @Volatile private var appContext: Context? = null
     @Volatile private var installed = false
     @Volatile private var startedActivities = 0
     @Volatile private var sendingPresence = false
@@ -107,6 +109,8 @@ object TNTCloudPresence {
         synchronized(this) {
             if (installed) return
             installed = true
+            appContext = app.applicationContext
+            runCatching { ConfigManager.getDefaultConfig().edit().remove(KEY_BIND_CODE).apply() }
             app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
                 override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
                 override fun onActivityStarted(activity: Activity) {
@@ -301,7 +305,7 @@ object TNTCloudPresence {
             try {
                 val dialog = android.app.AlertDialog.Builder(activity)
                     .setTitle("TNT 云端数据说明")
-                    .setMessage("默认启用 QQ 使用情况统计。继续后，TNT 会上传当前 QQ 号、模块版本、随机设备标识和 QQ 前台在线心跳，用于展示使用人数及在线人数。不会上传聊天记录、好友、Cookie 或定位。你可以随时在 TNT 功能中心关闭同步并删除绑定。")
+                    .setMessage("继续后，TNT 仅以当前 QQ 号作为用户标识，并上传手机型号、QQ 版本、TNT 模块版本及随机设备标识，用于云端登记和资源同步。不会上传聊天记录、好友、Cookie 或定位。你可以随时在 TNT 功能中心关闭同步并删除绑定。")
                     .setPositiveButton("继续并启用统计") { _, _ ->
                         privacyDialogShowing = false
                         config.edit().putBoolean(KEY_PRIVACY_NOTICE_SHOWN, true)
@@ -380,13 +384,8 @@ object TNTCloudPresence {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             maxLines = 1
         }
-        val nicknameInput = EditText(context).apply {
-            setText(config.getStringOrDefault(KEY_NICK, ""))
-            hint = "填写在后台展示的昵称，可留空"
-            maxLines = 1
-        }
         val consent = CheckBox(context).apply {
-            text = "我已阅读并同意上传当前 QQ 号、此处填写的昵称、设备标识和 QQ 前台心跳。管理员会在后台完整查看 QQ 号。"
+            text = "我已阅读并同意以 QQ 号为唯一用户标识，并上传手机型号、QQ 版本、TNT 模块版本和设备标识。"
             textSize = 13f
             isChecked = oldConsent
         }
@@ -423,19 +422,17 @@ object TNTCloudPresence {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(context, 20), dp(context, 8), dp(context, 20), dp(context, 4))
             addView(TextView(context).apply {
-                text = "TNT 云端：公告推送、QQ 使用人数与在线状态、正式版本更新。无需人工审核，可随时关闭数据同步。"
+                text = "TNT 云端：仅按 QQ 号登记，支持气泡与字体同步、公告推送和正式版本更新。无需核验码或验证码。"
                 textSize = 13f
             })
             addView(label(context, "云端 HTTPS 地址"))
             addView(serverInput)
-            addView(label(context, "展示昵称"))
-            addView(nicknameInput)
             addView(consent)
             addView(syncState)
             addView(syncNowButton)
             addView(testConnectionButton)
             addView(TextView(context).apply {
-                text = "开启后会自动登记当前 QQ 号，无需人工审核。QQ 前台每 60 秒发送一次心跳，超过 3 分钟无心跳视为离线。可随时取消上传并删除云端记录；不会上传聊天、好友、Cookie 或定位。"
+                text = "开启后会自动按当前 QQ 号登记，同时记录手机型号、QQ 版本和 TNT 模块版本。每 60 秒发送一次心跳，超过 3 分钟无心跳视为离线。可随时取消上传并删除云端记录；不会上传聊天、好友、Cookie 或定位。"
                 textSize = 12f
                 setPadding(0, dp(context, 8), 0, 0)
             })
@@ -450,7 +447,6 @@ object TNTCloudPresence {
         dialog.setOnShowListener {
             dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
                 val server = serverInput.text.toString().trim().trimEnd('/')
-                val nickname = nicknameInput.text.toString().trim().take(40)
                 val allow = consent.isChecked
                 val valid = runCatching {
                     val uri = URI(server)
@@ -466,7 +462,6 @@ object TNTCloudPresence {
                 if (oldConsent && (!allow || !server.equals(previousServer, true))) revokeCloudBinding(config)
                 config.edit()
                     .putString(KEY_SERVER, server)
-                    .putString(KEY_NICK, nickname)
                     .putBoolean(KEY_CONSENT, allow)
                     .putString(KEY_DEVICE, config.getStringOrDefault(KEY_DEVICE, "").ifBlank { UUID.randomUUID().toString() })
                     .apply()
@@ -518,17 +513,18 @@ object TNTCloudPresence {
             val payload = JSONObject()
                 .put("consent", true)
                 .put("qq", account.toString())
-                .put("nickname", config.getStringOrDefault(KEY_NICK, ""))
                 .put("device_id", deviceId)
                 .put("module_version", BuildConfig.VERSION_NAME)
+                .put("device_model", currentDeviceModel())
+                .put("qq_version", currentQqVersion())
             val response = postJson("$server/api.php?action=bind", null, payload)
             val token = response.optString("client_token")
             if (token.isBlank()) throw IOException("云端绑定接口未返回客户端令牌")
             config.edit()
                 .putString(KEY_CLIENT_TOKEN, token)
                 .putString(KEY_BOUND_ACCOUNT, account.toString())
-                .putString(KEY_BIND_CODE, response.optString("verification_code"))
-                .putString(KEY_SYNC_STATUS, if (response.optBoolean("approved", false)) "云端设备已绑定" else "等待云端验证")
+                .remove(KEY_BIND_CODE)
+                .putString(KEY_SYNC_STATUS, if (response.optBoolean("approved", false)) "已按 QQ 号登记" else "登记未完成")
                 .apply()
             return token
         }
@@ -537,6 +533,8 @@ object TNTCloudPresence {
                 .put("consent", true)
                 .put("status", status)
                 .put("module_version", BuildConfig.VERSION_NAME)
+                .put("device_model", currentDeviceModel())
+                .put("qq_version", currentQqVersion())
             postJson("$server/api.php?action=heartbeat", token, payload)
         }
 
@@ -581,7 +579,6 @@ object TNTCloudPresence {
         val config = runCatching { ConfigManager.getDefaultConfig() }.getOrNull() ?: return
         val server = configuredBaseUrl()
         val deviceId = config.getStringOrDefault(KEY_DEVICE, "")
-        val nickname = config.getStringOrDefault(KEY_NICK, "")
         if (deviceId.isBlank()) return
         if (status == "offline" && config.getStringOrDefault(KEY_CLIENT_TOKEN, "").isBlank()) return
         synchronized(this) {
@@ -598,11 +595,7 @@ object TNTCloudPresence {
                     .putString(KEY_SYNC_TIME, java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date()))
                     .remove(KEY_SYNC_ERROR)
                     .apply()
-                if (approved) {
-                    config.edit().remove(KEY_BIND_CODE).apply()
-                } else if (response.optString("verification_code").isNotBlank()) {
-                    config.edit().putString(KEY_BIND_CODE, response.optString("verification_code")).apply()
-                }
+                config.edit().remove(KEY_BIND_CODE).apply()
             } catch (failure: Throwable) {
                 config.edit()
                     .putString(KEY_SYNC_STATUS, "同步失败")
@@ -658,6 +651,19 @@ object TNTCloudPresence {
             .remove(KEY_CLIENT_TOKEN).remove(KEY_BIND_CODE).remove(KEY_BOUND_ACCOUNT).apply()
     }
 
+    private fun currentDeviceModel(): String {
+        val manufacturer = Build.MANUFACTURER.orEmpty().trim()
+        val model = Build.MODEL.orEmpty().trim()
+        return listOf(manufacturer, model).filter { it.isNotBlank() }.distinct().joinToString(" ").take(120)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun currentQqVersion(): String = runCatching {
+        val context = appContext ?: foregroundActivity.get()?.applicationContext ?: return ""
+        val packageName = if (context.packageName == "com.tencent.tim") "com.tencent.tim" else "com.tencent.mobileqq"
+        context.packageManager.getPackageInfo(packageName, 0).versionName.orEmpty().take(48)
+    }.getOrDefault("")
+
     /** Manual, per-action bubble-library backup. This never runs automatically. */
     private fun ensureBubbleBackupToken(config: ConfigManager): String {
         val account = runCatching {
@@ -681,6 +687,8 @@ object TNTCloudPresence {
                 val response = postJson(
                     configuredBaseUrl() + "/api.php?action=bubble_backup_upload",
                     token, JSONObject().put("bubbles", bubbles)
+                        .put("device_model", currentDeviceModel())
+                        .put("qq_version", currentQqVersion())
                 )
                 main.post { callback(true, "已上传 " + response.optInt("count") + " 个气泡") }
             } catch (error: Throwable) {
@@ -748,6 +756,8 @@ object TNTCloudPresence {
                 val response = postJson(
                     configuredBaseUrl() + "/api.php?action=font_backup_upload",
                     token, JSONObject().put("fonts", fonts)
+                        .put("device_model", currentDeviceModel())
+                        .put("qq_version", currentQqVersion())
                 )
                 main.post { callback(true, "已上传/合并 ${response.optInt("count")} 条字体记录（文件 ${response.optInt("bytes")} B）") }
             } catch (error: Throwable) {
