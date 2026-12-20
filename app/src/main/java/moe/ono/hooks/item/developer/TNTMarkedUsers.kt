@@ -1556,6 +1556,102 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             invalidate()
         }
 
+        /**
+         * 12-beat looping dance phrase keyed from the supplied video.
+         * Each pose contains 16 avatar-joint positions (x/y in normalized dancer space).
+         * Catmull-Rom interpolation keeps velocity continuous between beats.
+         */
+        private fun dancePose(time: Float): FloatArray {
+            val poses = arrayOf(
+                floatArrayOf(
+                    0f,.05f, 0f,.17f, 0f,.29f, -.15f,.30f, .15f,.30f,
+                    -.22f,.43f, .22f,.43f, -.28f,.57f, .28f,.57f,
+                    0f,.43f, 0f,.54f, 0f,.64f, -.10f,.78f, .10f,.78f,
+                    -.17f,1f, .17f,1f
+                ),
+                floatArrayOf(
+                    0f,.04f, 0f,.17f, 0f,.29f, -.15f,.30f, .15f,.30f,
+                    -.28f,.30f, .28f,.30f, -.48f,.34f, .48f,.34f,
+                    0f,.43f, 0f,.54f, 0f,.64f, -.12f,.78f, .12f,.78f,
+                    -.18f,1f, .18f,1f
+                ),
+                floatArrayOf(
+                    .02f,.04f, .02f,.17f, .04f,.29f, -.11f,.30f, .19f,.30f,
+                    -.22f,.43f, .34f,.22f, -.28f,.58f, .48f,.06f,
+                    .04f,.43f, .02f,.54f, -.02f,.64f, -.20f,.77f, .13f,.79f,
+                    -.32f,.98f, .23f,1f
+                ),
+                floatArrayOf(
+                    -.02f,.04f, -.02f,.17f, -.04f,.29f, -.19f,.30f, .11f,.30f,
+                    -.34f,.22f, .22f,.43f, -.48f,.06f, .28f,.58f,
+                    -.04f,.43f, -.02f,.54f, .02f,.64f, -.13f,.79f, .20f,.77f,
+                    -.23f,1f, .32f,.98f
+                ),
+                floatArrayOf(
+                    0f,.04f, 0f,.17f, 0f,.29f, -.15f,.30f, .15f,.30f,
+                    -.36f,.20f, .36f,.20f, -.47f,.04f, .47f,.04f,
+                    0f,.43f, 0f,.54f, 0f,.64f, -.18f,.76f, .18f,.76f,
+                    -.27f,.97f, .27f,.97f
+                ),
+                floatArrayOf(
+                    .04f,.05f, .03f,.18f, .08f,.30f, -.07f,.31f, .23f,.29f,
+                    -.23f,.43f, .39f,.42f, -.36f,.59f, .49f,.53f,
+                    .08f,.44f, .06f,.55f, .04f,.65f, -.08f,.78f, .21f,.76f,
+                    -.08f,.99f, .35f,.94f
+                ),
+                floatArrayOf(
+                    -.04f,.05f, -.03f,.18f, -.08f,.30f, -.23f,.29f, .07f,.31f,
+                    -.39f,.42f, .23f,.43f, -.49f,.53f, .36f,.59f,
+                    -.08f,.44f, -.06f,.55f, -.04f,.65f, -.21f,.76f, .08f,.78f,
+                    -.35f,.94f, .08f,.99f
+                ),
+                floatArrayOf(
+                    0f,.04f, 0f,.17f, 0f,.29f, -.15f,.30f, .15f,.30f,
+                    -.30f,.30f, .30f,.30f, -.43f,.48f, .43f,.48f,
+                    0f,.43f, 0f,.54f, 0f,.64f, -.12f,.79f, .12f,.79f,
+                    -.20f,1f, .20f,1f
+                ),
+                floatArrayOf(
+                    0f,.07f, 0f,.19f, 0f,.31f, -.15f,.32f, .15f,.32f,
+                    -.20f,.44f, .20f,.44f, -.32f,.58f, .32f,.58f,
+                    0f,.45f, 0f,.56f, 0f,.66f, -.22f,.76f, .22f,.76f,
+                    -.34f,.94f, .34f,.94f
+                ),
+                floatArrayOf(
+                    -.03f,.04f, -.02f,.17f, -.05f,.29f, -.20f,.30f, .10f,.30f,
+                    -.34f,.20f, .22f,.42f, -.48f,.05f, .30f,.58f,
+                    -.05f,.43f, -.03f,.54f, -.02f,.64f, -.12f,.79f, .19f,.77f,
+                    -.22f,1f, .32f,.97f
+                ),
+                floatArrayOf(
+                    .03f,.04f, .02f,.17f, .05f,.29f, -.10f,.30f, .20f,.30f,
+                    -.22f,.42f, .34f,.20f, -.30f,.58f, .48f,.05f,
+                    .05f,.43f, .03f,.54f, .02f,.64f, -.19f,.77f, .12f,.79f,
+                    -.32f,.97f, .22f,1f
+                ),
+                floatArrayOf(
+                    0f,.05f, 0f,.17f, 0f,.29f, -.15f,.30f, .15f,.30f,
+                    -.28f,.30f, .28f,.30f, -.42f,.36f, .42f,.36f,
+                    0f,.43f, 0f,.54f, 0f,.64f, -.10f,.78f, .10f,.78f,
+                    -.17f,1f, .17f,1f
+                )
+            )
+            val duration = poses.size.toFloat()
+            val cycle = ((time / 0.72f) % duration + duration) % duration
+            val index = cycle.toInt()
+            val t = cycle - index
+            val p0 = poses[(index - 1 + poses.size) % poses.size]
+            val p1 = poses[index]
+            val p2 = poses[(index + 1) % poses.size]
+            val p3 = poses[(index + 2) % poses.size]
+            return FloatArray(p1.size) { i ->
+                val a = p0[i]; val b = p1[i]; val c = p2[i]; val d = p3[i]
+                0.5f * ((2f * b) + (-a + c) * t +
+                    (2f*a - 5f*b + 4f*c - d) * t*t +
+                    (-a + 3f*b - 3f*c + d) * t*t*t)
+            }
+        }
+
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             if (avatars.isEmpty()) return
@@ -1564,42 +1660,30 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
                 post { removeAvatarMotionOverlay() }
                 return
             }
+            // Choreography follows the reference clip: compact intro, wide arm hits,
+            // alternating side reaches, chest/hip groove, then a repeating bounce-step.
+            // Coordinates are normalized to the dancer's own bounds, so portrait and
+            // landscape QQ windows keep the same proportions.
             val elapsed = (now - started) / 1000f
-            val phase = elapsed * (0.75f + speed * 0.23f)
-            val bodyWidth = minOf(width * 0.78f, height * 0.76f)
-            val bodyHeight = minOf(height * 0.55f, bodyWidth * 1.30f)
-            val left = (width - bodyWidth) / 2f
-            val top = height * 0.22f
-            val cx = left + bodyWidth / 2f
-            val sway = kotlin.math.sin(phase * 1.7f) * bodyWidth * 0.035f
-            val arm = kotlin.math.sin(phase * 2.2f)
-            val leg = kotlin.math.sin(phase * 2.0f)
-            val jump = if (style == "jump") (1f - kotlin.math.cos(phase * 2f)) * bodyHeight * 0.045f else 0f
-            val wave = if (style == "wave") (kotlin.math.sin(phase * 2.6f) * 0.5f + 0.5f) else 0f
-            val runFactor = if (style == "run") 1.65f else 1f
-            val shoulderY = top + bodyHeight * 0.30f - jump
-            val hipY = top + bodyHeight * 0.62f - jump
-            val armSwing = if (style == "wave") arm * bodyWidth * 0.06f else arm * bodyWidth * 0.14f * runFactor
-            val leftHandY = if (style == "wave") top + bodyHeight * (0.10f - wave * 0.12f) - jump else shoulderY + bodyHeight * (0.23f + arm * 0.10f)
-            val rightHandY = if (style == "wave") top + bodyHeight * (0.12f + wave * 0.04f) - jump else shoulderY + bodyHeight * (0.23f - arm * 0.10f)
-            val nodes = listOf(
-                Joint(cx + sway * .25f, top + bodyHeight * .10f - jump),
-                Joint(cx + sway * .35f, top + bodyHeight * .22f - jump),
-                Joint(cx + sway, shoulderY),
-                Joint(cx - bodyWidth * .16f + sway, shoulderY + bodyHeight * .01f),
-                Joint(cx + bodyWidth * .16f + sway, shoulderY + bodyHeight * .01f),
-                Joint(cx - bodyWidth * .25f + armSwing, shoulderY + bodyHeight * .13f),
-                Joint(cx + bodyWidth * .25f - armSwing, shoulderY + bodyHeight * .13f),
-                Joint(cx - bodyWidth * .34f + armSwing * 1.15f, leftHandY),
-                Joint(cx + bodyWidth * .34f - armSwing * 1.15f, rightHandY),
-                Joint(cx + sway * .8f, top + bodyHeight * .43f - jump),
-                Joint(cx + sway * .7f, top + bodyHeight * .53f - jump),
-                Joint(cx + sway * .55f, hipY),
-                Joint(cx - bodyWidth * .10f + leg * bodyWidth * .05f, top + bodyHeight * .79f - jump),
-                Joint(cx + bodyWidth * .10f - leg * bodyWidth * .05f, top + bodyHeight * .79f - jump),
-                Joint(cx - bodyWidth * .18f + leg * bodyWidth * .09f, top + bodyHeight * .98f - jump),
-                Joint(cx + bodyWidth * .18f - leg * bodyWidth * .09f, top + bodyHeight * .98f - jump)
-            )
+            val tempo = (0.72f + speed * 0.12f)
+            val beat = elapsed * tempo
+            val bodyWidth = minOf(width * 0.72f, height * 0.58f)
+            val bodyHeight = minOf(height * 0.52f, bodyWidth * 1.58f)
+            val cx = width * 0.5f
+            val top = height * 0.19f
+            val pose = dancePose(beat)
+            val bounce = kotlin.math.sin(beat * 6.28318f) * 0.012f
+            val drift = kotlin.math.sin(beat * 3.14159f) * 0.018f
+            val nodes = ArrayList<Joint>(16)
+            for (i in 0 until 16) {
+                val x = pose[i * 2]
+                val y = pose[i * 2 + 1]
+                val hipInfluence = if (i >= 11) 0.7f else if (i >= 9) 0.45f else 0.12f
+                nodes.add(Joint(
+                    cx + (x + drift * hipInfluence) * bodyWidth,
+                    top + (y + bounce * if (i < 2) 0.35f else 1f) * bodyHeight
+                ))
+            }
             val links = arrayOf(
                 0 to 1, 1 to 2, 2 to 3, 2 to 4, 3 to 5, 5 to 7, 4 to 6, 6 to 8,
                 2 to 9, 9 to 10, 10 to 11, 11 to 12, 11 to 13, 12 to 14, 13 to 15
