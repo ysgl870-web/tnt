@@ -80,6 +80,8 @@ private object TNTTouchVisualSettingsDialog {
     private const val MOTION = "tnt.touch.visual.motion"
     private const val STYLE = "tnt.touch.visual.style"
     private const val DURATION = "tnt.touch.visual.duration"
+    private const val POWER = "tnt.touch.visual.power"
+    private const val RANGE = "tnt.touch.visual.range"
     private val styles = listOf(
         "helix" to "螺旋翻", "flip" to "上下翻", "fade" to "淡入", "zoom" to "缩放",
         "drop" to "下落", "slide" to "推拉", "rotate" to "旋转", "stretch" to "拉伸",
@@ -93,6 +95,8 @@ private object TNTTouchVisualSettingsDialog {
         var motion = cfg.getBooleanOrDefault(MOTION, false)
         var style = cfg.getStringOrDefault(STYLE, "helix")
         var duration = cfg.getIntOrDefault(DURATION, 320).coerceIn(100, 1200)
+        var power = cfg.getIntOrDefault(POWER, 60).coerceIn(10, 100)
+        var range = cfg.getIntOrDefault(RANGE, 100).coerceIn(50, 300)
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(context, 18), dp(context, 8), dp(context, 18), dp(context, 4))
@@ -141,12 +145,41 @@ private object TNTTouchVisualSettingsDialog {
                 override fun onStopTrackingTouch(bar: SeekBar?) = Unit
             })
         })
+        val powerLabel = TextView(context).apply { text = "点击威力：" + power + "%"; textSize = 13f }
+        panel.addView(powerLabel)
+        panel.addView(SeekBar(context).apply {
+            max = 90
+            progress = power - 10
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    power = value + 10
+                    powerLabel.text = "点击威力：" + power + "%"
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+            })
+        })
+        val rangeLabel = TextView(context).apply { text = "反馈范围：" + range + "%"; textSize = 13f }
+        panel.addView(rangeLabel)
+        panel.addView(SeekBar(context).apply {
+            max = 250
+            progress = range - 50
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    range = value + 50
+                    rangeLabel.text = "反馈范围：" + range + "%"
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+            })
+        })
         AlertDialog.Builder(context).setTitle("TNT · 触摸视觉特效")
             .setMessage("特效仅绘制在 QQ 页面上方，不会拦截按钮点击或修改控件。")
             .setView(panel)
             .setPositiveButton("保存") { _, _ ->
                 cfg.edit().putBoolean(TRAIL, trail).putBoolean(PULSE, pulse)
-                    .putBoolean(MOTION, motion).putString(STYLE, style).putInt(DURATION, duration).apply()
+                    .putBoolean(MOTION, motion).putString(STYLE, style).putInt(DURATION, duration)
+                    .putInt(POWER, power).putInt(RANGE, range).apply()
                 TNTTouchOverlay.refreshAll()
                 Toast.makeText(context, "设置已保存", Toast.LENGTH_SHORT).show()
             }.setNegativeButton("取消", null).show()
@@ -173,6 +206,8 @@ private object TNTTouchOverlay {
     }
 
     @Synchronized fun refreshAll() { views.values.forEach { it.get()?.postInvalidateOnAnimation() } }
+    private fun power() = runCatching { ConfigManager.getDefaultConfig().getIntOrDefault("tnt.touch.visual.power", 60).coerceIn(10, 100) / 60f }.getOrDefault(1f)
+    private fun range() = runCatching { ConfigManager.getDefaultConfig().getIntOrDefault("tnt.touch.visual.range", 100).coerceIn(50, 300) / 100f }.getOrDefault(1f)
 
     private fun enabled(key: String, fallback: Boolean) =
         runCatching { ConfigManager.getDefaultConfig().getBooleanOrDefault(key, fallback) }.getOrDefault(fallback)
@@ -231,7 +266,7 @@ private object TNTTouchOverlay {
                 paint.style = Paint.Style.STROKE
                 paint.strokeCap = Paint.Cap.ROUND
                 paint.strokeJoin = Paint.Join.ROUND
-                paint.strokeWidth = 4f * density
+                paint.strokeWidth = 4f * density * power()
                 paint.color = 0xAA67D9FF.toInt()
                 canvas.drawPath(path, paint)
             }
@@ -241,7 +276,7 @@ private object TNTTouchOverlay {
                 paint.strokeWidth = 3f * density
                 paint.color = 0xFF8B7CFF.toInt()
                 paint.alpha = (190 * (1f - progress)).toInt()
-                canvas.drawCircle(dot.x, dot.y, (10f + 34f * progress) * density, paint)
+                canvas.drawCircle(dot.x, dot.y, (10f + 34f * progress) * density * range() * power(), paint)
             }
             if (snapshot.isNotEmpty()) postInvalidateDelayed(16L)
         }
