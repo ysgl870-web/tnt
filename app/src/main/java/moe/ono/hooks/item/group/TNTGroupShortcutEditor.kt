@@ -174,14 +174,20 @@ private object GroupShortcutEditor {
                 it.parameterTypes.all { type -> type == String::class.java }
         } ?: return@runCatching null
         val info = method.invoke(api, group, self) ?: return@runCatching false
+        val booleanRole = info.javaClass.methods.firstOrNull {
+            it.parameterTypes.isEmpty() && it.name in setOf("isOwner", "isAdmin", "getIsOwner", "getIsAdmin")
+        }
+        if (booleanRole != null) {
+            val value = booleanRole.invoke(info)
+            if (value is Boolean && value) return@runCatching true
+        }
         val roleMethod = info.javaClass.methods.firstOrNull {
             it.parameterTypes.isEmpty() && it.name in setOf("getMemberRole", "getRole", "getRoleType")
         } ?: return@runCatching null
         val role = roleMethod.invoke(info)
-        when (role) {
-            is Number -> role.toInt() in 1..2
-            else -> role?.toString()?.uppercase()?.let { it.contains("OWNER") || it.contains("ADMIN") }
-        }
+        // Numeric role enums vary between QQ builds; unknown numeric values are not trusted.
+        if (role is Number) return@runCatching null
+        role?.toString()?.uppercase()?.let { it.contains("OWNER") || it.contains("ADMIN") }
     }.getOrNull()
 
     private fun refresh(group: Long, loader: ClassLoader) {
