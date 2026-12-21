@@ -44,14 +44,14 @@ class TNTTouchVisuals : BaseSwitchFunctionHookItem() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         val activity = param.thisObject as? Activity ?: return
                         val event = param.args.firstOrNull() as? MotionEvent ?: return
-                        if (!isEnabled()) return
+                        if (!this@TNTTouchVisuals.isEnabled()) return
                         runCatching { TNTTouchOverlay.attach(activity).onMotion(event) }
                     }
                 })
                 XposedBridge.hookAllMethods(Activity::class.java, "onPostResume", object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         val activity = param.thisObject as? Activity ?: return
-                        if (isEnabled()) runCatching { TNTPageMotion.apply(activity) }
+                        if (this@TNTTouchVisuals.isEnabled()) runCatching { TNTPageMotion.apply(activity) }
                     }
                 })
                 installed = true
