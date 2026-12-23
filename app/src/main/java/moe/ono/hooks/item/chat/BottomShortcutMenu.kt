@@ -141,18 +141,18 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
             method.isAccessible = true
             hookAfter(method) { param ->
                 val layout = param.thisObject as? LinearLayout ?: return@hookAfter
-                if (!this.isEnabled || !isSupportedChat() || layout.childCount !in 1..20) return@hookAfter
+                if (!this.isEnabled || layout.childCount !in 1..20) return@hookAfter
                 val location = IntArray(2)
                 runCatching { layout.getLocationOnScreen(location) }
                 if (layout.height <= 0 || location[1] + layout.height < layout.resources.displayMetrics.heightPixels * .58f) return@hookAfter
-                val iconCount = collectDescendantImageViews(layout).count { it.isShown }
-                if (iconCount < 1) return@hookAfter
+                // Throttle before touching the nested hierarchy: QQ calls onLayout often.
                 val now = SystemClock.uptimeMillis()
                 synchronized(scannedToolbars) {
                     val last = scannedToolbars[layout] ?: 0L
                     if (now - last < 500L) return@hookAfter
                     scannedToolbars[layout] = now
                 }
+                if (!isSupportedChat()) return@hookAfter
                 installConfiguredAnchor(layout, anchorMode)
             }
         }.onFailure {
