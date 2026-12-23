@@ -115,10 +115,7 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
                         if (!this.isEnabled || !isSupportedChat()) return@hookAfter
                         val image = param.result as? ImageView ?: return@hookAfter
                         if (containsLabel(image, "红包")) {
-                            image.setOnLongClickListener { view ->
-                                popMenu(CommonContextWrapper.createAppCompatContext(view.context), view)
-                                true
-                            }
+                            attachBubbleMenuAnchor(image)
                         }
                     }
                 }.onFailure {
