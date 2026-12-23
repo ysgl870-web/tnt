@@ -136,28 +136,58 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
                 Int::class.javaPrimitiveType!!,
                 Int::class.javaPrimitiveType!!
             )
-        }.getOrNull() ?: return
-        runCatching {
-            method.isAccessible = true
-            hookAfter(method) { param ->
-                val layout = param.thisObject as? LinearLayout ?: return@hookAfter
-                if (!this.isEnabled || layout.childCount !in 1..20) return@hookAfter
-                val location = IntArray(2)
-                runCatching { layout.getLocationOnScreen(location) }
-                if (layout.height <= 0 || location[1] + layout.height < layout.resources.displayMetrics.heightPixels * .58f) return@hookAfter
-                // Throttle before touching the nested hierarchy: QQ calls onLayout often.
-                val now = SystemClock.uptimeMillis()
-                synchronized(scannedToolbars) {
-                    val last = scannedToolbars[layout] ?: 0L
-                    if (now - last < 500L) return@hookAfter
-                    scannedToolbars[layout] = now
+        }.getOrNull()
+        if (method != null) {
+            runCatching {
+                method.isAccessible = true
+                hookAfter(method) { param ->
+                    val layout = param.thisObject as? LinearLayout ?: return@hookAfter
+                    scanToolbarLayout(layout, anchorMode)
                 }
-                if (!isSupportedChat()) return@hookAfter
-                installConfiguredAnchor(layout, anchorMode)
+            }.onFailure {
+                Logger.w("BottomShortcutMenu: layout fallback hook failed: " + it.javaClass.simpleName)
             }
-        }.onFailure {
-            Logger.w("BottomShortcutMenu: layout fallback hook failed: " + it.javaClass.simpleName)
         }
+
+        // Some QQ builds override onLayout in PanelIconLinearLayout and do not always
+        // traverse the base implementation. Hook that concrete class as a second path.
+        val panelClass = runCatching { Initiator.loadClass(Constants.CLAZZ_PANEL_ICON_LINEAR_LAYOUT) }
+            .getOrNull() ?: return
+        panelClass.declaredMethods
+            .filter { method ->
+                method.name == "onLayout" &&
+                    method.parameterTypes.size == 5 &&
+                    method.parameterTypes[0] == Boolean::class.javaPrimitiveType
+            }
+            .forEach { panelMethod ->
+                runCatching {
+                    hookAfter(panelMethod) { param ->
+                        val layout = param.thisObject as? LinearLayout ?: return@hookAfter
+                        scanToolbarLayout(layout, anchorMode)
+                    }
+                }.onFailure {
+                    Logger.w("BottomShortcutMenu: concrete toolbar hook skipped: " + it.javaClass.simpleName)
+                }
+            }
+    }
+
+    private fun scanToolbarLayout(layout: LinearLayout, anchorMode: String) {
+        if (!this.isEnabled || layout.childCount !in 1..20) return
+        val location = IntArray(2)
+        runCatching { layout.getLocationOnScreen(location) }
+        if (layout.height <= 0 ||
+            location[1] + layout.height < layout.resources.displayMetrics.heightPixels * .58f
+        ) return
+
+        // Throttle before touching the nested hierarchy: QQ calls onLayout often.
+        val now = SystemClock.uptimeMillis()
+        synchronized(scannedToolbars) {
+            val last = scannedToolbars[layout] ?: 0L
+            if (now - last < 500L) return
+            scannedToolbars[layout] = now
+        }
+        if (!isSupportedChat()) return
+        installConfiguredAnchor(layout, anchorMode)
     }
 
     private inline fun <reified T : BaseHookItem> itemPath(): String? =
