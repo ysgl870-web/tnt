@@ -320,13 +320,13 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
                 } else {
                     // Never add a new sibling to LinearLayout/unknown containers: that
                     // changes QQ's toolbar measurement and can hide native actions.
-                    val installed = anchor.setOnLongClickListener {
+                    anchor.setOnLongClickListener {
                         runCatching {
                             popMenu(CommonContextWrapper.createAppCompatContext(it.context), it)
                         }.onFailure { error -> Logger.e("TNT bubble long-press menu", error) }
                         true
                     }
-                    anchor.isLongClickable = installed
+                    anchor.isLongClickable = true
                 }
             }.onFailure { Logger.e("TNT bubble shortcut marker attach", it) }
         }
