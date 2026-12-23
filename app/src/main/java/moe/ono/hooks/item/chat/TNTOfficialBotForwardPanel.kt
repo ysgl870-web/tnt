@@ -174,13 +174,13 @@ internal object TNTOfficialBotForwardPanel {
             }
             androidx.appcompat.app.AlertDialog.Builder(context)
                 .setTitle("确认发送")
-                .setMessage("将 \${content.length} 个字符发送到机器人\${if (isGroup) "群聊" else "单聊"}：\\n$openid\\n\\n请确认目标和内容无误。")
+                .setMessage("将 ${content.length} 个字符发送到机器人${if (isGroup) "群聊" else "单聊"}：\n$openid\n\n请确认目标和内容无误。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("发送") { _, _ ->
                     prefs.edit().putString("app_id", id).putString("target_id", openid)
                         .putBoolean("is_group", isGroup).apply()
                     runCatching { encryptSecret(app, finalSecret) }
-                        .onFailure { Toast.makeText(context, "凭证加密保存失败：\${it.javaClass.simpleName}", Toast.LENGTH_LONG).show() }
+                        .onFailure { Toast.makeText(context, "凭证加密保存失败：${it.javaClass.simpleName}", Toast.LENGTH_LONG).show() }
                     send.isEnabled = false
                     send.text = "正在发送…"
                     Thread {
@@ -192,7 +192,7 @@ internal object TNTOfficialBotForwardPanel {
                                 Toast.makeText(context, "已提交给 QQ 机器人平台", Toast.LENGTH_LONG).show()
                                 dialog.dismiss()
                             }.onFailure {
-                                Toast.makeText(context, "转发失败：\${it.message ?: it.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, "转发失败：${it.message ?: it.javaClass.simpleName}", Toast.LENGTH_LONG).show()
                             }
                         }
                     }.start()
@@ -226,7 +226,7 @@ internal object TNTOfficialBotForwardPanel {
             val json = runCatching { JSONObject(raw) }.getOrNull()
             val errCode = json?.optInt("err_code", 0) ?: 0
             if (!response.isSuccessful || errCode != 0) {
-                val detail = json?.optString("message").orEmpty().ifBlank { "HTTP \${response.code}" }
+                val detail = json?.optString("message").orEmpty().ifBlank { "HTTP ${response.code}" }
                 throw IOException(detail + if (errCode != 0) "（$errCode）" else "")
             }
         }
