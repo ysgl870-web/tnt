@@ -382,6 +382,8 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
 
 
 
+        items.add("官方机器人转发")
+        items.add("音乐快捷播放")
         items.add("匿名化")
         XPopup.Builder(fixCtx)
             .hasShadowBg(false)
@@ -398,6 +400,12 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
                 }
 
                 when (text) {
+                    "官方机器人转发" -> SyncUtils.runOnUiThread {
+                        TNTOfficialBotForwardPanel.show(CommonContextWrapper.createAppCompatContext(view.context))
+                    }
+                    "音乐快捷播放" -> SyncUtils.runOnUiThread {
+                        TNTMusicQuickPanel.show(CommonContextWrapper.createAppCompatContext(view.context))
+                    }
                     "QQPacketHelper" -> SyncUtils.runOnUiThread {
                         PacketHelperDialog.createView(
                             null,
