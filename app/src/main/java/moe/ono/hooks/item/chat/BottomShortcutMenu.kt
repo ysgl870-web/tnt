@@ -6,6 +6,8 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.view.Gravity
 import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
 import android.widget.EditText
@@ -67,34 +69,26 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
             if (this.isEnabled) {
                 val anchorMode = ConfigManager.getDefaultConfig()
                     .getStringOrDefault(ANCHOR_KEY, "bubble")
-                if (anchorMode == "redpacket") {
-                    val method = XMethod.clz(Constants.CLAZZ_PANEL_ICON_LINEAR_LAYOUT)
-                        .ret(ImageView::class.java).ignoreParam().get()
-                    hookAfter(method) { param: MethodHookParam ->
-                        if (!isSupportedChat()) return@hookAfter
-                        val imageView = param.result as? ImageView ?: return@hookAfter
-                        if (this.isEnabled && containsLabel(imageView, "红包")) {
-                            imageView.setOnLongClickListener { view ->
-                                popMenu(CommonContextWrapper.createAppCompatContext(imageView.context), view)
-                                true
-                            }
+                // The DexKit method cache is version-sensitive. Keep it as an optional fast
+                // path, but always install the layout fallback for QQ toolbar rebuilds.
+                val method = runCatching {
+                    TargetManager.requireMethod(Constants.MethodCacheKey_ChatPanelBtn)
+                }.getOrNull()
+                if (method != null) {
+                    runCatching {
+                        hookAfter(method) { param: MethodHookParam? ->
+                            val layout = param?.thisObject as? LinearLayout ?: return@hookAfter
+                            if (!isSupportedChat() || !this.isEnabled) return@hookAfter
+                            installConfiguredAnchor(layout, anchorMode)
                         }
+                    }.onFailure {
+                        Logger.w("BottomShortcutMenu: cached toolbar hook failed: " + it.javaClass.simpleName)
                     }
                 } else {
-                    val method = TargetManager.requireMethod(Constants.MethodCacheKey_ChatPanelBtn)
-                    if (method != null) {
-                        runCatching {
-                            hookAfter(method) { param: MethodHookParam? ->
-                                val layout = param?.thisObject as? LinearLayout ?: return@hookAfter
-                                if (!isSupportedChat() || !this.isEnabled) return@hookAfter
-                                installConfiguredAnchor(layout, anchorMode)
-                            }
-                        }.onFailure { Logger.w("BottomShortcutMenu: cached toolbar hook failed: " + it.javaClass.simpleName) }
-                    } else {
-                        Logger.w("BottomShortcutMenu: cached toolbar method missing; using layout fallback")
-                    }
-                    hookToolbarLayoutFallback(anchorMode)
+                    Logger.w("BottomShortcutMenu: cached toolbar method missing; using nested layout fallback")
                 }
+                hookToolbarLayoutFallback(anchorMode)
+                if (anchorMode == "redpacket") hookRedPacketImageReturn()
             }
             processForInstance()
         } catch (e: Throwable) {
@@ -102,10 +96,35 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
         }
     }
 
-    private fun isSupportedChat(): Boolean = runCatching {
-        val type = Session.getContact().chatType
-        type == ChatTypeConstants.C2C || type == ChatTypeConstants.GROUP
-    }.getOrDefault(false)
+    private fun isSupportedChat(): Boolean {
+        val type = runCatching { Session.getContact().chatType }.getOrNull()
+            ?: runCatching { Session.getCurrentChatType() }.getOrNull()
+            ?: return false
+        return type == ChatTypeConstants.C2C || type == ChatTypeConstants.GROUP
+    }
+
+    private fun hookRedPacketImageReturn() {
+        val panelClass = runCatching { Initiator.loadClass(Constants.CLAZZ_PANEL_ICON_LINEAR_LAYOUT) }
+            .getOrNull() ?: return
+        panelClass.declaredMethods
+            .filter { View::class.java.isAssignableFrom(it.returnType) }
+            .forEach { method ->
+                runCatching {
+                    hookAfter(method) { param ->
+                        if (!this.isEnabled || !isSupportedChat()) return@hookAfter
+                        val image = param.result as? ImageView ?: return@hookAfter
+                        if (containsLabel(image, "红包")) {
+                            image.setOnLongClickListener { view ->
+                                popMenu(CommonContextWrapper.createAppCompatContext(view.context), view)
+                                true
+                            }
+                        }
+                    }
+                }.onFailure {
+                    Logger.w("BottomShortcutMenu: red-packet method hook skipped: " + it.javaClass.simpleName)
+                }
+            }
+    }
 
     private fun hookToolbarLayoutFallback(anchorMode: String) {
         val method = runCatching {
@@ -122,12 +141,12 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
             method.isAccessible = true
             hookAfter(method) { param ->
                 val layout = param.thisObject as? LinearLayout ?: return@hookAfter
-                if (!this.isEnabled || !isSupportedChat() || layout.childCount !in 2..12) return@hookAfter
+                if (!this.isEnabled || !isSupportedChat() || layout.childCount !in 1..20) return@hookAfter
                 val location = IntArray(2)
                 runCatching { layout.getLocationOnScreen(location) }
-                if (location[1] + layout.height < layout.resources.displayMetrics.heightPixels * .58f) return@hookAfter
-                val iconCount = (0 until layout.childCount).count { layout.getChildAt(it) is ImageView }
-                if (iconCount < 2) return@hookAfter
+                if (layout.height <= 0 || location[1] + layout.height < layout.resources.displayMetrics.heightPixels * .58f) return@hookAfter
+                val iconCount = collectDescendantImageViews(layout).count { it.isShown }
+                if (iconCount < 1) return@hookAfter
                 val now = SystemClock.uptimeMillis()
                 synchronized(scannedToolbars) {
                     val last = scannedToolbars[layout] ?: 0L
@@ -148,11 +167,14 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
         path?.let { ConfigManager.getDefaultConfig().getBooleanOrFalse(prefix + it) } ?: false
 
     private fun installConfiguredAnchor(layout: LinearLayout, mode: String) {
-        val candidates = (0 until layout.childCount).mapNotNull { index ->
-            (layout.getChildAt(index) as? ImageView)?.let { index to it }
-        }
+        // QQ 9.3.85 wraps toolbar icons in RedTouch containers. Search descendants,
+        // not only direct children, or the real ImageView is invisible to this hook.
+        val candidates = collectDescendantImageViews(layout)
+            .filter { it.isShown && it.width > 0 && it.height > 0 }
         if (candidates.isEmpty()) return
+
         val tokens = when (mode) {
+            "redpacket" -> listOf("红包", "redpacket", "red_packet", "red-envelope")
             "voice" -> listOf("语音", "voice", "audio", "ptt", "microphone", "mic")
             "image" -> listOf("图片", "image", "photo", "picture", "gallery", "album")
             "camera" -> listOf("相机", "camera", "拍摄", "capture")
@@ -160,23 +182,46 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
             "more" -> listOf("更多", "more", "menu")
             else -> listOf("泡泡", "bubble", "filtervideo", "bubblevideo", "livevideo")
         }
-        val matched = candidates.filter { (_, view) ->
+        val matched = candidates.filter { view ->
             val label = viewSemanticLabel(view)
             tokens.any { label.contains(it, ignoreCase = true) }
         }
-        val chosen = matched.lastOrNull()?.second ?: if (mode == "bubble") {
-            val excluded = listOf("红包", "redpacket", "语音", "voice", "图片", "image",
-                "相机", "camera", "文件", "file", "更多", "more", "表情", "emoji")
-            candidates.lastOrNull { (_, view) ->
-                val label = viewSemanticLabel(view)
-                label.isNotBlank() && excluded.none { label.contains(it, ignoreCase = true) }
-            }?.second
-        } else null
+        val chosen = when {
+            matched.isNotEmpty() -> matched.last()
+            mode == "bubble" -> {
+                val excluded = listOf(
+                    "红包", "redpacket", "red_packet", "语音", "voice", "图片", "image",
+                    "相机", "camera", "文件", "file", "更多", "more", "表情", "emoji"
+                )
+                val safe = candidates.filter { view ->
+                    val label = viewSemanticLabel(view)
+                    excluded.none { label.contains(it, ignoreCase = true) }
+                }
+                // Semantic labels are absent on some QQ builds. In that case the
+                // right-most visible toolbar image is the stable bubble-area fallback.
+                safe.lastOrNull() ?: candidates.lastOrNull()
+            }
+            else -> null
+        }
         if (chosen == null) {
-            Logger.w("BottomShortcutMenu: no safe toolbar anchor for mode=" + mode)
+            Logger.w("BottomShortcutMenu: no safe nested toolbar anchor for mode=" + mode)
             return
         }
         attachBubbleMenuAnchor(chosen)
+    }
+
+    private fun collectDescendantImageViews(root: View): List<ImageView> {
+        val result = ArrayList<ImageView>()
+        fun visit(view: View) {
+            if (view is ImageView) result += view
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    visit(view.getChildAt(index))
+                }
+            }
+        }
+        visit(root)
+        return result
     }
 
     /**
@@ -185,52 +230,43 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
      * fallback that excludes clearly identified actions like红包/语音/图片.
      */
     private fun installBubbleMenu(layout: LinearLayout) {
-        if (layout.childCount == 0) return
-        val children = (0 until layout.childCount).mapNotNull { index ->
-            (layout.getChildAt(index) as? ImageView)?.let { index to it }
-        }
-        if (children.isEmpty()) return
-
-        val semanticMatches = children.filter { (_, view) ->
+        val images = collectDescendantImageViews(layout).filter { it.isShown && it.width > 0 && it.height > 0 }
+        if (images.isEmpty()) return
+        val semanticMatches = images.filter { view ->
             val label = viewSemanticLabel(view)
-            label.contains("泡泡") ||
-                label.contains("bubble") ||
-                label.contains("filtervideo") ||
-                label.contains("bubblevideo") ||
-                label.contains("livevideo")
+            label.contains("泡泡") || label.contains("bubble") ||
+                label.contains("filtervideo") || label.contains("bubblevideo") || label.contains("livevideo")
         }
-        val candidates = if (semanticMatches.isNotEmpty()) {
-            semanticMatches
-        } else {
-            val excluded = listOf(
-                "红包", "redpacket", "red_packet", "语音", "voice", "图片", "image",
-                "相机", "camera", "拍摄", "表情", "emoji", "文件", "file",
-                "更多", "more", "录音", "record", "photo", "album"
-            )
-            children.filter { (_, view) ->
-                val label = viewSemanticLabel(view)
-                label.isNotBlank() && excluded.none { label.contains(it, ignoreCase = true) }
-            }.takeLast(1)
-        }
-
-        candidates.forEach { (_, anchor) -> attachBubbleMenuAnchor(anchor) }
-        if (semanticMatches.isEmpty() && candidates.isNotEmpty()) {
-            Logger.i("BottomShortcutMenu: QQ toolbar bubble label not found; installed conservative fallback")
-        } else if (semanticMatches.isEmpty()) {
-            Logger.w("BottomShortcutMenu: no safe fallback ImageView was found in chat toolbar")
+        val fallback = images.filter { view ->
+            val label = viewSemanticLabel(view)
+            listOf("红包", "redpacket", "语音", "voice", "图片", "image", "相机", "camera",
+                "文件", "file", "更多", "more", "表情", "emoji").none { label.contains(it, true) }
+        }.lastOrNull() ?: images.lastOrNull()
+        val candidates = semanticMatches.ifEmpty { listOfNotNull(fallback) }
+        candidates.forEach(::attachBubbleMenuAnchor)
+        if (semanticMatches.isEmpty() && fallback != null) {
+            Logger.i("BottomShortcutMenu: using nested QQ toolbar fallback for bubble anchor")
         }
     }
 
     private fun viewSemanticLabel(view: View): String {
-        val description = view.contentDescription?.toString().orEmpty()
-        val tag = view.tag?.toString().orEmpty()
-        val idName = if (view.id != View.NO_ID) {
-            runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
-        } else ""
-        return listOf(description, tag, idName, view.javaClass.simpleName)
-            .filter { it.isNotBlank() }
-            .joinToString(" ")
-            .lowercase(java.util.Locale.ROOT)
+        // Labels are sometimes assigned to the RedTouch wrapper rather than its image.
+        val parts = ArrayList<String>()
+        var current: View? = view
+        var depth = 0
+        while (current != null && depth < 4) {
+            val node = current
+            node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let(parts::add)
+            node.tag?.toString()?.takeIf { it.isNotBlank() }?.let(parts::add)
+            if (node.id != View.NO_ID) {
+                runCatching { node.resources.getResourceEntryName(node.id) }
+                    .getOrNull()?.takeIf { it.isNotBlank() }?.let(parts::add)
+            }
+            parts += node.javaClass.simpleName
+            current = node.parent as? View
+            depth++
+        }
+        return parts.joinToString(" ").lowercase(java.util.Locale.ROOT)
     }
 
     private fun containsLabel(view: View, label: String): Boolean =
@@ -260,13 +296,14 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
             val anchorIndex = parent.indexOfChild(anchor)
             if (anchorIndex < 0) return@post
             val density = anchor.resources.displayMetrics.density
-            val size = (36f * density).toInt().coerceAtLeast(1)
+            val size = (22f * density).toInt().coerceAtLeast(1)
             val marker = ImageView(anchor.context).apply {
                 tag = BUBBLE_MENU_MARKER_TAG
                 contentDescription = "TNT 快捷菜单"
                 setImageResource(R.drawable.ic_module_settings)
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
-                setPadding((5f * density).toInt(), (5f * density).toInt(), (5f * density).toInt(), (5f * density).toInt())
+                setPadding((3f * density).toInt(), (3f * density).toInt(), (3f * density).toInt(), (3f * density).toInt())
+                alpha = 0.92f
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { clicked ->
@@ -276,11 +313,21 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
                 }
             }
             runCatching {
-                parent.addView(
-                    marker,
-                    (anchorIndex + 1).coerceAtMost(parent.childCount),
-                    ViewGroup.LayoutParams(size, size)
-                )
+                if (parent is FrameLayout) {
+                    parent.addView(marker, FrameLayout.LayoutParams(
+                        size, size, Gravity.TOP or Gravity.END
+                    ))
+                } else {
+                    // Never add a new sibling to LinearLayout/unknown containers: that
+                    // changes QQ's toolbar measurement and can hide native actions.
+                    val installed = anchor.setOnLongClickListener {
+                        runCatching {
+                            popMenu(CommonContextWrapper.createAppCompatContext(it.context), it)
+                        }.onFailure { error -> Logger.e("TNT bubble long-press menu", error) }
+                        true
+                    }
+                    anchor.isLongClickable = installed
+                }
             }.onFailure { Logger.e("TNT bubble shortcut marker attach", it) }
         }
     }
