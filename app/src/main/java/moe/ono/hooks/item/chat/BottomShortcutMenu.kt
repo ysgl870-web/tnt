@@ -68,7 +68,8 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
         try {
             if (this.isEnabled) {
                 val anchorMode = ConfigManager.getDefaultConfig()
-                    .getStringOrDefault(ANCHOR_KEY, "bubble")
+                    .getStringOrDefault(ANCHOR_KEY, "both")
+                val anchorModes = if (anchorMode == "both") listOf("bubble", "redpacket") else listOf(anchorMode)
                 // The DexKit method cache is version-sensitive. Keep it as an optional fast
                 // path, but always install the layout fallback for QQ toolbar rebuilds.
                 val method = runCatching {
@@ -79,7 +80,7 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
                         hookAfter(method) { param: MethodHookParam? ->
                             val layout = param?.thisObject as? LinearLayout ?: return@hookAfter
                             if (!isSupportedChat() || !this.isEnabled) return@hookAfter
-                            installConfiguredAnchor(layout, anchorMode)
+                            anchorModes.forEach { mode -> installConfiguredAnchor(layout, mode) }
                         }
                     }.onFailure {
                         Logger.w("BottomShortcutMenu: cached toolbar hook failed: " + it.javaClass.simpleName)
@@ -87,8 +88,8 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
                 } else {
                     Logger.w("BottomShortcutMenu: cached toolbar method missing; using nested layout fallback")
                 }
-                hookToolbarLayoutFallback(anchorMode)
-                if (anchorMode == "redpacket") hookRedPacketImageReturn()
+                anchorModes.forEach { mode -> hookToolbarLayoutFallback(mode) }
+                if ("redpacket" in anchorModes) hookRedPacketImageReturn()
             }
             processForInstance()
         } catch (e: Throwable) {
@@ -182,9 +183,10 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
         // Throttle before touching the nested hierarchy: QQ calls onLayout often.
         val now = SystemClock.uptimeMillis()
         synchronized(scannedToolbars) {
-            val last = scannedToolbars[layout] ?: 0L
+            val modeTimes = scannedToolbars.getOrPut(layout) { HashMap() }
+            val last = modeTimes[anchorMode] ?: 0L
             if (now - last < 500L) return
-            scannedToolbars[layout] = now
+            modeTimes[anchorMode] = now
         }
         if (!isSupportedChat()) return
         installConfiguredAnchor(layout, anchorMode)
@@ -636,7 +638,7 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
         private const val BUBBLE_MENU_MARKER_TAG = "tnt_bubble_menu_marker_v2"
         private val trackedBubbleAnchors: MutableSet<View> =
             Collections.newSetFromMap(WeakHashMap<View, Boolean>())
-        private val scannedToolbars: MutableMap<ViewGroup, Long> = WeakHashMap()
+        private val scannedToolbars: MutableMap<ViewGroup, MutableMap<String, Long>> = WeakHashMap()
         private val instanceForComponent = ArrayList<Any>()
         private val instancesForMainNickNameBlock = ArrayList<Any>()
         private var componentMethodName: String? = null
@@ -647,6 +649,7 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
             val fixContext = CommonContextWrapper.createAppCompatContext(context)
             val config = ConfigManager.getDefaultConfig()
             val options = listOf(
+                "泡泡和红包区域都可打开" to "both",
                 "泡泡消息旁边" to "bubble",
                 "语音按钮旁边" to "voice",
                 "图片按钮旁边" to "image",
@@ -655,7 +658,7 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
                 "更多按钮旁边" to "more",
                 "红包按钮长按" to "redpacket"
             )
-            val selectedMode = config.getStringOrDefault(ANCHOR_KEY, "bubble")
+            val selectedMode = config.getStringOrDefault(ANCHOR_KEY, "both")
             val selectedIndex = options.indexOfFirst { it.second == selectedMode }.coerceAtLeast(0)
             val layout = LinearLayout(fixContext).apply {
                 orientation = LinearLayout.VERTICAL
@@ -677,7 +680,7 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
             }
             layout.addView(enabled)
             layout.addView(TextView(fixContext).apply {
-                text = "选择 TNT 快捷菜单按钮插入位置。不会覆盖原按钮的点击事件。"
+                text = "可同时启用泡泡和红包区域入口；不会覆盖原按钮的普通点击事件。"
                 textSize = 13f
                 setPadding(0, 12, 0, 8)
             })
