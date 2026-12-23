@@ -167,8 +167,8 @@ internal object TNTOfficialBotForwardPanel {
                 Toast.makeText(context, "请填写 AppID、目标 OpenID 和转发内容", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
-            val finalSecret = secretText.ifBlank { decryptSecret(app) }
-            if (finalSecret.isNullOrBlank()) {
+            val finalSecret = if (secretText.isNotBlank()) secretText else decryptSecret(app).orEmpty()
+            if (finalSecret.isBlank()) {
                 Toast.makeText(context, "请填写 AppSecret", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
