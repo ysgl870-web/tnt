@@ -121,17 +121,7 @@ private object GroupShortcutEditor {
         }
 
         val queryBody = JSONObject().put("1", group.toLong()).put("2", 30003).put("3", 2)
-        val querySeq = QQInterfaces.sendOidbSvcTrpcTcp(
-            "OidbSvcTrpcTcp.0x9709_0", 38665, 0, proto(queryBody)
-        )
-        val query = QQInterfaces.receive(querySeq) ?: return "读取群快捷栏超时"
-        val body = query.optJSONObject("4") ?: return "群快捷栏回包格式不正确"
-        val rawItems = body.opt("1")
-        val items = JSONArray()
-        when (rawItems) {
-            is JSONArray -> for (i in 0 until rawItems.length()) rawItems.optJSONObject(i)?.let { items.put(JSONObject(it.toString())) }
-            is JSONObject -> items.put(JSONObject(rawItems.toString()))
-        }
+        val items = readShortcutItems(queryBody) ?: return "读取群快捷栏失败：QQ 未返回可识别的数据"
 
         val item = JSONObject()
             .put("1", appId).put("3", 6).put("4", title)
@@ -154,7 +144,40 @@ private object GroupShortcutEditor {
         val resultCode = response.optLong("3", -1L)
         if (resultCode != 0L) return "QQ 返回保存失败（状态码：$resultCode）"
         refresh(group.toLong(), loader)
-        return if (replaced) "群快捷栏入口已更新" else "群快捷栏入口已添加"
+
+        // Do not report success from the write acknowledgement alone. Re-read the
+        // server state and compare the exact fields we just submitted.
+        val verifiedItems = readShortcutItems(queryBody)
+            ?: return "QQ 已接受写入请求，但回读验证失败；请重新打开本页查询，不要重复添加"
+        val verified = (0 until verifiedItems.length()).mapNotNull { verifiedItems.optJSONObject(it) }
+            .firstOrNull { it.optString("1") == appId }
+        val matches = verified != null &&
+            verified.optString("4") == title &&
+            verified.optString("5") == icon &&
+            verified.optString("6") == desc &&
+            verified.optString("7") == jump
+        if (!matches) {
+            return "QQ 已返回写入成功状态，但服务器回读内容不一致；请稍后重新查询确认"
+        }
+        return if (replaced) "群快捷栏入口已更新，并通过 QQ 回读验证" else "群快捷栏入口已添加，并通过 QQ 回读验证"
+    }
+
+    private fun readShortcutItems(queryBody: JSONObject): JSONArray? {
+        val querySeq = QQInterfaces.sendOidbSvcTrpcTcp(
+            "OidbSvcTrpcTcp.0x9709_0", 38665, 0, proto(queryBody)
+        )
+        val query = QQInterfaces.receive(querySeq) ?: return null
+        val body = query.optJSONObject("4") ?: return null
+        val rawItems = body.opt("1")
+        val items = JSONArray()
+        when (rawItems) {
+            is JSONArray -> for (i in 0 until rawItems.length()) {
+                rawItems.optJSONObject(i)?.let { items.put(JSONObject(it.toString())) }
+            }
+            is JSONObject -> items.put(JSONObject(rawItems.toString()))
+            else -> return null
+        }
+        return items
     }
 
     private fun proto(json: JSONObject): ByteArray =
@@ -174,13 +197,15 @@ private object GroupShortcutEditor {
                 it.parameterTypes.all { type -> type == String::class.java }
         } ?: return@runCatching null
         val info = method.invoke(api, group, self) ?: return@runCatching false
-        val booleanRole = info.javaClass.methods.firstOrNull {
+        val booleanRoles = info.javaClass.methods.filter {
             it.parameterTypes.isEmpty() && it.name in setOf("isOwner", "isAdmin", "getIsOwner", "getIsAdmin")
         }
-        if (booleanRole != null) {
-            val value = booleanRole.invoke(info)
-            if (value is Boolean && value) return@runCatching true
+        if (booleanRoles.any { method -> runCatching { method.invoke(info) == true }.getOrDefault(false) }) {
+            return@runCatching true
         }
+        if (booleanRoles.isNotEmpty() && booleanRoles.all { method ->
+                runCatching { method.invoke(info) == false }.getOrDefault(false)
+            }) return@runCatching false
         val roleMethod = info.javaClass.methods.firstOrNull {
             it.parameterTypes.isEmpty() && it.name in setOf("getMemberRole", "getRole", "getRoleType")
         } ?: return@runCatching null
