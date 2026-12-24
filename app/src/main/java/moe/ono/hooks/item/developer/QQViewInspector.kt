@@ -37,6 +37,9 @@ import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import moe.ono.hooks._base.BaseClickableFunctionHookItem
 import moe.ono.hooks._base.BaseSwitchFunctionHookItem
+import moe.ono.hooks.item.chat.TNTMusicQuickPanel
+import moe.ono.hooks.item.chat.TNTOfficialBotForwardPanel
+import moe.ono.hooks.item.group.TNTGroupShortcutEditor
 import moe.ono.hooks._core.annotation.HookItem
 import moe.ono.config.ConfigManager
 import moe.ono.constants.Constants
@@ -1703,6 +1706,14 @@ private class InspectorOverlay private constructor(
             colors = intArrayOf(TNTColors.accent, TNTColors.ink))
         addRow("◈  字体库 · ${TNTFontLibrary.count()} 个" to { TNTFontLibrary.show(activity) },
             "☺  表情面板" to { TNTEmojiPanel.show(activity) },
+            colors = intArrayOf(TNTColors.accentWarm, TNTColors.ink))
+
+        addSection("TNT QUICK TOOLS  /  快捷工具", "聊天快捷菜单与悬浮窗共用入口；设置保存在本机配置")
+        addRow("☁  官方机器人转发" to { TNTOfficialBotForwardPanel.show(activity) },
+            "♫  音乐快捷播放" to { TNTMusicQuickPanel.show(activity) },
+            colors = intArrayOf(TNTColors.accent, TNTColors.ink))
+        addRow("▣  群快捷栏自定义" to { TNTGroupShortcutEditor().onClick(activity) },
+            "✧  触摸特效脚本设置" to { TNTTouchVisualsSettings().onClick(activity) },
             colors = intArrayOf(TNTColors.accentWarm, TNTColors.ink))
 
         addSection("LINK LAB  /  链接与协议", "链接分类、协议包本地抓取与跳转")
