@@ -120,6 +120,8 @@ private object GroupShortcutEditor {
             null -> return "无法可靠确认群管理身份，已停止操作；不会尝试绕过权限校验"
         }
 
+        if (!QQInterfaces.ensureReady()) return "QQ 协议服务尚未就绪，请返回聊天页等待 QQ 完成初始化后重试"
+
         val queryBody = JSONObject().put("1", group.toLong()).put("2", 30003).put("3", 2)
         val items = readShortcutItems(queryBody) ?: return "读取群快捷栏失败：QQ 未返回可识别的数据"
 
