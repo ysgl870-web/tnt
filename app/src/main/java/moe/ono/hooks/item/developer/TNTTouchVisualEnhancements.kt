@@ -189,7 +189,7 @@ internal object TNTTouchVisualEnhancements {
             val decor = (parent as? ViewGroup) ?: return
             val origin = IntArray(2)
             decor.getLocationOnScreen(origin)
-            val target = findTarget(decor, origin[0] + x, origin[1] + y, this) ?: return
+            val target = findTarget(decor, origin[0] + x.toInt(), origin[1] + y.toInt(), this) ?: return
             val pos = IntArray(2)
             target.getLocationOnScreen(pos)
             val rect = RectF(
