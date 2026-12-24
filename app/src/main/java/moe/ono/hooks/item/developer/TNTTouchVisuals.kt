@@ -46,6 +46,16 @@ class TNTTouchVisuals : BaseSwitchFunctionHookItem() {
                         val event = param.args.firstOrNull() as? MotionEvent ?: return
                         if (!this@TNTTouchVisuals.isEnabled()) return
                         runCatching { TNTTouchOverlay.attach(activity).onMotion(event) }
+                        runCatching { TNTTouchVisualEnhancements.onTouch(activity, event) }
+                    }
+                })
+                XposedBridge.hookAllMethods(Activity::class.java, "onActivityResult", object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val activity = param.thisObject as? Activity ?: return
+                        val request = param.args.getOrNull(0) as? Int ?: return
+                        val result = param.args.getOrNull(1) as? Int ?: return
+                        val data = param.args.getOrNull(2) as? android.content.Intent ?: return
+                        if (result == Activity.RESULT_OK) TNTTouchVisualEnhancements.onActivityResult(activity, request, data)
                     }
                 })
                 XposedBridge.hookAllMethods(Activity::class.java, "onPostResume", object : XC_MethodHook() {
@@ -113,6 +123,21 @@ private object TNTTouchVisualSettingsDialog {
         toggle("触摸拖尾", trail) { trail = it }
         toggle("点击脉冲", pulse) { pulse = it }
         toggle("页面进入动效", motion) { motion = it }
+        panel.addView(android.widget.Button(context).apply {
+            text = "选择拖尾自定义图片"
+            isAllCaps = false
+            setOnClickListener { TNTTouchVisualEnhancements.chooseImage(context) }
+        })
+        panel.addView(android.widget.Button(context).apply {
+            text = "选择脉冲触发音乐"
+            isAllCaps = false
+            setOnClickListener { TNTTouchVisualEnhancements.chooseMusic(context) }
+        })
+        panel.addView(android.widget.Button(context).apply {
+            text = "清除自定义图片 / 音乐"
+            isAllCaps = false
+            setOnClickListener { TNTTouchVisualEnhancements.clearAssets(context) }
+        })
         val styleLabel = TextView(context).apply {
             text = "当前动效：" + (styles.firstOrNull { it.first == style }?.second ?: "螺旋翻")
             textSize = 13f
