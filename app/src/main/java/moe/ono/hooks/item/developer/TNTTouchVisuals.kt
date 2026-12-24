@@ -49,12 +49,14 @@ class TNTTouchVisuals : BaseSwitchFunctionHookItem() {
                         runCatching { TNTTouchVisualEnhancements.onTouch(activity, event) }
                     }
                 })
-                XposedBridge.hookAllMethods(Activity::class.java, "onActivityResult", object : XC_MethodHook() {
+                // dispatchActivityResult is the framework entry point and still runs when
+                // the concrete QQ Activity overrides onActivityResult.
+                XposedBridge.hookAllMethods(Activity::class.java, "dispatchActivityResult", object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         val activity = param.thisObject as? Activity ?: return
-                        val request = param.args.getOrNull(0) as? Int ?: return
-                        val result = param.args.getOrNull(1) as? Int ?: return
-                        val data = param.args.getOrNull(2) as? android.content.Intent ?: return
+                        val request = param.args.getOrNull(1) as? Int ?: return
+                        val result = param.args.getOrNull(2) as? Int ?: return
+                        val data = param.args.getOrNull(3) as? android.content.Intent ?: return
                         if (result == Activity.RESULT_OK) TNTTouchVisualEnhancements.onActivityResult(activity, request, data)
                     }
                 })
