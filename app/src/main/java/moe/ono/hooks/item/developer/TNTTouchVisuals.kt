@@ -94,6 +94,7 @@ private object TNTTouchVisualSettingsDialog {
     private const val DURATION = "tnt.touch.visual.duration"
     private const val POWER = "tnt.touch.visual.power"
     private const val RANGE = "tnt.touch.visual.range"
+    private const val HIT = "tnt.touch.visual.hit"
     private val styles = listOf(
         "helix" to "螺旋翻", "flip" to "上下翻", "fade" to "淡入", "zoom" to "缩放",
         "drop" to "下落", "slide" to "推拉", "rotate" to "旋转", "stretch" to "拉伸",
@@ -105,6 +106,7 @@ private object TNTTouchVisualSettingsDialog {
         var trail = cfg.getBooleanOrDefault(TRAIL, true)
         var pulse = cfg.getBooleanOrDefault(PULSE, true)
         var motion = cfg.getBooleanOrDefault(MOTION, false)
+        var hit = cfg.getBooleanOrDefault(HIT, true)
         var style = cfg.getStringOrDefault(STYLE, "helix")
         var duration = cfg.getIntOrDefault(DURATION, 320).coerceIn(100, 1200)
         var power = cfg.getIntOrDefault(POWER, 60).coerceIn(10, 100)
@@ -125,6 +127,7 @@ private object TNTTouchVisualSettingsDialog {
         toggle("触摸拖尾", trail) { trail = it }
         toggle("点击脉冲", pulse) { pulse = it }
         toggle("页面进入动效", motion) { motion = it }
+        toggle("控件受击效果（裂纹 + 血条）", hit) { hit = it }
         panel.addView(android.widget.Button(context).apply {
             text = "选择拖尾自定义图片"
             isAllCaps = false
@@ -205,7 +208,7 @@ private object TNTTouchVisualSettingsDialog {
             .setView(panel)
             .setPositiveButton("保存") { _, _ ->
                 cfg.edit().putBoolean(TRAIL, trail).putBoolean(PULSE, pulse)
-                    .putBoolean(MOTION, motion).putString(STYLE, style).putInt(DURATION, duration)
+                    .putBoolean(MOTION, motion).putBoolean(HIT, hit).putString(STYLE, style).putInt(DURATION, duration)
                     .putInt(POWER, power).putInt(RANGE, range).apply()
                 TNTTouchOverlay.refreshAll()
                 Toast.makeText(context, "设置已保存", Toast.LENGTH_SHORT).show()
