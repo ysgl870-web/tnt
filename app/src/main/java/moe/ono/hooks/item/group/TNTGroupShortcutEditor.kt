@@ -175,6 +175,7 @@ private object GroupShortcutEditor {
                 rawItems.optJSONObject(i)?.let { items.put(JSONObject(it.toString())) }
             }
             is JSONObject -> items.put(JSONObject(rawItems.toString()))
+            null -> Unit // QQ may omit the repeated field when the group has no custom shortcuts yet.
             else -> return null
         }
         return items
