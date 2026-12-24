@@ -86,7 +86,7 @@ internal object TNTTouchVisualEnhancements {
     fun onTouch(activity: Activity, event: MotionEvent) {
         val overlay = attach(activity)
         overlay.onTouch(event)
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) playMusic(activity)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && enabled("tnt.touch.visual.pulse", true)) playMusic(activity)
     }
 
     private fun attach(activity: Activity): EffectOverlay {
@@ -102,6 +102,10 @@ internal object TNTTouchVisualEnhancements {
             return overlay
         }
     }
+
+    private fun enabled(key: String, fallback: Boolean): Boolean = runCatching {
+        ConfigManager.getDefaultConfig().getBooleanOrDefault(key, fallback)
+    }.getOrDefault(fallback)
 
     private fun playMusic(activity: Activity) {
         val now = SystemClock.uptimeMillis()
@@ -157,12 +161,13 @@ internal object TNTTouchVisualEnhancements {
                     lastX = event.x
                     lastY = event.y
                     lastTrailAt = now
-                    addTrail(event.x, event.y, now)
-                    addImpact(event.x, event.y, now)
+                    if (enabled("tnt.touch.visual.trail", true)) addTrail(event.x, event.y, now)
+                    if (enabled("tnt.touch.visual.hit", true)) addImpact(event.x, event.y, now)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val distance = hypot((event.x - lastX).toDouble(), (event.y - lastY).toDouble())
-                    if (distance > 6.0 * resources.displayMetrics.density || now - lastTrailAt > 28L) {
+                    if (enabled("tnt.touch.visual.trail", true) &&
+                        (distance > 6.0 * resources.displayMetrics.density || now - lastTrailAt > 28L)) {
                         addTrail(event.x, event.y, now)
                         lastX = event.x
                         lastY = event.y
@@ -220,7 +225,13 @@ internal object TNTTouchVisualEnhancements {
             loading = true
             Thread {
                 val loaded = runCatching {
-                    context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it) }
+                    run {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                        val sample = if (bounds.outWidth > 512 || bounds.outHeight > 512) 2 else 1
+                        val options = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
+                        context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it, null, options) }
+                    }
                 }.getOrNull()
                 post {
                     bitmap = loaded
