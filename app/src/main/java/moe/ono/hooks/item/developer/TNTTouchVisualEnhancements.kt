@@ -228,7 +228,8 @@ internal object TNTTouchVisualEnhancements {
                     run {
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                        val sample = if (bounds.outWidth > 512 || bounds.outHeight > 512) 2 else 1
+                        var sample = 1
+                        while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) sample *= 2
                         val options = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
                         context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it, null, options) }
                     }
