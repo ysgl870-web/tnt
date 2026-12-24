@@ -32,6 +32,14 @@ abstract class QQInterfaces {
         val seqReceiveMap = ConcurrentHashMap<Int, FromServiceMsg>()
         private val seqFactory = AtomicInteger(0)
 
+        /** Ensures the QQ service reflection handles are initialized before an OIDB request. */
+        fun ensureReady(): Boolean = runCatching {
+            if (!::mRealHandlerReq.isInitialized || !::mHandlerResponse.isInitialized || !::mqqService.isInitialized) {
+                update()
+            }
+            ::mRealHandlerReq.isInitialized && ::mHandlerResponse.isInitialized && ::mqqService.isInitialized
+        }.getOrDefault(false)
+
         private fun generateSeq(): Int {
             return seqFactory.addAndGet(1)
         }
