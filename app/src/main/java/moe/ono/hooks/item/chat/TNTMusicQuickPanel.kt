@@ -150,7 +150,7 @@ internal object TNTMusicQuickPanel {
                     val view = Button(context).apply {
                         text = "查看"
                         TNTUi.styleButton(context, this)
-                        setOnClickListener { openSong(context, song.id) }
+                        setOnClickListener { openSong(context, song.id, song.name) }
                     }
                     actions.addView(play, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                     actions.addView(view, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
