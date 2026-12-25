@@ -309,14 +309,14 @@ private object TNTGroupMemberPanel {
                 }
         } ?: error("当前 QQ 未找到 $methodName 接口")
         val latch = CountDownLatch(1)
-        @Volatile var callbackResult: Triple<Any?, Any?, Any?>? = null
+        val callbackResult = java.util.concurrent.atomic.AtomicReference<Triple<Any?, Any?, Any?>?>(null)
         val proxy = Proxy.newProxyInstance(callbackClass.classLoader, arrayOf(callbackClass)) { proxyObject, callbackMethod, callbackArgs ->
             when (callbackMethod.name) {
                 "toString" -> "TNTGroupMemberCallback"
                 "hashCode" -> System.identityHashCode(proxyObject)
                 "equals" -> proxyObject === callbackArgs?.firstOrNull()
                 "onResult" -> {
-                    callbackResult = Triple(callbackArgs?.getOrNull(0), callbackArgs?.getOrNull(1), callbackArgs?.getOrNull(2))
+                    callbackResult.set(Triple(callbackArgs?.getOrNull(0), callbackArgs?.getOrNull(1), callbackArgs?.getOrNull(2)))
                     latch.countDown()
                     null
                 }
@@ -330,7 +330,7 @@ private object TNTGroupMemberPanel {
         }
         method.invoke(service, *(values + proxy).toTypedArray())
         if (!latch.await(8, TimeUnit.SECONDS)) error("$methodName 请求超时")
-        return callbackResult ?: error("$methodName 回调没有结果")
+        return callbackResult.get() ?: error("$methodName 回调没有结果")
     }
 
     private fun set(target: Any, method: String, value: Any) {
