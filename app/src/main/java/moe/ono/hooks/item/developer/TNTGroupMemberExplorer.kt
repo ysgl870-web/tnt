@@ -263,7 +263,98 @@ private object TNTGroupMemberPanel {
             if (output.size < maxCount) Thread.sleep(320L)
         }
         if (output.isEmpty()) error("未入群接口返回空成员列表")
-        return output.values.toList()
+        return enrichNoJoin(loader, service, group, output.values.toList())
+    }
+
+    /** Optional enrichment calls are isolated: a missing method never discards the common-info page. */
+    private fun enrichNoJoin(loader: ClassLoader, service: Any, group: String, sourceRows: List<TNTMemberRow>): List<TNTMemberRow> {
+        val rows = LinkedHashMap<String, TNTMemberRow>().apply { sourceRows.forEach { put(it.uin, it) } }
+        val uins = sourceRows.mapNotNull { it.uin.toLongOrNull() }
+        val uidMap = runCatching {
+            val callback = loader.loadClass("com.tencent.qqnt.kernel.nativeinterface.IGroupMemberUidCallback")
+            val response = invokeCallback(service, "getUidByUins", ArrayList(uins), callback)
+            if ((response.first as? Number)?.toInt() != 0) error("getUidByUins failed")
+            val pairs = HashMap<String, String>()
+            collectUidPairs(response.third, pairs)
+            pairs
+        }.getOrDefault(emptyMap())
+
+        if (uidMap.isNotEmpty()) {
+            runCatching {
+                val callback = loader.loadClass("com.tencent.qqnt.kernel.nativeinterface.IGroupMemberListCallback")
+                val uids = ArrayList(uidMap.values.filter { it.isNotBlank() }.distinct())
+                val response = invokeCallback(service, "getMemberInfoForMqq", group.toLong(), uids, false, "TNT", callback)
+                if ((response.first as? Number)?.toInt() != 0) error("getMemberInfoForMqq failed")
+                val infos = prop(response.third ?: return@runCatching, "infos", "getInfos") as? Map<*, *> ?: return@runCatching
+                val uidToUin = uidMap.entries.associate { it.value to it.key }
+                infos.values.forEach { info ->
+                    if (info == null) return@forEach
+                    val uid = prop(info, "uid", "getUid")?.toString().orEmpty()
+                    val uin = prop(info, "uin", "getUin")?.toString()?.takeIf { it.toLongOrNull() != null }
+                        ?: uidToUin[uid] ?: return@forEach
+                    val old = rows[uin] ?: TNTMemberRow(group, uin)
+                    rows[uin] = old.copy(
+                        uid = uid.ifBlank { old.uid },
+                        nick = prop(info, "nick", "getNick")?.toString().orEmpty().ifBlank { old.nick },
+                        card = prop(info, "cardName", "getCardName")?.toString().orEmpty().ifBlank { old.card },
+                        remark = prop(info, "remark", "getRemark")?.toString().orEmpty().ifBlank { old.remark },
+                        role = prop(info, "role", "getRole")?.toString().orEmpty().ifBlank { old.role },
+                        level = (prop(info, "memberLevel", "getMemberLevel") as? Number)?.toInt() ?: old.level,
+                        joinTime = (prop(info, "joinTime", "getJoinTime") as? Number)?.toLong() ?: old.joinTime,
+                        lastSpeakTime = (prop(info, "lastSpeakTime", "getLastSpeakTime") as? Number)?.toLong() ?: old.lastSpeakTime,
+                        shutUpTime = (prop(info, "shutUpTime", "getShutUpTime") as? Number)?.toLong() ?: old.shutUpTime,
+                        robot = (prop(info, "isRobot", "getIsRobot") as? Boolean) ?: old.robot,
+                        title = prop(info, "memberSpecialTitle", "getMemberSpecialTitle")?.toString().orEmpty().ifBlank { old.title }
+                    )
+                }
+            }
+        }
+
+        runCatching {
+            val requestClass = loader.loadClass("com.tencent.qqnt.kernel.nativeinterface.GroupMemberExtReq")
+            val callbackClass = loader.loadClass("com.tencent.qqnt.kernel.nativeinterface.IGroupMemberExtCallback")
+            val request = requestClass.getDeclaredConstructor().newInstance()
+            set(request, "setGroupCode", group.toLong())
+            set(request, "setSourceType", 0)
+            set(request, "setBeginUin", "")
+            set(request, "setUinNum", rows.size.toString())
+            set(request, "setUinList", ArrayList(uins))
+            val response = invokeCallback(service, "getMemberExtInfo", request, callbackClass)
+            if ((response.first as? Number)?.toInt() != 0) return@runCatching
+            val result = response.third ?: return@runCatching
+            val extRows = prop(result, "memberLevelInfo", "getMemberLevelInfo") as? Iterable<*> ?: return@runCatching
+            extRows.forEach { ext ->
+                if (ext == null) return@forEach
+                val uin = prop(ext, "memberUin", "getMemberUin", "uin", "getUin", "memberLevelInfoUin")?.toString()
+                    ?.takeIf { it.toLongOrNull() != null } ?: return@forEach
+                val old = rows[uin] ?: return@forEach
+                rows[uin] = old.copy(
+                    level = (prop(ext, "memberLevelInfoLevel", "level", "getLevel", "memberLevel") as? Number)?.toInt() ?: old.level,
+                    title = prop(ext, "memberLevelInfoName", "specialTitle", "getSpecialTitle", "title")?.toString().orEmpty().ifBlank { old.title }
+                )
+            }
+        }
+        return rows.values.toList()
+    }
+
+    private fun collectUidPairs(value: Any?, output: MutableMap<String, String>, depth: Int = 0) {
+        if (value == null || depth > 4) return
+        when (value) {
+            is Map<*, *> -> value.forEach { (key, item) ->
+                val k = key?.toString().orEmpty()
+                val v = item?.toString().orEmpty()
+                if (k.toLongOrNull() != null && v.isNotBlank()) output[k] = v
+                else if (v.toLongOrNull() != null && k.isNotBlank()) output[v] = k
+                if (item != null && item !is String && item !is Number && item !is Boolean) collectUidPairs(item, output, depth + 1)
+            }
+            is Iterable<*> -> value.forEach { collectUidPairs(it, output, depth + 1) }
+            is Array<*> -> value.forEach { collectUidPairs(it, output, depth + 1) }
+            else -> {
+                val uin = prop(value, "uin", "getUin", "memberUin", "getMemberUin")?.toString().orEmpty()
+                val uid = prop(value, "uid", "getUid")?.toString().orEmpty()
+                if (uin.toLongOrNull() != null && uid.isNotBlank()) output[uin] = uid
+            }
+        }
     }
 
     private fun fetchJoinedFallback(loader: ClassLoader, service: Any, group: String, maxCount: Int): List<TNTMemberRow> {
