@@ -2,6 +2,7 @@ package moe.ono.hooks.item.chat
 
 import android.app.Dialog
 import android.content.ClipboardManager
+import android.content.ClipData
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -87,6 +88,7 @@ internal object TNTOfficialBotForwardPanel {
         }
         val secret = TNTUi.searchField(context, "机器人 AppSecret（本机加密保存）").apply {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(decryptSecret(app).orEmpty())
         }
         val target = TNTUi.searchField(context, "目标 OpenID（不是 QQ 号/QQ群号）").apply {
             setText(prefs.getString("target_id", "").orEmpty())
@@ -111,6 +113,63 @@ internal object TNTOfficialBotForwardPanel {
         targetType.check(if (prefs.getBoolean("is_group", true)) group.id else user.id)
         body.addView(targetType)
         body.addView(target)
+        val profileActions = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val saveProfile = Button(context).apply {
+            text = "保存机器人配置"
+            TNTUi.styleButton(context, this, primary = true)
+            setOnClickListener {
+                val currentId = appId.text.toString().trim()
+                val currentSecret = secret.text.toString().ifBlank { decryptSecret(app).orEmpty() }
+                val currentTarget = target.text.toString().trim()
+                if (currentId.isBlank() || currentSecret.isBlank() || currentTarget.isBlank()) {
+                    Toast.makeText(context, "请先填写 AppID、AppSecret 和目标 OpenID", Toast.LENGTH_LONG).show()
+                } else {
+                    runCatching {
+                        saveBotProfile(app, currentId, currentSecret, currentTarget,
+                            targetType.checkedRadioButtonId == group.id)
+                    }.onSuccess {
+                        Toast.makeText(context, "机器人配置已加密保存到本机", Toast.LENGTH_SHORT).show()
+                    }.onFailure {
+                        Toast.makeText(context, "保存失败：${it.message ?: it.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        val loadProfile = Button(context).apply {
+            text = "选择已保存配置"
+            TNTUi.styleButton(context, this)
+            setOnClickListener {
+                val saved = readBotProfiles(app)
+                if (saved.isEmpty()) {
+                    Toast.makeText(context, "还没有保存过机器人配置", Toast.LENGTH_SHORT).show()
+                } else {
+                    val labels = saved.map {
+                        "${it.optString("appId")} · ${if (it.optBoolean("isGroup", true)) "群聊" else "单聊"} · ${it.optString("target").take(22)}"
+                    }.toTypedArray()
+                    android.app.AlertDialog.Builder(context)
+                        .setTitle("选择机器人配置")
+                        .setItems(labels) { _, index ->
+                            saved.getOrNull(index)?.let { profile ->
+                                appId.setText(profile.optString("appId"))
+                                target.setText(profile.optString("target"))
+                                targetType.check(if (profile.optBoolean("isGroup", true)) group.id else user.id)
+                                secret.setText(runCatching { decryptSecretValue(profile.optString("secretEnc")) }.getOrDefault(""))
+                                Toast.makeText(context, "已载入配置，可修改后重新保存", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .setNegativeButton("关闭", null)
+                        .show()
+                }
+            }
+        }
+        profileActions.addView(saveProfile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        profileActions.addView(loadProfile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dpOf(context, 8)
+        })
+        body.addView(profileActions)
         body.addView(TNTUi.spacer(context, 12))
         body.addView(TNTUi.label(context, "转发内容", 13f, TNTColors.ink, true))
 
@@ -172,7 +231,7 @@ internal object TNTOfficialBotForwardPanel {
                 Toast.makeText(context, "请填写 AppSecret", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
-            androidx.appcompat.app.AlertDialog.Builder(context)
+            android.app.AlertDialog.Builder(context)
                 .setTitle("确认发送")
                 .setMessage("将 ${content.length} 个字符发送到机器人${if (isGroup) "群聊" else "单聊"}：\n$openid\n\n请确认目标和内容无误。")
                 .setNegativeButton("取消", null)
@@ -256,26 +315,57 @@ internal object TNTOfficialBotForwardPanel {
         }
     }
 
+    private fun saveBotProfile(context: Context, appId: String, secret: String, target: String, isGroup: Boolean) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val profiles = readBotProfiles(context)
+        val key = "$appId|$target|$isGroup"
+        val merged = org.json.JSONArray()
+        profiles.filterNot {
+            "${it.optString("appId")}|${it.optString("target")}|${it.optBoolean("isGroup", true)}" == key
+        }.forEach { merged.put(it) }
+        merged.put(JSONObject()
+            .put("appId", appId)
+            .put("target", target)
+            .put("isGroup", isGroup)
+            .put("secretEnc", encryptSecretValue(secret))
+            .put("updatedAt", System.currentTimeMillis()))
+        prefs.edit().putString("profiles", merged.toString())
+            .putString("app_id", appId).putString("target_id", target)
+            .putBoolean("is_group", isGroup).apply()
+        encryptSecret(context, secret)
+    }
+
+    private fun readBotProfiles(context: Context): List<JSONObject> = runCatching {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("profiles", "[]")
+        val array = org.json.JSONArray(raw)
+        (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+    }.getOrDefault(emptyList())
+
     private fun encryptSecret(context: Context, secret: String) {
-        val key = secretKey()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("secret_enc", encryptSecretValue(secret)).apply()
+    }
+
+    private fun encryptSecretValue(secret: String): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val encrypted = cipher.doFinal(secret.toByteArray(Charsets.UTF_8))
-        val packed = cipher.iv + encrypted
-        val value = Base64.encodeToString(packed, Base64.NO_WRAP)
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("secret_enc", value).apply()
+        return Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
+    }
+
+    private fun decryptSecretValue(raw: String): String {
+        val packed = Base64.decode(raw, Base64.NO_WRAP)
+        require(packed.size > 12) { "加密配置数据无效" }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, secretKey(),
+            GCMParameterSpec(128, packed.copyOfRange(0, 12)))
+        return String(cipher.doFinal(packed.copyOfRange(12, packed.size)), Charsets.UTF_8)
     }
 
     private fun decryptSecret(context: Context): String? = runCatching {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("secret_enc", null)
             ?: return null
-        val packed = Base64.decode(raw, Base64.NO_WRAP)
-        if (packed.size <= 12) return null
-        val iv = packed.copyOfRange(0, 12)
-        val ciphertext = packed.copyOfRange(12, packed.size)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
-        String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        decryptSecretValue(raw)
     }.getOrNull()
 
     private fun secretKey(): SecretKey {
