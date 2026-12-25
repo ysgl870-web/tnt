@@ -1715,6 +1715,9 @@ private class InspectorOverlay private constructor(
         addRow("▣  群快捷栏自定义" to { TNTGroupShortcutEditor().onClick(activity) },
             "✧  触摸特效脚本设置" to { TNTTouchVisualsSettings().onClick(activity) },
             colors = intArrayOf(TNTColors.accentWarm, TNTColors.ink))
+        addRow("♙  群成员信息获取" to { TNTGroupMemberExplorer().onClick(activity) },
+            "☷  群成员数据导出" to { TNTGroupMemberExplorer().onClick(activity) },
+            colors = intArrayOf(TNTColors.accent, TNTColors.accentWarm))
 
         addSection("LINK LAB  /  链接与协议", "链接分类、协议包本地抓取与跳转")
         addRow("◈  链接分类记录" to { showLinkHistory() },
