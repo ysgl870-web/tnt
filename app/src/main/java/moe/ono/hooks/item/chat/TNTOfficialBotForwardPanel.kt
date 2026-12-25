@@ -2,7 +2,6 @@ package moe.ono.hooks.item.chat
 
 import android.app.Dialog
 import android.content.ClipboardManager
-import android.content.ClipData
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -192,10 +191,16 @@ internal object TNTOfficialBotForwardPanel {
             text = "从剪贴板粘贴"
             TNTUi.styleButton(context, this)
             setOnClickListener {
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                val copied = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                if (copied.isBlank()) Toast.makeText(context, "剪贴板没有可用文字", Toast.LENGTH_SHORT).show()
-                else message.setText(copied)
+                runCatching {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+                        ?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                }.onSuccess { copied ->
+                    if (copied.isBlank()) Toast.makeText(context, "剪贴板没有可用文字", Toast.LENGTH_SHORT).show()
+                    else message.setText(copied)
+                }.onFailure {
+                    Toast.makeText(context, "读取剪贴板失败：${it.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+                }
             }
         }
         body.addView(paste)
@@ -217,6 +222,7 @@ internal object TNTOfficialBotForwardPanel {
         root.addView(send)
         close.setOnClickListener { dialog.dismiss() }
         send.setOnClickListener {
+            try {
             val id = appId.text.toString().trim()
             val secretText = secret.text.toString()
             val openid = target.text.toString().trim()
@@ -257,6 +263,11 @@ internal object TNTOfficialBotForwardPanel {
                     }.start()
                 }
                 .show()
+            } catch (error: Throwable) {
+                Toast.makeText(context.applicationContext,
+                    "转发操作未能启动：${error.message ?: error.javaClass.simpleName}",
+                    Toast.LENGTH_LONG).show()
+            }
         }
 
         dialog.setContentView(root)
