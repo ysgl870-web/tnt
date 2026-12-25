@@ -17,6 +17,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
@@ -141,7 +145,7 @@ internal object TNTMusicQuickPanel {
                     val play = Button(context).apply {
                         text = "播放"
                         TNTUi.styleButton(context, this, primary = true)
-                        setOnClickListener { openSong(context, song.id) }
+                        setOnClickListener { openSong(context, song.id, song.name) }
                     }
                     val view = Button(context).apply {
                         text = "查看"
@@ -245,8 +249,83 @@ internal object TNTMusicQuickPanel {
         }
     }
 
-    private fun openSong(context: Context, id: Long) =
-        openUrl(context, "https://music.163.com/song?id=$id")
+    /**
+     * Keep playback inside QQ/TNT by loading the platform's official song page in WebView.
+     * No audio URL extraction, DRM bypass, or local downloading is performed.
+     */
+    private fun openSong(context: Context, id: Long, title: String) {
+        val dialog = Dialog(context)
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpOf(context, 12), dpOf(context, 10), dpOf(context, 12), dpOf(context, 10))
+            background = TNTUi.rounded(context, TNTColors.paper, TNTColors.paperLine, 20)
+        }
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(TNTUi.label(context, "正在播放 · $title", 15f, TNTColors.ink, true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val close = Button(context).apply {
+            text = "关闭"
+            TNTUi.styleButton(context, this)
+            setOnClickListener { dialog.dismiss() }
+        }
+        header.addView(close)
+        root.addView(header)
+        val web = WebView(context)
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            loadsImagesAutomatically = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            userAgentString = userAgentString + " TNTInQQMusic/1.0"
+        }
+        web.webViewClient = object : WebViewClient() {
+            override fun onReceivedError(
+                view: WebView?,
+                request: android.webkit.WebResourceRequest?,
+                error: android.webkit.WebResourceError?
+            ) {
+                if (request?.isForMainFrame == true) {
+                    main.post {
+                        Toast.makeText(context, "官方音乐页加载失败，可尝试外部打开", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        web.webChromeClient = WebChromeClient()
+        root.addView(web, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+        val footer = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        footer.addView(TNTUi.label(context, "由网易云官方页面提供播放，登录/版权/地区限制仍以平台为准。", 10f, TNTColors.textMuted),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val external = Button(context).apply {
+            text = "外部打开"
+            TNTUi.styleButton(context, this)
+            setOnClickListener { openUrl(context, "https://music.163.com/song?id=$id") }
+        }
+        footer.addView(external)
+        root.addView(footer)
+        dialog.setContentView(root)
+        dialog.setOnDismissListener {
+            runCatching { web.stopLoading(); web.loadUrl("about:blank"); web.destroy() }
+        }
+        dialog.setOnShowListener {
+            dialog.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            }
+        }
+        dialog.show()
+        web.loadUrl("https://music.163.com/#/song?id=$id")
+    }
 
     private fun openUrl(context: Context, url: String) {
         runCatching {
