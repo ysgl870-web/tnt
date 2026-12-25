@@ -73,7 +73,7 @@ internal object TNTMusicQuickPanel {
         root.addView(header)
         root.addView(TNTUi.label(
             context,
-            "搜索网易云音乐曲目，点「播放」或「查看」后交给官方客户端/浏览器打开。受版权、地区和账号权限限制的曲目仍由平台决定能否播放。",
+            "搜索网易云音乐曲目，点「播放」即可在 TNT 面板内加载官方歌曲页。受版权、地区和账号权限限制的曲目仍由平台决定能否播放。",
             12f, TNTColors.textSecondary
         ).apply { setPadding(0, dpOf(context, 8), 0, dpOf(context, 12)) })
 
@@ -207,7 +207,7 @@ internal object TNTMusicQuickPanel {
             } else false
         }
 
-        root.addView(TNTUi.label(context, "提示：播放/查看会打开官方歌曲页，不会下载受限音源。", 11f, TNTColors.textMuted)
+        root.addView(TNTUi.label(context, "提示：播放在 QQ 内打开官方网页播放器；不会提取受限音源或下载歌曲。", 11f, TNTColors.textMuted)
             .apply { setPadding(0, dpOf(context, 8), 0, 0) })
         close.setOnClickListener { dialog.dismiss() }
         dialog.setContentView(root)
