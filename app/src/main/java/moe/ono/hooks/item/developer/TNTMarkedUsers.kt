@@ -1570,7 +1570,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         showAvatarMotionOverlay(activity)
     }
 
-    private fun showAvatarMotionOverlay(context: Context, forcePreview: Boolean = false) {
+    private fun showAvatarMotionOverlay(context: Context, forcePreview: Boolean = false, styleOverride: String? = null) {
         val activity = (context as? android.app.Activity) ?: ContextUtils.getCurrentActivity() ?: return
         if (activity.isFinishing || activity.isDestroyed) return
         val root = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
@@ -1584,7 +1584,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         if (existing != null) {
             existing.updateMembers(members)
             existing.updateMotion(
-                ConfigManager.getDefaultConfig().getStringOrDefault(KEY_AVATAR_MOTION_STYLE, "dance"),
+                styleOverride ?: ConfigManager.getDefaultConfig().getStringOrDefault(KEY_AVATAR_MOTION_STYLE, "dance"),
                 ConfigManager.getDefaultConfig().getIntOrDefault(KEY_AVATAR_MOTION_SPEED, 5).coerceIn(1, 10),
                 ConfigManager.getDefaultConfig().getIntOrDefault(KEY_AVATAR_MOTION_SCALE, 4).coerceIn(2, 7),
                 forcePreview
@@ -1605,6 +1605,10 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
     }
 
+    /** Trigger the QFun-style basketball choreography without changing the saved style. */
+    fun triggerBasketballMotion(context: Context) {
+        showAvatarMotionOverlay(context, forcePreview = true, styleOverride = "basketball")
+    }
     private fun removeAvatarMotionOverlay() {
         val activity = ContextUtils.getCurrentActivity() ?: return
         val root = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
