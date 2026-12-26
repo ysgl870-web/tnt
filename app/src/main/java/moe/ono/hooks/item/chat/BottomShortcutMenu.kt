@@ -125,48 +125,37 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
     }
 
     private fun hookToolbarLayoutFallback(anchorMode: String) {
-        val method = runCatching {
-            LinearLayout::class.java.getDeclaredMethod(
-                "onLayout",
-                Boolean::class.javaPrimitiveType!!,
-                Int::class.javaPrimitiveType!!,
-                Int::class.javaPrimitiveType!!,
-                Int::class.javaPrimitiveType!!,
-                Int::class.javaPrimitiveType!!
-            )
-        }.getOrNull()
-        if (method != null) {
-            runCatching {
-                method.isAccessible = true
-                hookAfter(method) { param ->
-                    val layout = param.thisObject as? LinearLayout ?: return@hookAfter
-                    scanToolbarLayout(layout, anchorMode)
-                }
-            }.onFailure {
-                Logger.w("BottomShortcutMenu: layout fallback hook failed: " + it.javaClass.simpleName)
-            }
-        }
-
-        // Some QQ builds override onLayout in PanelIconLinearLayout and do not always
-        // traverse the base implementation. Hook that concrete class as a second path.
+        // IMPORTANT: never hook LinearLayout.onLayout globally. QQ uses LinearLayout
+        // throughout every page; doing so scans unrelated screens and makes the shortcut
+        // marker appear in places that are not the chat composer.
         val panelClass = runCatching { Initiator.loadClass(Constants.CLAZZ_PANEL_ICON_LINEAR_LAYOUT) }
             .getOrNull() ?: return
-        panelClass.declaredMethods
-            .filter { method ->
-                method.name == "onLayout" &&
-                    method.parameterTypes.size == 5 &&
-                    method.parameterTypes[0] == Boolean::class.javaPrimitiveType
-            }
-            .forEach { panelMethod ->
-                runCatching {
-                    hookAfter(panelMethod) { param ->
-                        val layout = param.thisObject as? LinearLayout ?: return@hookAfter
+        if (!LinearLayout::class.java.isAssignableFrom(panelClass)) {
+            Logger.w("BottomShortcutMenu: resolved panel class is not a LinearLayout; skip fallback")
+            return
+        }
+        val methods = panelClass.declaredMethods.filter { method ->
+            method.name == "onLayout" &&
+                method.parameterTypes.size == 5 &&
+                method.parameterTypes[0] == Boolean::class.javaPrimitiveType &&
+                method.parameterTypes.drop(1).all { it == Int::class.javaPrimitiveType }
+        }
+        if (methods.isEmpty()) {
+            Logger.w("BottomShortcutMenu: no concrete panel onLayout method; skip fallback")
+            return
+        }
+        methods.forEach { panelMethod ->
+            runCatching {
+                hookAfter(panelMethod) { param ->
+                    val layout = param.thisObject as? LinearLayout ?: return@hookAfter
+                    if (layout.javaClass == panelClass || panelClass.isAssignableFrom(layout.javaClass)) {
                         scanToolbarLayout(layout, anchorMode)
                     }
-                }.onFailure {
-                    Logger.w("BottomShortcutMenu: concrete toolbar hook skipped: " + it.javaClass.simpleName)
                 }
+            }.onFailure {
+                Logger.w("BottomShortcutMenu: concrete toolbar hook skipped: " + it.javaClass.simpleName)
             }
+        }
     }
 
     private fun scanToolbarLayout(layout: LinearLayout, anchorMode: String) {
@@ -618,16 +607,23 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
 
     @Throws(Throwable::class)
     override fun entry(classLoader: ClassLoader) {
-        try {
-            val clazz = Initiator.loadClass(Constants.CLAZZ_ACTIVITY_SPLASH)
-            XposedHelpers.findAndHookMethod(clazz, "doOnCreate", Bundle::class.java,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        hook()
-                    }
-                })
-        } catch (e: ClassNotFoundException) {
-            Logger.e(this.itemName, e)
+        synchronized(splashHookLock) {
+            if (splashHookInstalled) return
+            try {
+                val clazz = Initiator.loadClass(Constants.CLAZZ_ACTIVITY_SPLASH)
+                XposedHelpers.findAndHookMethod(clazz, "doOnCreate", Bundle::class.java,
+                    object : XC_MethodHook() {
+                        override fun afterHookedMethod(param: MethodHookParam) {
+                            runCatching { hook() }
+                                .onFailure { Logger.e("BottomShortcutMenu startup hook", it) }
+                        }
+                    })
+                splashHookInstalled = true
+            } catch (e: ClassNotFoundException) {
+                Logger.e(this.itemName, e)
+            } catch (t: Throwable) {
+                Logger.e("BottomShortcutMenu splash hook registration failed", t)
+            }
         }
     }
 
@@ -641,6 +637,8 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
         private var componentMethodName: String? = null
         private var componentMethodNameForMainNickNameBlock: String? = null
         private const val MAX_SIZE = 15
+        private val splashHookLock = Any()
+        @Volatile private var splashHookInstalled = false
 
         fun showCFGDialog(context: Context) {
             val fixContext = CommonContextWrapper.createAppCompatContext(context)
