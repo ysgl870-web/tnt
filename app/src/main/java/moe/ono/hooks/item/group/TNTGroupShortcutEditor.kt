@@ -20,7 +20,7 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 
 @HookItem(
-    path = "群聊与成员/群快捷栏自定义",
+    path = "抓取区/群快捷栏自定义",
     description = "仅在当前群聊中，为群底部快捷栏添加或更新一个自定义入口；需要群主或管理员权限。"
 )
 class TNTGroupShortcutEditor : BaseClickableFunctionHookItem() {
