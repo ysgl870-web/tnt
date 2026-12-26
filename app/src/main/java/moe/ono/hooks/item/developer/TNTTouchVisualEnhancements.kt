@@ -154,6 +154,8 @@ internal object TNTTouchVisualEnhancements {
         private var lastTrailAt = 0L
         private var lastX = 0f
         private var lastY = 0f
+        private var pressStartedAt = 0L
+        private var lastContinuousAt = 0L
 
         fun clearBitmap() {
             bitmap = null
@@ -167,6 +169,8 @@ internal object TNTTouchVisualEnhancements {
                     lastX = event.x
                     lastY = event.y
                     lastTrailAt = now
+                    pressStartedAt = now
+                    lastContinuousAt = now
                     if (enabled("tnt.touch.visual.trail", true)) addTrail(event.x, event.y, now)
                     if (enabled("tnt.touch.visual.hit", true)) addImpact(event.x, event.y, now)
                 }
@@ -179,6 +183,17 @@ internal object TNTTouchVisualEnhancements {
                         lastY = event.y
                         lastTrailAt = now
                     }
+                    if (enabled("tnt.touch.visual.hit", true) &&
+                        enabled("tnt.touch.visual.continuous", false) &&
+                        pressStartedAt > 0L && now - pressStartedAt >= 380L &&
+                        now - lastContinuousAt >= 140L) {
+                        addImpact(event.x, event.y, now)
+                        lastContinuousAt = now
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    pressStartedAt = 0L
+                    lastContinuousAt = 0L
                 }
             }
             postInvalidateOnAnimation()
@@ -195,19 +210,43 @@ internal object TNTTouchVisualEnhancements {
             val decor = (parent as? ViewGroup) ?: return
             val origin = IntArray(2)
             decor.getLocationOnScreen(origin)
-            val target = findTarget(decor, origin[0] + x.toInt(), origin[1] + y.toInt(), this) ?: return
-            val pos = IntArray(2)
-            target.getLocationOnScreen(pos)
-            val rect = RectF(
-                (pos[0] - origin[0]).toFloat(),
-                (pos[1] - origin[1]).toFloat(),
-                (pos[0] - origin[0] + target.width).toFloat(),
-                (pos[1] - origin[1] + target.height).toFloat()
-            )
-            if (rect.width() < 12f || rect.height() < 12f) return
-            synchronized(impacts) {
-                impacts.add(Impact(rect, x, y, time))
-                while (impacts.size > 6) impacts.removeAt(0)
+            val sx = origin[0] + x.toInt()
+            val sy = origin[1] + y.toInt()
+            val targets = if (enabled("tnt.touch.visual.deep", false)) {
+                ArrayList<View>().also { findTargets(decor, sx, sy, this, it, 6) }
+            } else {
+                listOfNotNull(findTarget(decor, sx, sy, this))
+            }
+            targets.distinct().take(6).forEach { target ->
+                val pos = IntArray(2)
+                target.getLocationOnScreen(pos)
+                val rect = RectF(
+                    (pos[0] - origin[0]).toFloat(),
+                    (pos[1] - origin[1]).toFloat(),
+                    (pos[0] - origin[0] + target.width).toFloat(),
+                    (pos[1] - origin[1] + target.height).toFloat()
+                )
+                if (rect.width() < 12f || rect.height() < 12f) return@forEach
+                synchronized(impacts) {
+                    impacts.add(Impact(rect, x, y, time))
+                    while (impacts.size > 12) impacts.removeAt(0)
+                }
+            }
+        }
+
+        private fun findTargets(root: View, sx: Int, sy: Int, overlay: View, out: MutableList<View>, limit: Int) {
+            if (out.size >= limit || root === overlay || root.visibility != View.VISIBLE || root.alpha < .05f) return
+            val loc = IntArray(2)
+            root.getLocationOnScreen(loc)
+            if (sx < loc[0] || sy < loc[1] || sx >= loc[0] + root.width || sy >= loc[1] + root.height) return
+            if (root is ViewGroup) {
+                for (i in root.childCount - 1 downTo 0) {
+                    if (out.size >= limit) break
+                    findTargets(root.getChildAt(i), sx, sy, overlay, out, limit)
+                }
+            }
+            if ((root.isClickable || root.isLongClickable) && out.none { it === root } && out.size < limit) {
+                out.add(root)
             }
         }
 
