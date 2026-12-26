@@ -100,14 +100,20 @@ object TNTLiquidGlassRuntime {
             listOf("aio_input", "input_panel", "input_bar", "composer", "chat_bottom", "bottom_panel", "send_panel")
         else listOf("bottom_tab", "tab_bar", "tabbar", "bottom_nav", "navigation_bar", "nav_bar")
         val top = nodes.filter { view ->
-            view is ViewGroup && view.height >= dp(activity, 36) && view.height <= dp(activity, 112) &&
+            view is ViewGroup && view.height in dp(activity, 36)..dp(activity, 112) &&
                 view.resourceToken(activity).let { token -> topTokens.any(token::contains) }
         }
         val bottom = nodes.filter { view ->
-            view is ViewGroup && view.height >= dp(activity, 42) && view.height <= dp(activity, 150) &&
+            view is ViewGroup && view.height in dp(activity, 42)..dp(activity, 150) &&
                 view.resourceToken(activity).let { token -> bottomTokens.any(token::contains) }
         }
-        val targets = (top + bottom).distinct().take(8)
+        val bubbles = if (chatPage) nodes.filter { view ->
+            view is ViewGroup && view.height in dp(activity, 24)..dp(activity, 180) &&
+                view.resourceToken(activity).let { token ->
+                    listOf("bubble", "msg_bubble", "chat_bubble", "aio_item_bg").any(token::contains)
+                }
+        } else emptyList()
+        val targets = (top + bottom + bubbles).distinct().take(18)
         if (targets.isEmpty()) return
         val alpha = (opacity * 1.75f).toInt().coerceIn(55, 190)
         targets.forEach { view ->
@@ -126,7 +132,16 @@ object TNTLiquidGlassRuntime {
         var found = false
         fun walk(view: View, depth: Int) {
             if (found || depth > 18) return
-            if (view is EditText && view.isShown) { found = true; return }
+            if (view is EditText && view.isShown) {
+                val location = IntArray(2)
+                view.getLocationOnScreen(location)
+                val rootLocation = IntArray(2)
+                root.getLocationOnScreen(rootLocation)
+                if (location[1] - rootLocation[1] > root.height * .58f) {
+                    found = true
+                    return
+                }
+            }
             if (view is ViewGroup) for (i in 0 until minOf(view.childCount, 80)) walk(view.getChildAt(i), depth + 1)
         }
         walk(root, 0)
