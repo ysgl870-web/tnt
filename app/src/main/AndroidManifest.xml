@@ -16,6 +16,10 @@
             android:name=".activity.OUOSettingActivity"
             android:exported="false" />
         <activity
+            android:name=".activity.TNTLiquidGlassCenterActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Ono" />
+        <activity
             android:name=".activity.MainActivity"
             android:exported="true"
             android:theme="@style/Theme.Ono">
