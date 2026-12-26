@@ -151,6 +151,28 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
         return result
     }
 
+    /**
+     * Returns a detached, downsampled snapshot for short-lived visual effects.
+     * Callers own the returned bitmaps and must recycle them when finished.
+     */
+    fun snapshotAvatarActors(limit: Int = 12): List<Pair<String, Bitmap>> {
+        return readMembers().values.asSequence()
+            .filter { it.avatarPath.isNotBlank() && File(it.avatarPath).isFile }
+            .take(limit.coerceIn(1, 20))
+            .mapNotNull { member ->
+                runCatching {
+                    val options = BitmapFactory.Options().apply {
+                        inSampleSize = 4
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                    BitmapFactory.decodeFile(member.avatarPath, options)?.let { bitmap ->
+                        (member.name.ifBlank { member.uin }) to bitmap
+                    }
+                }.getOrNull()
+            }
+            .toList()
+    }
+
     private fun persistMembers(members: Map<String, MarkedMember>) {
         val array = JSONArray()
         members.values.forEach { member ->
