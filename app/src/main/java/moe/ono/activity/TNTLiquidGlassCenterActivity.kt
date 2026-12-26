@@ -56,10 +56,16 @@ class TNTLiquidGlassCenterActivity : Activity() {
         val mainTint = pageTintSpinner(cfg.getIntOrDefault(KEY_MAIN_TINT, -1))
         pageCard.addView(label("主界面专属色调", 12f, muted).apply { setPadding(0, dp(2), 0, dp(2)) })
         pageCard.addView(mainTint, LinearLayout.LayoutParams(-1, dp(46)))
+        pageCard.addView(label("主界面动画", 12f, muted).apply { setPadding(0, dp(2), 0, dp(2)) })
+        val mainAnimation = pageAnimationSpinner(cfg.getIntOrDefault(KEY_MAIN_ANIMATION, -1))
+        pageCard.addView(mainAnimation, LinearLayout.LayoutParams(-1, dp(46)))
         val chat = switchRow(pageCard, "QQ 聊天界面", "聊天标题栏、输入区域和底部操作栏。", cfg.getBooleanOrFalse(KEY_CHAT))
         val chatTint = pageTintSpinner(cfg.getIntOrDefault(KEY_CHAT_TINT, -1))
         pageCard.addView(label("聊天界面专属色调", 12f, muted).apply { setPadding(0, dp(2), 0, dp(2)) })
         pageCard.addView(chatTint, LinearLayout.LayoutParams(-1, dp(46)))
+        pageCard.addView(label("聊天界面动画", 12f, muted).apply { setPadding(0, dp(2), 0, dp(2)) })
+        val chatAnimation = pageAnimationSpinner(cfg.getIntOrDefault(KEY_CHAT_ANIMATION, -1))
+        pageCard.addView(chatAnimation, LinearLayout.LayoutParams(-1, dp(46)))
 
         val material = card(root, "材质与动态")
         val opacity = seekRow(material, "玻璃透明度", 25, 95, cfg.getIntOrDefault(KEY_OPACITY, 72))
@@ -93,6 +99,8 @@ class TNTLiquidGlassCenterActivity : Activity() {
                     .putBoolean(KEY_CHAT, chat.isChecked)
                     .putInt(KEY_MAIN_TINT, mainTint.selectedItemPosition - 1)
                     .putInt(KEY_CHAT_TINT, chatTint.selectedItemPosition - 1)
+                    .putInt(KEY_MAIN_ANIMATION, mainAnimation.selectedItemPosition - 1)
+                    .putInt(KEY_CHAT_ANIMATION, chatAnimation.selectedItemPosition - 1)
                     .putInt(KEY_OPACITY, opacity.progress + 25)
                     .putInt(KEY_RADIUS, radius.progress + 10)
                     .putInt(KEY_TINT, tint.selectedItemPosition.coerceIn(0, 2))
@@ -134,6 +142,15 @@ class TNTLiquidGlassCenterActivity : Activity() {
         row.addView(sw)
         parent.addView(row)
         return sw
+    }
+
+    private fun pageAnimationSpinner(value: Int): Spinner = Spinner(this).apply {
+        adapter = ArrayAdapter(
+            this@TNTLiquidGlassCenterActivity,
+            android.R.layout.simple_spinner_item,
+            listOf("跟随全局", "开启动画", "关闭动画")
+        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        setSelection((value + 1).coerceIn(0, 2))
     }
 
     private fun pageTintSpinner(value: Int): Spinner = Spinner(this).apply {
@@ -190,5 +207,7 @@ class TNTLiquidGlassCenterActivity : Activity() {
         const val KEY_TINT = "tnt_glass_tint"
         const val KEY_MAIN_TINT = "tnt_glass_main_tint"
         const val KEY_CHAT_TINT = "tnt_glass_chat_tint"
+        const val KEY_MAIN_ANIMATION = "tnt_glass_main_animation"
+        const val KEY_CHAT_ANIMATION = "tnt_glass_chat_animation"
     }
 }
