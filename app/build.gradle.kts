@@ -2,6 +2,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.zip.ZipFile
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 
@@ -247,7 +248,7 @@ val extractQFunAssets = tasks.register("extractQFunAssets") {
         check(sourceArchive.isFile) { "Missing checked-in QFun source archive: ${sourceArchive.absolutePath}" }
         val outputRoot = qfunAssetsDir.get().asFile
         outputRoot.mkdirs()
-        java.util.zip.ZipFile(sourceArchive).use { archive ->
+        ZipFile(sourceArchive).use { archive ->
             val entries = archive.entries()
             while (entries.hasMoreElements()) {
                 val entry = entries.nextElement()
