@@ -339,10 +339,11 @@ private object TNTSeasonalInteractionRuntime {
                 runCatching { application?.unregisterActivityLifecycleCallbacks(lifecycle) }
                 callbacksInstalled = false
                 application = null
-                activeActivity.get()?.let(::removeOverlay)
+                val active = activeActivity.get()
+                active?.let(::removeOverlay)
+                active?.let(::removeBasketballOverlay)
                 activeActivity.clear()
                 unregisterSensor()
-                activeActivity.get()?.let(::removeBasketballOverlay)
             }
         }
         if (enabled) {
@@ -368,8 +369,8 @@ private object TNTSeasonalInteractionRuntime {
             return
         }
         attachOverlay(activity)
-        activity.findViewById<ViewGroup>(android.R.id.content)
-            ?.post { it.findViewWithTag<ChristmasOverlay>(TAG)?.trigger() }
+        val root = activity.findViewById<ViewGroup>(android.R.id.content)
+        root?.post { root.findViewWithTag<ChristmasOverlay>(TAG)?.trigger() }
     }
 
     fun previewBasketball(context: Context) {
@@ -418,6 +419,7 @@ private object TNTSeasonalInteractionRuntime {
     private fun handleResumed(activity: Activity) {
         if (activity.isFinishing || activity.isDestroyed || !isGroupChat()) {
             removeOverlay(activity)
+            removeBasketballOverlay(activity)
             if (activeActivity.get() === activity) unregisterSensor()
             return
         }
