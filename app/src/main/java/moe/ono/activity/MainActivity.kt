@@ -313,7 +313,6 @@ class MainActivity : AppCompatTransferActivity() {
         super.onCreateOptionsMenu(menu)
         if (HostInfo.isInModuleProcess()) {
             menuInflater.inflate(R.menu.ouo_main_activity_menu, menu)
-            menu.add(Menu.NONE, LIQUID_GLASS_MENU_ID, 7, "液态玻璃界面中心")
             menu.add(Menu.NONE, TNTCloudPresence.MENU_ID, 8, "云端与用户统计")
             menu.add(Menu.NONE, TNTUpdateManager.MENU_ID, 9, "检查更新")
             updateMenuItems()
