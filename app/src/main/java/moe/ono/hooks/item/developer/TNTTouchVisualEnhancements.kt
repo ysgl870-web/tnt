@@ -16,12 +16,15 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.Toast
 import moe.ono.config.ConfigManager
 import moe.ono.util.Logger
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.hypot
+import kotlin.math.atan2
+import kotlin.math.PI
 
 /**
  * Optional effects for the touch-visual script. It only draws in a non-interactive
@@ -33,6 +36,7 @@ internal object TNTTouchVisualEnhancements {
     private const val REQUEST_IMAGE = 0x7A31
     private const val REQUEST_AUDIO = 0x7A32
     private val overlays = WeakHashMap<Activity, WeakReference<EffectOverlay>>()
+    private val hiddenTargets = WeakHashMap<View, Int>()
     @Volatile private var player: MediaPlayer? = null
     @Volatile private var backgroundPlayer: MediaPlayer? = null
     @Volatile private var lastMusicAt = 0L
@@ -71,13 +75,15 @@ internal object TNTTouchVisualEnhancements {
             activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val key = if (request == REQUEST_IMAGE) IMAGE_KEY else MUSIC_KEY
-        ConfigManager.getDefaultConfig().edit().putString(key, uri.toString()).apply()
+        val edit = ConfigManager.getDefaultConfig().edit().putString(key, uri.toString())
+        if (request == REQUEST_IMAGE) edit.putString("tnt.touch.visual.trail.mode", "image")
+        edit.apply()
         synchronized(overlays) { overlays.values.forEach { it.get()?.invalidate() } }
-        Toast.makeText(activity, if (request == REQUEST_IMAGE) "拖尾图片已保存" else "脉冲音乐已保存", Toast.LENGTH_SHORT).show()
+        Toast.makeText(activity, if (request == REQUEST_IMAGE) "拖尾图片已保存，已切换为图片拖尾" else "脉冲音乐已保存", Toast.LENGTH_SHORT).show()
     }
 
     fun clearAssets(context: Context) {
-        ConfigManager.getDefaultConfig().edit().remove(IMAGE_KEY).remove(MUSIC_KEY).apply()
+        ConfigManager.getDefaultConfig().edit().remove(IMAGE_KEY).remove(MUSIC_KEY).putString("tnt.touch.visual.trail.mode", "line").apply()
         synchronized(overlays) { overlays.values.forEach { it.get()?.clearBitmap(); it.get()?.invalidate() } }
         runCatching { player?.release() }
         runCatching { backgroundPlayer?.release() }
@@ -90,6 +96,32 @@ internal object TNTTouchVisualEnhancements {
         val overlay = attach(activity)
         overlay.onTouch(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN && enabled("tnt.touch.visual.pulse", true)) playMusic(activity)
+    }
+
+    /** Deep-hit mode hides clickable controls reversibly; it never removes view objects. */
+    private fun hideTarget(target: View) {
+        if (target is EditText || target.visibility != View.VISIBLE || target.width < 12 || target.height < 12) return
+        synchronized(hiddenTargets) {
+            if (!hiddenTargets.containsKey(target)) hiddenTargets[target] = target.visibility
+        }
+        target.visibility = View.INVISIBLE
+    }
+
+    fun reviveAllControls(context: Context): Int {
+        val snapshot = synchronized(hiddenTargets) {
+            hiddenTargets.entries.map { it.key to it.value }.also { hiddenTargets.clear() }
+        }
+        var restored = 0
+        snapshot.forEach { (view, visibility) ->
+            runCatching {
+                if (view.visibility == View.INVISIBLE) {
+                    view.visibility = visibility
+                    restored++
+                }
+            }
+        }
+        Toast.makeText(context, if (restored > 0) "已复活 $restored 个控件" else "没有需要复活的控件", Toast.LENGTH_SHORT).show()
+        return restored
     }
 
     private fun attach(activity: Activity): EffectOverlay {
@@ -182,7 +214,7 @@ internal object TNTTouchVisualEnhancements {
     }
 
     private class EffectOverlay(context: Context) : View(context) {
-        private data class TrailPoint(val x: Float, val y: Float, val time: Long)
+        private data class TrailPoint(val x: Float, val y: Float, val time: Long, val rotation: Float)
         private data class Impact(val rect: RectF, val x: Float, val y: Float, val time: Long)
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val trail = ArrayList<TrailPoint>(96)
@@ -210,14 +242,15 @@ internal object TNTTouchVisualEnhancements {
                     lastTrailAt = now
                     pressStartedAt = now
                     lastContinuousAt = now
-                    if (enabled("tnt.touch.visual.trail", true)) addTrail(event.x, event.y, now)
+                    if (enabled("tnt.touch.visual.trail", true)) addTrail(event.x, event.y, now, 0f)
                     if (enabled("tnt.touch.visual.hit", true)) addImpact(event.x, event.y, now)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val distance = hypot((event.x - lastX).toDouble(), (event.y - lastY).toDouble())
                     if (enabled("tnt.touch.visual.trail", true) &&
                         (distance > 6.0 * resources.displayMetrics.density || now - lastTrailAt > 28L)) {
-                        addTrail(event.x, event.y, now)
+                        val rotation = (atan2((event.y - lastY).toDouble(), (event.x - lastX).toDouble()) * 180.0 / PI).toFloat()
+                        addTrail(event.x, event.y, now, rotation)
                         lastX = event.x
                         lastY = event.y
                         lastTrailAt = now
@@ -238,9 +271,9 @@ internal object TNTTouchVisualEnhancements {
             postInvalidateOnAnimation()
         }
 
-        private fun addTrail(x: Float, y: Float, time: Long) {
+        private fun addTrail(x: Float, y: Float, time: Long, rotation: Float) {
             synchronized(trail) {
-                trail.add(TrailPoint(x, y, time))
+                trail.add(TrailPoint(x, y, time, rotation))
                 while (trail.size > 96) trail.removeAt(0)
             }
         }
@@ -270,6 +303,7 @@ internal object TNTTouchVisualEnhancements {
                     impacts.add(Impact(rect, x, y, time))
                     while (impacts.size > 12) impacts.removeAt(0)
                 }
+                if (enabled("tnt.touch.visual.deep", false)) hideTarget(target)
             }
         }
 
@@ -332,18 +366,31 @@ internal object TNTTouchVisualEnhancements {
             val now = SystemClock.uptimeMillis()
             val density = resources.displayMetrics.density
             loadBitmapIfNeeded()
+            val cfg = ConfigManager.getDefaultConfig()
+            val fadeMs = cfg.getIntOrDefault("tnt.touch.visual.trail.fade", 680).coerceIn(120, 1800)
+            val maxPoints = cfg.getIntOrDefault("tnt.touch.visual.trail.length", 48).coerceIn(8, 128)
             val points = synchronized(trail) {
-                trail.removeAll { now - it.time > 680L }
+                trail.removeAll { now - it.time > fadeMs }
+                if (trail.size > maxPoints) trail.subList(0, trail.size - maxPoints).clear()
                 trail.toList()
             }
             val image = bitmap
             if (image != null) {
+                val size = cfg.getIntOrDefault("tnt.touch.visual.trail.image.size", 26).coerceIn(8, 80) * density
+                val opacity = cfg.getIntOrDefault("tnt.touch.visual.trail.image.alpha", 85).coerceIn(10, 100) / 100f
+                val rotate = cfg.getBooleanOrDefault("tnt.touch.visual.trail.image.rotate", true)
                 points.forEach { point ->
-                    val fade = (1f - (now - point.time) / 680f).coerceIn(0f, 1f)
-                    val size = 26f * density
+                    val fade = (1f - (now - point.time).toFloat() / fadeMs).coerceIn(0f, 1f)
                     val dst = RectF(point.x - size / 2f, point.y - size / 2f, point.x + size / 2f, point.y + size / 2f)
-                    paint.alpha = (220 * fade).toInt()
-                    canvas.drawBitmap(image, null, dst, paint)
+                    paint.alpha = (255 * opacity * fade).toInt()
+                    if (rotate) {
+                        canvas.save()
+                        canvas.rotate(point.rotation, point.x, point.y)
+                        canvas.drawBitmap(image, null, dst, paint)
+                        canvas.restore()
+                    } else {
+                        canvas.drawBitmap(image, null, dst, paint)
+                    }
                 }
             }
             val hits = synchronized(impacts) {
