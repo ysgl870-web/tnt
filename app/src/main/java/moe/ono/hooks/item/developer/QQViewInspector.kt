@@ -1719,8 +1719,8 @@ private class InspectorOverlay private constructor(
             "☷  群成员数据导出" to { TNTGroupMemberExplorer().onClick(activity) },
             colors = intArrayOf(TNTColors.accent, TNTColors.accentWarm))
 
-        addRow("🎄  QFun 圣诞互动 / 篮球设置" to { TNTQFunFeatureSettings.show(activity) },
-            "🏀  立即触发群友篮球动作" to { TNTMarkedUsers.triggerBasketballMotion(activity) },
+        addRow("🎄  圣诞互动场景设置" to { TNTChristmasSceneFeature().onClick(activity) },
+            "🏀  群友头像篮球设置" to { TNTGroupBasketballFeature().onClick(activity) },
             colors = intArrayOf(TNTColors.accentWarm, TNTColors.accent))
 
         addSection("LINK LAB  /  链接与协议", "链接分类、协议包本地抓取与跳转")
