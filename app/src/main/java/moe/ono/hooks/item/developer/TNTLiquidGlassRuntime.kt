@@ -196,14 +196,19 @@ object TNTLiquidGlassRuntime {
             view is ViewGroup && view.height in dp(activity, 42)..dp(activity, 160) &&
                 tokenMatch(view, bottomTokens)
         }
-        val bottomFallback = if (chatPage) findEditorBar(root, rootWidth, rootHeight, activity)
-        else nodes.filter { view ->
-            view is ViewGroup && wide(view, .72f) &&
-                view.height in dp(activity, 42)..dp(activity, 120) &&
-                bounds(view)[1] > rootHeight * .70f &&
-                view.childCount in 3..8 &&
-                countClickableChildren(view) >= 3
-        }.maxByOrNull { it.width }
+        val bottomFallback = if (chatPage) {
+            findEditorBar(root, rootWidth, rootHeight, activity)
+                ?: findBottomChrome(nodes, rootWidth, rootHeight, activity)
+        } else {
+            nodes.filter { view ->
+                view is ViewGroup && wide(view, .76f) &&
+                    view.height in dp(activity, 40)..dp(activity, 144) &&
+                    bounds(view)[1] > rootHeight * .76f &&
+                    view.childCount in 2..12 &&
+                    countClickableChildren(view) >= 1
+            }.maxByOrNull { it.width }
+                ?: findBottomChrome(nodes, rootWidth, rootHeight, activity)
+        }
         val bottom = bottomById.ifEmpty { listOfNotNull(bottomFallback) }
 
         val bubbles = if (chatPage) nodes.filter { view ->
@@ -263,6 +268,28 @@ object TNTLiquidGlassRuntime {
             candidate = current.parent as? ViewGroup
         }
         return null
+    }
+
+    private fun findBottomChrome(
+        nodes: List<View>,
+        rootWidth: Int,
+        rootHeight: Int,
+        activity: Activity
+    ): ViewGroup? {
+        return nodes.asSequence()
+            .filterIsInstance<ViewGroup>()
+            .filter { view ->
+                val location = IntArray(2)
+                view.getLocationOnScreen(location)
+                val rootLocation = IntArray(2)
+                activity.findViewById<View>(android.R.id.content)?.getLocationOnScreen(rootLocation)
+                val top = location[1] - rootLocation[1]
+                view.width >= rootWidth * .76f &&
+                    view.height in dp(activity, 40)..dp(activity, 176) &&
+                    top > rootHeight * .72f &&
+                    view.childCount in 1..16
+            }
+            .maxByOrNull { it.width * minOf(it.childCount, 6) }
     }
 
     private fun containsBottomEditor(root: View): Boolean {
