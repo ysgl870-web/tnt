@@ -241,13 +241,17 @@ class MainActivity : AppCompatTransferActivity() {
         }
 
     companion object {
+        private const val LIQUID_GLASS_MENU_ID = 0x544E5401
         private const val ALIAS_ACTIVITY_NAME = "moe.ono.activity.MainActivityAlias"
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         val id = item.itemId
         when (id){
-            LIQUID_GLASS_MENU_ID -> {\n                startActivity(android.content.Intent(this, TNTLiquidGlassCenterActivity::class.java))\n            }\n            TNTCloudPresence.MENU_ID -> {
+            LIQUID_GLASS_MENU_ID -> {
+                startActivity(android.content.Intent(this, TNTLiquidGlassCenterActivity::class.java))
+            }
+            TNTCloudPresence.MENU_ID -> {
                 TNTCloudPresence.showSettingsDialog(this)
             }
             TNTUpdateManager.MENU_ID -> {
@@ -275,10 +279,15 @@ class MainActivity : AppCompatTransferActivity() {
                 MaterialAlertDialogBuilder(this)
                     .setTitle("TNT · 作者与交流群")
                     .setMessage(
-                        "TNT · QQNT Android 模块\n" +
-                        "作者标识：光流依在\n\n" +
-                        "QQ 主页与交流群入口如下。\n" +
-                        "基于 ONO 开源项目（GPL-3.0）\n" +
+                        "TNT · QQNT Android 模块
+" +
+                        "作者标识：光流依在
+
+" +
+                        "QQ 主页与交流群入口如下。
+" +
+                        "基于 ONO 开源项目（GPL-3.0）
+" +
                         "源码：https://github.com/ysgl870-web/tnt"
                     )
                     .setNegativeButton("关闭", null)
@@ -307,7 +316,8 @@ class MainActivity : AppCompatTransferActivity() {
         super.onCreateOptionsMenu(menu)
         if (HostInfo.isInModuleProcess()) {
             menuInflater.inflate(R.menu.ouo_main_activity_menu, menu)
-            menu.add(Menu.NONE, LIQUID_GLASS_MENU_ID, 7, "液态玻璃界面中心")\n            menu.add(Menu.NONE, TNTCloudPresence.MENU_ID, 8, "云端与用户统计")
+            menu.add(Menu.NONE, LIQUID_GLASS_MENU_ID, 7, "液态玻璃界面中心")
+            menu.add(Menu.NONE, TNTCloudPresence.MENU_ID, 8, "云端与用户统计")
             menu.add(Menu.NONE, TNTUpdateManager.MENU_ID, 9, "检查更新")
             updateMenuItems()
         }
