@@ -233,3 +233,33 @@ dependencies {
     compileOnly(libs.lombok)
     annotationProcessor(libs.lombok)
 }
+
+
+// Package the original Winter / Hoops payloads from the checked-in source archive.
+// Keep the encoded directory names intact: the DEX engines resolve their own HTML and
+// binary assets relative to the plugin directory at runtime.
+val qfunAssetsDir = layout.buildDirectory.dir("generated/qfunAssets")
+val extractQFunAssets = tasks.register("extractQFunAssets") {
+    val sourceArchive = rootProject.file("脚本.zip")
+    inputs.file(sourceArchive)
+    outputs.dir(qfunAssetsDir)
+    doLast {
+        check(sourceArchive.isFile) { "Missing checked-in QFun source archive: ${sourceArchive.absolutePath}" }
+        val outputRoot = qfunAssetsDir.get().asFile
+        outputRoot.mkdirs()
+        java.util.zip.ZipFile(sourceArchive).use { archive ->
+            val entries = archive.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory) continue
+                val destination = File(outputRoot, "qfun/${entry.name}")
+                destination.canonicalFile.parentFile.mkdirs()
+                archive.getInputStream(entry).use { input ->
+                    destination.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+        }
+    }
+}
+android.sourceSets.getByName("main").assets.srcDir(qfunAssetsDir)
+tasks.named("preBuild").configure { dependsOn(extractQFunAssets) }
