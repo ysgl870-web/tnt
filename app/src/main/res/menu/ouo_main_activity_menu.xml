@@ -5,4 +5,8 @@
         android:id="@+id/menu_main_about"
         android:title="关于"
         app:showAsAction="never" />
+    <item
+        android:id="@+id/menu_liquid_glass_center"
+        android:title="液态玻璃界面中心"
+        app:showAsAction="never" />
 </menu>
