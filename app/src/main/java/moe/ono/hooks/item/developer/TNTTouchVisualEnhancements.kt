@@ -107,6 +107,12 @@ internal object TNTTouchVisualEnhancements {
         ConfigManager.getDefaultConfig().getBooleanOrDefault(key, fallback)
     }.getOrDefault(fallback)
 
+    /** Reuse the user-selected local audio for other explicitly triggered visual effects. */
+    fun playConfiguredMusic(context: Context) {
+        val activity = activityOf(context) ?: return
+        if (!enabled("tnt.touch.visual.pulse", true)) return
+        playMusic(activity)
+    }
     private fun playMusic(activity: Activity) {
         val now = SystemClock.uptimeMillis()
         if (now - lastMusicAt < 850L) return
