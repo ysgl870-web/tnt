@@ -339,11 +339,14 @@ internal object TNTTouchVisualEnhancements {
 
         private fun loadBitmapIfNeeded() {
             val uri = runCatching { ConfigManager.getDefaultConfig().getStringOrDefault(IMAGE_KEY, "") }.getOrDefault("")
-            if (uri.isBlank() || uri == bitmapUri || loading) return
+            val sourceKey = uri.ifBlank { "__tnt_builtin_cat_paw__" }
+            if (sourceKey == bitmapUri || loading) return
             loading = true
             Thread {
                 val loaded = runCatching {
-                    run {
+                    if (uri.isBlank()) {
+                        context.assets.open("tnt/cat_paw.webp").use { BitmapFactory.decodeStream(it) }
+                    } else {
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it, null, bounds) }
                         var sample = 1
@@ -353,9 +356,11 @@ internal object TNTTouchVisualEnhancements {
                     }
                 }.getOrNull()
                 post {
+                    val oldBitmap = bitmap
                     bitmap = loaded
-                    bitmapUri = uri
+                    bitmapUri = sourceKey
                     loading = false
+                    if (oldBitmap !== loaded) runCatching { oldBitmap?.recycle() }
                     invalidate()
                 }
             }.start()
@@ -375,7 +380,7 @@ internal object TNTTouchVisualEnhancements {
                 trail.toList()
             }
             val image = bitmap
-            val trailMode = cfg.getStringOrDefault("tnt.touch.visual.trail.mode", "line")
+            val trailMode = cfg.getStringOrDefault("tnt.touch.visual.trail.mode", "image")
             if (image != null && trailMode == "image") {
                 val size = cfg.getIntOrDefault("tnt.touch.visual.trail.image.size", 26).coerceIn(8, 80) * density
                 val opacity = cfg.getIntOrDefault("tnt.touch.visual.trail.image.alpha", 85).coerceIn(10, 100) / 100f
