@@ -132,7 +132,7 @@ internal object TNTInteractiveFeatureSettings {
             setPadding(dp(context, 16), dp(context, 10), dp(context, 16), dp(context, 10))
             background = TNTUi.rounded(context, TNTColors.paper, TNTColors.paperLine, 20)
         }
-        fun section(title: String, subtitle: String? = null): LinearLayout {
+        fun sectionCard(title: String, subtitle: String? = null): LinearLayout {
             val card = TNTUi.sectionCard(context, 13)
             card.addView(TNTUi.label(context, title, 14f, TNTColors.ink, true))
             if (!subtitle.isNullOrBlank()) {
@@ -146,7 +146,7 @@ internal object TNTInteractiveFeatureSettings {
             return card
         }
         if (section != "basketball") {
-            val sceneCard = section("WINTER SCENE  /  圣诞互动", "只在群聊页面绘制透明装饰层，不拦截 QQ 点击、滑动或输入。")
+            val sceneCard = sectionCard("WINTER SCENE  /  圣诞互动", "只在群聊页面绘制透明装饰层，不拦截 QQ 点击、滑动或输入。")
             sceneCard.addView(christmas)
             sceneCard.addView(sceneLabel)
             sceneCard.addView(sceneGroup)
@@ -171,7 +171,7 @@ internal object TNTInteractiveFeatureSettings {
             })
         }
         if (section != "christmas") {
-            val basketballCard = section("HOOPS  /  群友篮球动作", "接入原版 Hoops 引擎，使用已标记群友名单；不会自动点赞、邀请或加群。")
+            val basketballCard = sectionCard("HOOPS  /  群友篮球动作", "接入原版 Hoops 引擎，使用已标记群友名单；不会自动点赞、邀请或加群。")
             basketballCard.addView(basketball)
             val basketballSourceLabel = TNTUi.label(context,
                 "演员来源：" + if (basketballSource == 0) "当前群成员" else "标记群友名单混合",
