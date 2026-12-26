@@ -1,0 +1,247 @@
+package moe.ono.hooks.item.developer
+
+import android.animation.ValueAnimator
+import android.app.Activity
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.Shader
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.view.animation.LinearInterpolator
+import android.widget.EditText
+import moe.ono.activity.TNTLiquidGlassCenterActivity
+import moe.ono.config.ConfigManager
+import moe.ono.hooks._base.BaseClickableFunctionHookItem
+import moe.ono.hooks._core.annotation.HookItem
+import moe.ono.util.ContextUtils
+import moe.ono.util.HostInfo
+import moe.ono.util.SyncUtils
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
+
+/** Conservative QQ chrome styling. It never replaces the host content tree or click listeners. */
+object TNTLiquidGlassRuntime {
+    private data class Applied(val original: android.graphics.drawable.Drawable?, val glass: GlassSurfaceDrawable)
+    private val applied = WeakHashMap<View, Applied>()
+    private val activities = WeakHashMap<Activity, WeakReference<Activity>>()
+    @Volatile private var installed = false
+
+    fun install(context: Context? = null) {
+        if (installed) return
+        synchronized(this) {
+            if (installed) return
+            val app = (runCatching { HostInfo.getApplication() }.getOrNull() as? Application)
+                ?: (context?.applicationContext as? Application)
+                ?: runCatching { ContextUtils.getCurrentActivity()?.application }.getOrNull()
+                ?: return
+            runCatching {
+                app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+                    override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+                    override fun onActivityStarted(activity: Activity) = Unit
+                    override fun onActivityResumed(activity: Activity) {
+                        activity.window.decorView.postDelayed({ runCatching { apply(activity) } }, 260L)
+                    }
+                    override fun onActivityPaused(activity: Activity) = Unit
+                    override fun onActivityStopped(activity: Activity) = Unit
+                    override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+                    override fun onActivityDestroyed(activity: Activity) {
+                        restore(activity)
+                        synchronized(activities) { activities.remove(activity) }
+                    }
+                })
+                installed = true
+            }
+        }
+    }
+
+    fun refreshAll() {
+        val snapshot = synchronized(activities) { activities.keys.toList() }
+        snapshot.forEach { activity ->
+            runCatching {
+                restore(activity)
+                activity.window.decorView.post { apply(activity) }
+            }
+        }
+    }
+
+    private fun apply(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        if (activity.packageName != "com.tencent.mobileqq" && activity.packageName != "com.tencent.tim") return
+        if (activity.javaClass.name.startsWith("moe.ono.")) return
+        val cfg = ConfigManager.getDefaultConfig()
+        val enabled = cfg.getBooleanOrFalse(TNTLiquidGlassCenterActivity.KEY_ENABLED) &&
+            cfg.getIntOrDefault(TNTLiquidGlassCenterActivity.KEY_MODE, 1) == 1
+        if (!enabled) { restore(activity); return }
+
+        val root = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
+        val className = activity.javaClass.name.lowercase()
+        val chatPage = className.contains("aio") || className.contains("chat") ||
+            className.contains("conversation") || containsBottomEditor(root)
+        val pageEnabled = cfg.getBooleanOrFalse(
+            if (chatPage) TNTLiquidGlassCenterActivity.KEY_CHAT else TNTLiquidGlassCenterActivity.KEY_MAIN
+        )
+        if (!pageEnabled) { restore(activity); return }
+
+        val opacity = cfg.getIntOrDefault(TNTLiquidGlassCenterActivity.KEY_OPACITY, 72).coerceIn(25, 95)
+        val radius = cfg.getIntOrDefault(TNTLiquidGlassCenterActivity.KEY_RADIUS, 22).coerceIn(10, 34)
+        val animate = cfg.getBooleanOrFalse(TNTLiquidGlassCenterActivity.KEY_ANIMATION)
+        val nodes = ArrayList<View>(32)
+        collect(root, nodes, 0)
+        val topTokens = listOf("toolbar", "title_bar", "titlebar", "actionbar", "top_bar", "topbar")
+        val bottomTokens = if (chatPage)
+            listOf("aio_input", "input_panel", "input_bar", "composer", "chat_bottom", "bottom_panel", "send_panel")
+        else listOf("bottom_tab", "tab_bar", "tabbar", "bottom_nav", "navigation_bar", "nav_bar")
+        val top = nodes.filter { view ->
+            view is ViewGroup && view.height >= dp(activity, 36) && view.height <= dp(activity, 112) &&
+                view.resourceToken(activity).let { token -> topTokens.any(token::contains) }
+        }
+        val bottom = nodes.filter { view ->
+            view is ViewGroup && view.height >= dp(activity, 42) && view.height <= dp(activity, 150) &&
+                view.resourceToken(activity).let { token -> bottomTokens.any(token::contains) }
+        }
+        val targets = (top + bottom).distinct().take(8)
+        if (targets.isEmpty()) return
+        val alpha = (opacity * 1.75f).toInt().coerceIn(55, 190)
+        targets.forEach { view ->
+            synchronized(applied) {
+                if (applied.containsKey(view)) return@synchronized
+                val glass = GlassSurfaceDrawable(alpha, radius.toFloat(), animate)
+                applied[view] = Applied(view.background, glass)
+                view.background = glass
+                view.invalidate()
+            }
+        }
+        synchronized(activities) { activities[activity] = WeakReference(activity) }
+    }
+
+    private fun containsBottomEditor(root: View): Boolean {
+        var found = false
+        fun walk(view: View, depth: Int) {
+            if (found || depth > 18) return
+            if (view is EditText && view.isShown) { found = true; return }
+            if (view is ViewGroup) for (i in 0 until minOf(view.childCount, 80)) walk(view.getChildAt(i), depth + 1)
+        }
+        walk(root, 0)
+        return found
+    }
+
+    private fun collect(view: View, out: MutableList<View>, depth: Int) {
+        if (depth > 16 || out.size >= 1400) return
+        out.add(view)
+        if (view is ViewGroup) {
+            for (i in 0 until minOf(view.childCount, 100)) collect(view.getChildAt(i), out, depth + 1)
+        }
+    }
+
+    private fun restore(activity: Activity) {
+        val root = runCatching { activity.findViewById<ViewGroup>(android.R.id.content) }.getOrNull()
+        val toRestore = synchronized(applied) {
+            val entries = applied.entries.filter { entry ->
+                entry.key.rootView === activity.window.decorView.rootView ||
+                    (root != null && entry.key.rootView === root.rootView)
+            }
+            entries.map { Triple(it.key, it.value.original, it.value.glass) }.also {
+                entries.forEach { entry -> applied.remove(entry.key) }
+            }
+        }
+        toRestore.forEach { (view, original, glass) ->
+            runCatching {
+                glass.stop()
+                view.background = original
+                view.invalidate()
+            }
+        }
+    }
+
+    private fun dp(context: Context, value: Int) = (value * context.resources.displayMetrics.density + .5f).toInt()
+
+    private fun View.resourceToken(context: Context): String = runCatching {
+        if (id == View.NO_ID) "" else context.resources.getResourceEntryName(id).lowercase()
+    }.getOrDefault("")
+}
+
+/** Android 10+ safe glass material: translucent layered gradient, rim light and optional shimmer. */
+private class GlassSurfaceDrawable(
+    private val fillAlpha: Int,
+    private val cornerRadius: Float,
+    animated: Boolean
+) : android.graphics.drawable.Drawable() {
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.1f
+        color = Color.argb(118, 235, 247, 255)
+    }
+    private val shine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f
+        color = Color.argb(48, 255, 255, 255)
+    }
+    private var phase = 0f
+    private val animator: ValueAnimator? = if (animated) ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 7200L
+        repeatCount = ValueAnimator.INFINITE
+        interpolator = LinearInterpolator()
+        addUpdateListener {
+            phase = it.animatedValue as Float
+            invalidateSelf()
+        }
+        start()
+    } else null
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.isEmpty) return
+        val rect = RectF(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat())
+        val r = cornerRadius
+        val base = Color.argb(fillAlpha, 74, 128, 190)
+        val bright = Color.argb((fillAlpha * .72f).toInt(), 174, 211, 245)
+        val dark = Color.argb((fillAlpha * .86f).toInt(), 23, 47, 82)
+        val startX = rect.left + rect.width() * (phase - .25f)
+        fill.shader = LinearGradient(
+            startX, rect.top, startX + rect.width() * .8f, rect.bottom,
+            intArrayOf(bright, base, dark), floatArrayOf(0f, .52f, 1f), Shader.TileMode.CLAMP
+        )
+        canvas.drawRoundRect(rect, r, r, fill)
+        fill.shader = null
+        val highlight = RectF(rect.left + 1f, rect.top + 1f, rect.right - 1f, rect.top + rect.height() * .32f)
+        fill.shader = LinearGradient(
+            highlight.left, highlight.top, highlight.left, highlight.bottom,
+            intArrayOf(Color.argb(34, 255, 255, 255), Color.TRANSPARENT), null, Shader.TileMode.CLAMP
+        )
+        canvas.drawRoundRect(highlight, r, r, fill)
+        fill.shader = null
+        canvas.drawRoundRect(rect, r, r, rim)
+        val x = rect.left + rect.width() * phase
+        canvas.drawLine(x, rect.top + 5f, x + rect.width() * .13f, rect.bottom - 5f, shine)
+    }
+
+    fun stop() { animator?.cancel() }
+    override fun setAlpha(alpha: Int) = Unit
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) { fill.colorFilter = colorFilter }
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+@HookItem(
+    path = "界面定制/液态玻璃中心",
+    description = "独立管理 QQ 主界面与聊天界面的原生/液态玻璃样式、透明度、圆角和动态高光。"
+)
+class TNTLiquidGlassCenterEntry : BaseClickableFunctionHookItem() {
+    override fun targetProcess(): Int = SyncUtils.PROC_MAIN
+    override fun alwaysRun(): Boolean = true
+    override fun entry(classLoader: ClassLoader) = TNTLiquidGlassRuntime.install()
+    override fun onClick(context: Context) {
+        TNTLiquidGlassRuntime.install(context)
+        val intent = Intent(context, TNTLiquidGlassCenterActivity::class.java)
+        if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }
+}
