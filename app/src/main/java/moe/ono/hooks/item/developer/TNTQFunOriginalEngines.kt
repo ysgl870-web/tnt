@@ -111,7 +111,8 @@ internal object TNTQFunOriginalEngines {
             val fetch = panel.declaredMethods.firstOrNull { it.name == "fetch" && it.parameterTypes.size == 3 }
                 ?: error("TNT member fetch entry missing")
             fetch.isAccessible = true
-            val result = fetch.invoke(instance, Thread.currentThread().contextClassLoader, groupId, 500)
+            val hostLoader = moe.ono.util.Initiator.getHostClassLoader() ?: Thread.currentThread().contextClassLoader
+            val result = fetch.invoke(instance, hostLoader, groupId, 500)
             val rows = result.javaClass.methods.firstOrNull { it.name == "getRows" }?.invoke(result) as? Iterable<*>
                 ?: emptyList<Any>()
             rows.forEach { row ->
