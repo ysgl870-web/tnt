@@ -1,13 +1,20 @@
 package moe.ono.hooks.item.developer
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -18,6 +25,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
@@ -161,11 +169,10 @@ internal object TNTInteractiveFeatureSettings {
                 setOnClickListener {
                     val activity = moe.ono.util.ContextUtils.getCurrentActivity()
                     val peer = runCatching { Session.getCurrentPeerID() }.getOrDefault("")
-                    if (activity != null && peer.isNotBlank() &&
-                        TNTQFunOriginalEngines.openWinter(activity, peer)) {
-                        Toast.makeText(context, "已启动原版 Winter WebGL 场景", Toast.LENGTH_SHORT).show()
+                    if (activity != null && peer.isNotBlank()) {
+                        TNTSeasonalInteractionRuntime.previewChristmas(context)
                     } else {
-                        Toast.makeText(context, "原版场景暂不可用，请先进入 QQ 群聊页面", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "请先进入 QQ 群聊页面", Toast.LENGTH_SHORT).show()
                     }
                 }
             })
@@ -220,12 +227,10 @@ internal object TNTInteractiveFeatureSettings {
                 setOnClickListener {
                     val activity = moe.ono.util.ContextUtils.getCurrentActivity()
                     val peer = runCatching { Session.getCurrentPeerID() }.getOrDefault("")
-                    if (activity != null && peer.isNotBlank() &&
-                        TNTQFunOriginalEngines.bindBasketball(activity, peer) &&
-                        TNTQFunOriginalEngines.openBasketball()) {
-                        Toast.makeText(context, "已启动原版 Hoops 篮球引擎", Toast.LENGTH_SHORT).show()
+                    if (activity != null && peer.isNotBlank()) {
+                        TNTSeasonalInteractionRuntime.previewBasketball(context)
                     } else {
-                        Toast.makeText(context, "篮球引擎暂不可用，请先进入 QQ 群聊页面", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "请先进入 QQ 群聊页面", Toast.LENGTH_SHORT).show()
                     }
                 }
             })
@@ -269,6 +274,7 @@ private object TNTSeasonalInteractionRuntime {
     private const val SHAKE = "tnt.qfun.christmas.shake"
     private const val BASKETBALL_SHAKE = "tnt.qfun.basketball.shake"
     private const val TAG = "tnt.qfun.christmas.overlay"
+    private const val BASKETBALL_TAG = "tnt.native.basketball.overlay"
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var application: Application? = null
     @Volatile private var callbacksInstalled = false
@@ -302,7 +308,7 @@ private object TNTSeasonalInteractionRuntime {
         }
         override fun onActivityPaused(activity: Activity) {
             removeOverlay(activity)
-            TNTQFunOriginalEngines.leave(activity)
+            removeBasketballOverlay(activity)
             if (activeActivity.get() === activity) {
                 activeActivity.clear()
                 unregisterSensor()
@@ -312,6 +318,7 @@ private object TNTSeasonalInteractionRuntime {
         override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
         override fun onActivityDestroyed(activity: Activity) {
             removeOverlay(activity)
+            removeBasketballOverlay(activity)
         }
     }
 
@@ -335,7 +342,7 @@ private object TNTSeasonalInteractionRuntime {
                 activeActivity.get()?.let(::removeOverlay)
                 activeActivity.clear()
                 unregisterSensor()
-                TNTQFunOriginalEngines.close()
+                activeActivity.get()?.let(::removeBasketballOverlay)
             }
         }
         if (enabled) {
@@ -354,6 +361,60 @@ private object TNTSeasonalInteractionRuntime {
             Session.getCurrentPeerID().matches(Regex("[1-9][0-9]{4,14}"))
     }.getOrDefault(false)
 
+    fun previewChristmas(context: Context) {
+        val activity = runCatching { moe.ono.util.ContextUtils.getCurrentActivity() }.getOrNull()
+        if (activity == null || !isGroupChat()) {
+            Toast.makeText(context, "请先进入 QQ 群聊页面", Toast.LENGTH_SHORT).show()
+            return
+        }
+        attachOverlay(activity)
+        activity.findViewById<ViewGroup>(android.R.id.content)
+            ?.post { it.findViewWithTag<ChristmasOverlay>(TAG)?.trigger() }
+    }
+
+    fun previewBasketball(context: Context) {
+        val activity = runCatching { moe.ono.util.ContextUtils.getCurrentActivity() }.getOrNull()
+        if (activity == null || !isGroupChat()) {
+            Toast.makeText(context, "请先进入 QQ 群聊页面", Toast.LENGTH_SHORT).show()
+            return
+        }
+        showBasketballOverlay(activity)
+    }
+
+    private fun showBasketballOverlay(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed || !isGroupChat()) return
+        val root = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
+        removeBasketballOverlay(activity)
+        val actors = runCatching { TNTMarkedUsers.snapshotAvatarActors(8) }.getOrDefault(emptyList())
+        val speed = ConfigManager.getDefaultConfig()
+            .getIntOrDefault("tnt.qfun.basketball.speed", 100).coerceIn(20, 200)
+        lateinit var overlay: BasketballOverlay
+        overlay = BasketballOverlay(activity, actors, speed) {
+            if (overlay.parent === root) root.removeView(overlay)
+            overlay.release()
+        }.apply {
+            tag = BASKETBALL_TAG
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        root.addView(overlay, ViewGroup.LayoutParams(-1, -1))
+        overlay.start()
+        if (actors.isEmpty()) {
+            Toast.makeText(activity, "当前没有缓存的群友头像，先到「标记用户」缓存头像后即可显示真人头像演员", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun removeBasketballOverlay(activity: Activity) {
+        runCatching {
+            val root = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
+            val view = root.findViewWithTag<View>(BASKETBALL_TAG) ?: return
+            (view as? BasketballOverlay)?.release()
+            root.removeView(view)
+        }
+    }
+
+
     private fun handleResumed(activity: Activity) {
         if (activity.isFinishing || activity.isDestroyed || !isGroupChat()) {
             removeOverlay(activity)
@@ -363,10 +424,6 @@ private object TNTSeasonalInteractionRuntime {
         activeActivity = WeakReference(activity)
         val cfg = ConfigManager.getDefaultConfig()
         if (cfg.getBooleanOrDefault(CHRISTMAS, false)) attachOverlay(activity) else removeOverlay(activity)
-        if (cfg.getBooleanOrDefault(BASKETBALL_SHAKE, false)) {
-            runCatching { TNTQFunOriginalEngines.bindBasketball(activity, Session.getCurrentPeerID()) }
-                .onFailure { Logger.w("TNT original Hoops session bind failed: " + it.javaClass.simpleName) }
-        }
         val wantsShake = (cfg.getBooleanOrDefault(SHAKE, true) &&
             cfg.getBooleanOrDefault(CHRISTMAS, false)) ||
             cfg.getBooleanOrDefault(BASKETBALL_SHAKE, false)
@@ -375,12 +432,6 @@ private object TNTSeasonalInteractionRuntime {
 
     private fun attachOverlay(activity: Activity) {
         runCatching {
-            val peer = Session.getCurrentPeerID()
-            if (peer.isNotBlank() && TNTQFunOriginalEngines.bindWinter(activity, peer)) {
-                activity.findViewById<ViewGroup>(android.R.id.content)
-                    ?.findViewWithTag<View>(TAG)?.let { it.visibility = View.GONE }
-                return
-            }
             val root = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
             val existing = root.findViewWithTag<ChristmasOverlay>(TAG)
             if (existing != null) {
@@ -434,8 +485,169 @@ private object TNTSeasonalInteractionRuntime {
                 runCatching { TNTTouchVisualEnhancements.playConfiguredMusic(activity) }
             }
         }
-        // The original Hoops engine owns its basketball shake interaction.
-        // Do not fire the older avatar-only imitation in parallel.
+        if (cfg.getBooleanOrDefault(BASKETBALL_SHAKE, false)) {
+            showBasketballOverlay(activity)
+        }
+    }
+}
+
+/**
+ * Short-lived, non-interactive basketball scene. It uses the user's locally
+ * cached marked avatars and releases every bitmap when the animation ends.
+ */
+private class BasketballOverlay(
+    context: Context,
+    private val actors: List<Pair<String, Bitmap>>,
+    speedPercent: Int,
+    private val onFinished: () -> Unit
+) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var progress = 0f
+    private var disposed = false
+    private var finishSent = false
+    private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = (3000L * 100L / speedPercent.coerceIn(20, 200)).coerceIn(1500L, 9000L)
+        interpolator = LinearInterpolator()
+        addUpdateListener {
+            progress = it.animatedValue as Float
+            postInvalidateOnAnimation()
+        }
+        addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) = finish()
+            override fun onAnimationCancel(animation: Animator) = finish()
+        })
+    }
+
+    fun start() {
+        if (!disposed) animator.start()
+    }
+
+    private fun finish() {
+        if (finishSent) return
+        finishSent = true
+        post { onFinished() }
+    }
+
+    fun release() {
+        if (disposed) return
+        disposed = true
+        runCatching { animator.cancel() }
+        actors.forEach { (_, bitmap) -> runCatching { if (!bitmap.isRecycled) bitmap.recycle() } }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (width <= 0 || height <= 0 || disposed) return
+        val d = resources.displayMetrics.density
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val panel = RectF(w * .055f, h * .22f, w * .945f, h * .75f)
+        paint.style = Paint.Style.FILL
+        paint.color = 0xC91A2440.toInt()
+        canvas.drawRoundRect(panel, 24f * d, 24f * d, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.4f * d
+        paint.color = 0x99B8E8FF.toInt()
+        canvas.drawRoundRect(panel, 24f * d, 24f * d, paint)
+        canvas.drawLine(panel.centerX(), panel.top + 12f * d, panel.centerX(), panel.bottom - 12f * d, paint)
+        canvas.drawCircle(panel.centerX(), panel.centerY(), panel.width * .13f, paint)
+        paint.color = 0x55FFFFFF
+        canvas.drawRect(panel.left + panel.width * .08f, panel.top + panel.height * .18f,
+            panel.left + panel.width * .30f, panel.bottom - panel.height * .18f, paint)
+        canvas.drawRect(panel.right - panel.width * .30f, panel.top + panel.height * .18f,
+            panel.right - panel.width * .08f, panel.bottom - panel.height * .18f, paint)
+        drawHoop(canvas, panel.right - 24f * d, panel.centerY, d)
+
+        val actorCount = actors.size.coerceIn(1, 4)
+        for (index in 0 until actorCount) {
+            val x = panel.left + panel.width * (.19f + index * (0.62f / maxOf(1, actorCount - 1)))
+            val bounce = kotlin.math.abs(sin((progress * 6.283f * 1.7f) + index * 1.1f))
+            val y = panel.bottom - 55f * d - bounce * 34f * d
+            val radius = 23f * d
+            val actor = actors.getOrNull(index)
+            if (actor != null) drawAvatar(canvas, actor.second, x, y, radius)
+            else drawSilhouette(canvas, x, y, radius, d)
+            paint.style = Paint.Style.FILL
+            paint.color = 0xFFF7FAFF.toInt()
+            paint.textSize = 10f * d
+            paint.textAlign = Paint.Align.CENTER
+            canvas.drawText(actor?.first?.take(8) ?: "PLAYER", x, y + radius + 14f * d, paint)
+        }
+
+        val ballProgress = (progress * 1.4f).coerceIn(0f, 1f)
+        val ballX = panel.left + panel.width * (.14f + .70f * ballProgress)
+        val ballY = panel.centerY - abs(sin(progress * 11f)) * panel.height * .25f
+        drawBall(canvas, ballX, ballY, 15f * d, d)
+
+        paint.style = Paint.Style.FILL
+        paint.color = 0xFFFFD978.toInt()
+        paint.textAlign = Paint.Align.CENTER
+        paint.typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
+        paint.textSize = 19f * d
+        canvas.drawText("TNT  HOOPS", panel.centerX(), panel.top + 27f * d, paint)
+        paint.typeface = android.graphics.Typeface.DEFAULT
+        paint.textSize = 10f * d
+        paint.color = 0xFFE6F3FF.toInt()
+        canvas.drawText("SHAKE  TO  PLAY", panel.centerX(), panel.bottom - 15f * d, paint)
+    }
+
+    private fun drawHoop(canvas: Canvas, x: Float, y: Float, d: Float) {
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 3f * d
+        paint.color = 0xFFE8F4FF.toInt()
+        canvas.drawLine(x - 7f * d, y - 56f * d, x - 7f * d, y + 18f * d, paint)
+        canvas.drawLine(x - 7f * d, y - 56f * d, x + 20f * d, y - 56f * d, paint)
+        paint.color = 0xFFFF8B52.toInt()
+        canvas.drawArc(RectF(x - 26f * d, y - 2f * d, x + 9f * d, y + 12f * d), 0f, 180f, false, paint)
+        paint.strokeWidth = 1.1f * d
+        for (i in 0..4) {
+            val offset = (-20f + i * 7f) * d
+            canvas.drawLine(x + offset, y + 10f * d, x + offset * .55f, y + 31f * d, paint)
+        }
+    }
+
+    private fun drawBall(canvas: Canvas, x: Float, y: Float, radius: Float, d: Float) {
+        paint.style = Paint.Style.FILL
+        paint.color = 0xFFFF8A2A.toInt()
+        canvas.drawCircle(x, y, radius, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.5f * d
+        paint.color = 0xFF6D2D14.toInt()
+        canvas.drawCircle(x, y, radius, paint)
+        canvas.drawArc(RectF(x - radius, y - radius * .36f, x + radius, y + radius * .36f), 180f, 180f, false, paint)
+        canvas.drawArc(RectF(x - radius * .36f, y - radius, x + radius * .36f, y + radius), -90f, 180f, false, paint)
+        canvas.drawLine(x - radius * .88f, y + radius * .52f, x + radius * .88f, y - radius * .52f, paint)
+    }
+
+    private fun drawAvatar(canvas: Canvas, bitmap: Bitmap, x: Float, y: Float, radius: Float) {
+        val shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        val scale = maxOf(radius * 2f / bitmap.width, radius * 2f / bitmap.height)
+        val matrix = Matrix().apply {
+            setScale(scale, scale)
+            postTranslate(x - bitmap.width * scale / 2f, y - bitmap.height * scale / 2f)
+        }
+        shader.setLocalMatrix(matrix)
+        paint.style = Paint.Style.FILL
+        paint.shader = shader
+        canvas.drawCircle(x, y, radius, paint)
+        paint.shader = null
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 3f * resources.displayMetrics.density
+        paint.color = 0xFFFFD978.toInt()
+        canvas.drawCircle(x, y, radius, paint)
+    }
+
+    private fun drawSilhouette(canvas: Canvas, x: Float, y: Float, radius: Float, d: Float) {
+        paint.style = Paint.Style.FILL
+        paint.color = 0xFF6C83A8.toInt()
+        canvas.drawCircle(x, y, radius, paint)
+        paint.color = 0xFFE3ECF8.toInt()
+        canvas.drawCircle(x, y - radius * .22f, radius * .30f, paint)
+        paint.color = 0xFFE3ECF8.toInt()
+        canvas.drawRoundRect(
+            RectF(x - radius * .48f, y + radius * .12f, x + radius * .48f, y + radius * .8f),
+            10f * d, 10f * d, paint
+        )
     }
 }
 
