@@ -95,37 +95,106 @@ object TNTLiquidGlassRuntime {
         val animate = cfg.getBooleanOrFalse(TNTLiquidGlassCenterActivity.KEY_ANIMATION)
         val nodes = ArrayList<View>(32)
         collect(root, nodes, 0)
+        val rootLocation = IntArray(2)
+        root.getLocationOnScreen(rootLocation)
+        val rootWidth = root.width
+        val rootHeight = root.height
+        if (rootWidth <= 0 || rootHeight <= 0) return
+
+        fun bounds(view: View): IntArray {
+            val p = IntArray(2)
+            view.getLocationOnScreen(p)
+            return intArrayOf(p[0] - rootLocation[0], p[1] - rootLocation[1])
+        }
+        fun wide(view: View, ratio: Float = .62f) = view.width >= rootWidth * ratio
+        fun tokenMatch(view: View, tokens: List<String>) =
+            view.resourceToken(activity).let { token -> token.isNotEmpty() && tokens.any(token::contains) }
+
         val topTokens = listOf("toolbar", "title_bar", "titlebar", "actionbar", "top_bar", "topbar")
         val bottomTokens = if (chatPage)
             listOf("aio_input", "input_panel", "input_bar", "composer", "chat_bottom", "bottom_panel", "send_panel")
         else listOf("bottom_tab", "tab_bar", "tabbar", "bottom_nav", "navigation_bar", "nav_bar")
-        val top = nodes.filter { view ->
+
+        // QQ 9.x resource names vary between builds. Prefer exact semantic IDs, then use
+        // conservative geometry + child structure as a fallback rather than styling random panels.
+        val topById = nodes.filter { view ->
             view is ViewGroup && view.height in dp(activity, 36)..dp(activity, 112) &&
-                view.resourceToken(activity).let { token -> topTokens.any(token::contains) }
+                tokenMatch(view, topTokens)
         }
-        val bottom = nodes.filter { view ->
-            view is ViewGroup && view.height in dp(activity, 42)..dp(activity, 150) &&
-                view.resourceToken(activity).let { token -> bottomTokens.any(token::contains) }
+        val topFallback = nodes.filter { view ->
+            view is ViewGroup && wide(view, .72f) &&
+                view.height in dp(activity, 40)..dp(activity, 104) &&
+                bounds(view)[1] < rootHeight * .22f &&
+                view.childCount in 1..14
+        }.maxByOrNull { it.width }
+        val top = (topById.ifEmpty { listOfNotNull(topFallback) }).take(1)
+
+        val bottomById = nodes.filter { view ->
+            view is ViewGroup && view.height in dp(activity, 42)..dp(activity, 160) &&
+                tokenMatch(view, bottomTokens)
         }
+        val bottomFallback = if (chatPage) findEditorBar(root, rootWidth, rootHeight, activity)
+        else nodes.filter { view ->
+            view is ViewGroup && wide(view, .72f) &&
+                view.height in dp(activity, 42)..dp(activity, 120) &&
+                bounds(view)[1] > rootHeight * .70f &&
+                view.childCount in 3..8 &&
+                countClickableChildren(view) >= 3
+        }.maxByOrNull { it.width }
+        val bottom = bottomById.ifEmpty { listOfNotNull(bottomFallback) }
+
         val bubbles = if (chatPage) nodes.filter { view ->
             view is ViewGroup && view.height in dp(activity, 24)..dp(activity, 180) &&
-                view.resourceToken(activity).let { token ->
-                    listOf("bubble", "msg_bubble", "chat_bubble", "aio_item_bg").any(token::contains)
-                }
+                tokenMatch(view, listOf("bubble", "msg_bubble", "chat_bubble", "aio_item_bg"))
         } else emptyList()
         val targets = (top + bottom + bubbles).distinct().take(18)
         if (targets.isEmpty()) return
         val alpha = (opacity * 1.75f).toInt().coerceIn(55, 190)
+        val tint = cfg.getIntOrDefault(TNTLiquidGlassCenterActivity.KEY_TINT, 0).coerceIn(0, 2)
         targets.forEach { view ->
             synchronized(applied) {
                 if (applied.containsKey(view)) return@synchronized
-                val glass = GlassSurfaceDrawable(alpha, radius.toFloat(), animate)
+                val glass = GlassSurfaceDrawable(alpha, radius.toFloat(), animate, tint)
                 applied[view] = Applied(view.background, glass)
                 view.background = glass
                 view.invalidate()
             }
         }
         synchronized(activities) { activities[activity] = WeakReference(activity) }
+    }
+
+    private fun countClickableChildren(group: ViewGroup): Int {
+        var count = 0
+        for (i in 0 until minOf(group.childCount, 16)) {
+            val child = group.getChildAt(i)
+            if (child.isClickable || child.hasOnClickListeners()) count++
+        }
+        return count
+    }
+
+    private fun findEditorBar(root: ViewGroup, rootWidth: Int, rootHeight: Int, activity: Activity): ViewGroup? {
+        var editor: EditText? = null
+        fun walk(view: View, depth: Int) {
+            if (editor != null || depth > 18) return
+            if (view is EditText && view.isShown) {
+                val p = IntArray(2)
+                view.getLocationOnScreen(p)
+                val rp = IntArray(2)
+                root.getLocationOnScreen(rp)
+                if (p[1] - rp[1] > rootHeight * .58f) editor = view
+                return
+            }
+            if (view is ViewGroup) for (i in 0 until minOf(view.childCount, 80)) walk(view.getChildAt(i), depth + 1)
+        }
+        walk(root, 0)
+        var candidate = editor?.parent as? ViewGroup
+        repeat(5) {
+            val current = candidate ?: return@repeat
+            if (current.width >= rootWidth * .62f &&
+                current.height in dp(activity, 42)..dp(activity, 190)) return current
+            candidate = current.parent as? ViewGroup
+        }
+        return null
     }
 
     private fun containsBottomEditor(root: View): Boolean {
@@ -187,7 +256,8 @@ object TNTLiquidGlassRuntime {
 private class GlassSurfaceDrawable(
     private val fillAlpha: Int,
     private val cornerRadius: Float,
-    animated: Boolean
+    animated: Boolean,
+    private val tintMode: Int
 ) : android.graphics.drawable.Drawable() {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -217,9 +287,16 @@ private class GlassSurfaceDrawable(
         if (b.isEmpty) return
         val rect = RectF(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat())
         val r = cornerRadius
-        val base = Color.argb(fillAlpha, 74, 128, 190)
-        val bright = Color.argb((fillAlpha * .72f).toInt(), 174, 211, 245)
-        val dark = Color.argb((fillAlpha * .86f).toInt(), 23, 47, 82)
+        val pulse = if (animator == null) 1f else (0.94f + 0.06f * kotlin.math.sin(phase * 6.28318f))
+        val a = (fillAlpha * pulse).toInt().coerceIn(0, 220)
+        val palette = when (tintMode) {
+            1 -> Triple(intArrayOf(224, 240, 250), intArrayOf(128, 178, 207), intArrayOf(42, 75, 103))
+            2 -> Triple(intArrayOf(226, 207, 255), intArrayOf(151, 119, 196), intArrayOf(54, 39, 88))
+            else -> Triple(intArrayOf(174, 211, 245), intArrayOf(74, 128, 190), intArrayOf(23, 47, 82))
+        }
+        val bright = Color.argb((a * .72f).toInt(), palette.first[0], palette.first[1], palette.first[2])
+        val base = Color.argb(a, palette.second[0], palette.second[1], palette.second[2])
+        val dark = Color.argb((a * .86f).toInt(), palette.third[0], palette.third[1], palette.third[2])
         val startX = rect.left + rect.width() * (phase - .25f)
         fill.shader = LinearGradient(
             startX, rect.top, startX + rect.width() * .8f, rect.bottom,
