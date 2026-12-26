@@ -30,6 +30,7 @@ internal object TNTQFunOriginalEngines {
     private var hoops: Any? = null
     private var winterPeer: String? = null
     private var courtPeer: String? = null
+    private var courtStarted = false
     private var winterPath: File? = null
     private var courtPath: File? = null
 
@@ -215,7 +216,10 @@ internal object TNTQFunOriginalEngines {
         }
         // The original script initializes the Hoops home/friend data source before
         // attaching the current conversation surface.
-        invoke(instance, "start", activity.applicationContext, activity, myUin, roster, roster)
+        if (!courtStarted) {
+            invoke(instance, "start", activity.applicationContext, activity, myUin, roster, roster)
+            courtStarted = true
+        }
         invoke(instance, "chat", activity, chatType, peer, myUin, roster, roster)
         courtPeer = peer
         true
@@ -236,6 +240,7 @@ internal object TNTQFunOriginalEngines {
         if (activity == null || activity.isFinishing || activity.isDestroyed) {
             runCatching { hoops?.let { invoke(it, "close") } }
             courtPeer = null
+            courtStarted = false
         }
         winterPeer = null
     }
@@ -248,5 +253,6 @@ internal object TNTQFunOriginalEngines {
         hoops = null
         winterPeer = null
         courtPeer = null
+        courtStarted = false
     }
 }
