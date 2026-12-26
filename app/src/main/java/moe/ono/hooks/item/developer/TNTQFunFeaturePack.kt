@@ -552,17 +552,17 @@ private class BasketballOverlay(
         paint.color = 0x99B8E8FF.toInt()
         canvas.drawRoundRect(panel, 24f * d, 24f * d, paint)
         canvas.drawLine(panel.centerX(), panel.top + 12f * d, panel.centerX(), panel.bottom - 12f * d, paint)
-        canvas.drawCircle(panel.centerX(), panel.centerY(), panel.width * .13f, paint)
+        canvas.drawCircle(panel.centerX(), panel.centerY(), panel.width() * .13f, paint)
         paint.color = 0x55FFFFFF
-        canvas.drawRect(panel.left + panel.width * .08f, panel.top + panel.height * .18f,
-            panel.left + panel.width * .30f, panel.bottom - panel.height * .18f, paint)
-        canvas.drawRect(panel.right - panel.width * .30f, panel.top + panel.height * .18f,
-            panel.right - panel.width * .08f, panel.bottom - panel.height * .18f, paint)
+        canvas.drawRect(panel.left + panel.width() * .08f, panel.top + panel.height() * .18f,
+            panel.left + panel.width() * .30f, panel.bottom - panel.height() * .18f, paint)
+        canvas.drawRect(panel.right - panel.width() * .30f, panel.top + panel.height() * .18f,
+            panel.right - panel.width() * .08f, panel.bottom - panel.height() * .18f, paint)
         drawHoop(canvas, panel.right - 24f * d, panel.centerY, d)
 
         val actorCount = actors.size.coerceIn(1, 4)
         for (index in 0 until actorCount) {
-            val x = panel.left + panel.width * (.19f + index * (0.62f / maxOf(1, actorCount - 1)))
+            val x = panel.left + panel.width() * (.19f + index * (0.62f / maxOf(1, actorCount - 1)))
             val bounce = kotlin.math.abs(sin((progress * 6.283f * 1.7f) + index * 1.1f))
             val y = panel.bottom - 55f * d - bounce * 34f * d
             val radius = 23f * d
@@ -577,8 +577,8 @@ private class BasketballOverlay(
         }
 
         val ballProgress = (progress * 1.4f).coerceIn(0f, 1f)
-        val ballX = panel.left + panel.width * (.14f + .70f * ballProgress)
-        val ballY = panel.centerY - abs(sin(progress * 11f)) * panel.height * .25f
+        val ballX = panel.left + panel.width() * (.14f + .70f * ballProgress)
+        val ballY = panel.centerY - abs(sin(progress * 11f)) * panel.height() * .25f
         drawBall(canvas, ballX, ballY, 15f * d, d)
 
         paint.style = Paint.Style.FILL
