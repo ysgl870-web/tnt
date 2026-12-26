@@ -158,12 +158,16 @@ internal object TNTQFunOriginalEngines {
     }.onFailure { Logger.w("TNT original Winter bind failed: " + it.javaClass.simpleName) }.getOrDefault(false)
 
     @Synchronized
-    fun openWinter(activity: Activity, peer: String): Boolean = runCatching {
-        if (!bindWinter(activity, peer)) return false
-        val instance = winter ?: return false
-        invoke(instance, "open", activity, peer, Runnable { })
-        true
-    }.onFailure { Logger.w("TNT original Winter open failed: " + it.javaClass.simpleName) }.getOrDefault(false)
+    fun openWinter(activity: Activity, peer: String): Boolean {
+        return runCatching {
+            if (!bindWinter(activity, peer)) false
+            else {
+                val instance = winter ?: error("Winter engine unavailable")
+                invoke(instance, "open", activity, peer, Runnable { })
+                true
+            }
+        }.onFailure { Logger.w("TNT original Winter open failed: " + it.javaClass.simpleName) }.getOrDefault(false)
+    }
 
     @Synchronized
     fun bindBasketball(activity: Activity, peer: String, chatType: Int = 2): Boolean = runCatching {
@@ -197,11 +201,13 @@ internal object TNTQFunOriginalEngines {
     }.onFailure { Logger.w("TNT original Hoops bind failed: " + it.javaClass.simpleName) }.getOrDefault(false)
 
     @Synchronized
-    fun openBasketball(): Boolean = runCatching {
-        val instance = hoops ?: return false
-        invoke(instance, "open", Runnable { })
-        true
-    }.onFailure { Logger.w("TNT original Hoops open failed: " + it.javaClass.simpleName) }.getOrDefault(false)
+    fun openBasketball(): Boolean {
+        return runCatching {
+            val instance = hoops ?: error("Hoops engine unavailable")
+            invoke(instance, "open", Runnable { })
+            true
+        }.onFailure { Logger.w("TNT original Hoops open failed: " + it.javaClass.simpleName) }.getOrDefault(false)
+    }
 
     @Synchronized
     fun leave(activity: Activity? = null) {
