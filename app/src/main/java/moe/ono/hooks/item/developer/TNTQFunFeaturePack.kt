@@ -62,6 +62,8 @@ internal object TNTQFunFeatureSettings {
         val cfg = ConfigManager.getDefaultConfig()
         var scene = cfg.getIntOrDefault(SCENE, 0).coerceIn(0, sceneNames.lastIndex)
         var size = cfg.getIntOrDefault(SIZE, 152).coerceIn(80, 240)
+        var basketballSpeed = cfg.getIntOrDefault("tnt.qfun.basketball.speed", 100).coerceIn(20, 200)
+        var basketballSource = cfg.getIntOrDefault("tnt.qfun.basketball.source", 0).coerceIn(0, 1)
         val christmas = CheckBox(context).apply {
             text = "开启圣诞互动场景"
             setTextColor(TNTColors.ink)
@@ -159,6 +161,47 @@ internal object TNTQFunFeatureSettings {
         })
         val basketballCard = section("HOOPS  /  群友篮球动作", "接入原版 Hoops 引擎，使用已标记群友名单；不会自动点赞、邀请或加群。")
         basketballCard.addView(basketball)
+        val basketballSourceLabel = TNTUi.label(context,
+            "演员来源：" + if (basketballSource == 0) "当前群成员" else "标记群友名单混合",
+            13f, TNTColors.textSecondary)
+        val basketballSourceGroup = RadioGroup(context).apply {
+            orientation = RadioGroup.VERTICAL
+            addView(RadioButton(context).apply {
+                id = 5200
+                text = "当前群成员"
+                setTextColor(TNTColors.ink)
+                isChecked = basketballSource == 0
+            })
+            addView(RadioButton(context).apply {
+                id = 5201
+                text = "标记群友名单混合"
+                setTextColor(TNTColors.ink)
+                isChecked = basketballSource == 1
+            })
+            setOnCheckedChangeListener { _, checked ->
+                basketballSource = if (checked == 5201) 1 else 0
+                basketballSourceLabel.text = "演员来源：" +
+                    if (basketballSource == 0) "当前群成员" else "标记群友名单混合"
+            }
+        }
+        val basketballSpeedLabel = TNTUi.label(context,
+            "动作速度：${basketballSpeed}%", 13f, TNTColors.textSecondary)
+        val basketballSpeedSeek = SeekBar(context).apply {
+            max = 180
+            progress = basketballSpeed - 20
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    basketballSpeed = progress + 20
+                    basketballSpeedLabel.text = "动作速度：${basketballSpeed}%"
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+            })
+        }
+        basketballCard.addView(basketballSourceLabel)
+        basketballCard.addView(basketballSourceGroup)
+        basketballCard.addView(basketballSpeedLabel)
+        basketballCard.addView(basketballSpeedSeek)
         basketballCard.addView(Button(context).apply {
             text = "打开原版篮球动作面板"
             TNTUi.styleButton(context, this)
@@ -194,6 +237,8 @@ internal object TNTQFunFeatureSettings {
                     .putBoolean(SOUND, sound.isChecked)
                     .putBoolean(SHAKE, shake.isChecked)
                     .putBoolean(BASKETBALL_SHAKE, basketball.isChecked)
+                    .putInt("tnt.qfun.basketball.speed", basketballSpeed)
+                    .putInt("tnt.qfun.basketball.source", basketballSource)
                     .apply()
                 TNTQFunRuntime.refresh(context)
                 Toast.makeText(context, "QFun 功能配置已保存，并同步到当前 QQ 页面", Toast.LENGTH_SHORT).show()
