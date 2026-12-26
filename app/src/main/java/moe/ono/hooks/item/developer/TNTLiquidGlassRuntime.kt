@@ -15,6 +15,7 @@ import android.graphics.Shader
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.animation.LinearInterpolator
 import android.widget.EditText
 import moe.ono.activity.TNTLiquidGlassCenterActivity
@@ -32,6 +33,8 @@ object TNTLiquidGlassRuntime {
     private data class Applied(val original: android.graphics.drawable.Drawable?, val glass: GlassSurfaceDrawable)
     private val applied = WeakHashMap<View, Applied>()
     private val activities = WeakHashMap<Activity, WeakReference<Activity>>()
+    private val pageKinds = WeakHashMap<Activity, Boolean>()
+    private val pageWatchers = WeakHashMap<View, ViewTreeObserver.OnGlobalLayoutListener>()
     @Volatile private var installed = false
 
     fun install(context: Context? = null) {
@@ -47,6 +50,7 @@ object TNTLiquidGlassRuntime {
                     override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
                     override fun onActivityStarted(activity: Activity) = Unit
                     override fun onActivityResumed(activity: Activity) {
+                        installPageWatcher(activity)
                         activity.window.decorView.postDelayed({ runCatching { apply(activity) } }, 260L)
                     }
                     override fun onActivityPaused(activity: Activity) = Unit
@@ -55,6 +59,12 @@ object TNTLiquidGlassRuntime {
                     override fun onActivityDestroyed(activity: Activity) {
                         restore(activity)
                         synchronized(activities) { activities.remove(activity) }
+                        synchronized(pageKinds) { pageKinds.remove(activity) }
+                        val decor = activity.window.decorView
+                        val watcher = synchronized(pageWatchers) { pageWatchers.remove(decor) }
+                        if (watcher != null) runCatching {
+                            if (decor.viewTreeObserver.isAlive) decor.viewTreeObserver.removeOnGlobalLayoutListener(watcher)
+                        }
                     }
                 })
                 installed = true
@@ -72,6 +82,30 @@ object TNTLiquidGlassRuntime {
         }
     }
 
+    private fun installPageWatcher(activity: Activity) {
+        val decor = activity.window.decorView
+        synchronized(pageWatchers) {
+            if (pageWatchers.containsKey(decor)) return
+            val watcher = ViewTreeObserver.OnGlobalLayoutListener {
+                val root = runCatching { activity.findViewById<ViewGroup>(android.R.id.content) }.getOrNull()
+                    ?: return@OnGlobalLayoutListener
+                val className = activity.javaClass.name.lowercase()
+                val chatNow = className.contains("aio") || className.contains("chat") ||
+                    className.contains("conversation") || containsBottomEditor(root)
+                val previous = synchronized(pageKinds) { pageKinds[activity] }
+                if (previous != null && previous != chatNow) {
+                    synchronized(pageKinds) { pageKinds[activity] = chatNow }
+                    restore(activity)
+                    root.post { runCatching { apply(activity) } }
+                } else if (previous == null) {
+                    synchronized(pageKinds) { pageKinds[activity] = chatNow }
+                }
+            }
+            pageWatchers[decor] = watcher
+            runCatching { decor.viewTreeObserver.addOnGlobalLayoutListener(watcher) }
+        }
+    }
+
     private fun apply(activity: Activity) {
         if (activity.isFinishing || activity.isDestroyed) return
         if (activity.packageName != "com.tencent.mobileqq" && activity.packageName != "com.tencent.tim") return
@@ -85,6 +119,7 @@ object TNTLiquidGlassRuntime {
         val className = activity.javaClass.name.lowercase()
         val chatPage = className.contains("aio") || className.contains("chat") ||
             className.contains("conversation") || containsBottomEditor(root)
+        synchronized(pageKinds) { pageKinds[activity] = chatPage }
         val pageEnabled = cfg.getBooleanOrFalse(
             if (chatPage) TNTLiquidGlassCenterActivity.KEY_CHAT else TNTLiquidGlassCenterActivity.KEY_MAIN
         )
