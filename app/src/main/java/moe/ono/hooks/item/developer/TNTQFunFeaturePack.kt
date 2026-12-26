@@ -370,7 +370,7 @@ private object TNTSeasonalInteractionRuntime {
         }
         attachOverlay(activity)
         val root = activity.findViewById<ViewGroup>(android.R.id.content)
-        root?.post { root.findViewWithTag<ChristmasOverlay>(TAG)?.trigger() }
+        if (root != null) root.post { root.findViewWithTag<ChristmasOverlay>(TAG)?.trigger() }
     }
 
     fun previewBasketball(context: Context) {
@@ -558,7 +558,7 @@ private class BasketballOverlay(
             panel.left + panel.width() * .30f, panel.bottom - panel.height() * .18f, paint)
         canvas.drawRect(panel.right - panel.width() * .30f, panel.top + panel.height() * .18f,
             panel.right - panel.width() * .08f, panel.bottom - panel.height() * .18f, paint)
-        drawHoop(canvas, panel.right - 24f * d, panel.centerY, d)
+        drawHoop(canvas, panel.right - 24f * d, panel.centerY(), d)
 
         val actorCount = actors.size.coerceIn(1, 4)
         for (index in 0 until actorCount) {
@@ -578,7 +578,7 @@ private class BasketballOverlay(
 
         val ballProgress = (progress * 1.4f).coerceIn(0f, 1f)
         val ballX = panel.left + panel.width() * (.14f + .70f * ballProgress)
-        val ballY = panel.centerY - abs(sin(progress * 11f)) * panel.height() * .25f
+        val ballY = panel.centerY() - abs(sin(progress * 11f)) * panel.height() * .25f
         drawBall(canvas, ballX, ballY, 15f * d, d)
 
         paint.style = Paint.Style.FILL
