@@ -49,13 +49,11 @@ class TNTLiquidGlassCenterActivity : Activity() {
         mode.check(if (cfg.getIntOrDefault(KEY_MODE, 1) == 0) native.id else glass.id)
         modeCard.addView(mode)
 
-        card(root, "页面独立开关").also { c ->
-            c.addView(label("每个页面可以单独使用原生或玻璃效果。", 12f, muted))
-            c.addView(space(8))
-            val main = switchRow(c, "QQ 主界面", "消息列表、联系人列表、顶部栏和底部导航。", cfg.getBooleanOrFalse(KEY_MAIN))
-            val chat = switchRow(c, "QQ 聊天界面", "聊天标题栏、输入区域和底部操作栏。", cfg.getBooleanOrFalse(KEY_CHAT))
-            c.tag = arrayOf(main, chat)
-        }
+        val pageCard = card(root, "页面独立开关")
+        pageCard.addView(label("每个页面可以单独使用原生或玻璃效果。", 12f, muted))
+        pageCard.addView(space(8))
+        val main = switchRow(pageCard, "QQ 主界面", "消息列表、联系人列表、顶部栏和底部导航。", cfg.getBooleanOrFalse(KEY_MAIN))
+        val chat = switchRow(pageCard, "QQ 聊天界面", "聊天标题栏、输入区域和底部操作栏。", cfg.getBooleanOrFalse(KEY_CHAT))
 
         val material = card(root, "材质与动态")
         val opacity = seekRow(material, "玻璃透明度", 25, 95, cfg.getIntOrDefault(KEY_OPACITY, 72))
@@ -72,14 +70,11 @@ class TNTLiquidGlassCenterActivity : Activity() {
             setTextColor(Color.WHITE)
             background = rounded(Color.rgb(44, 128, 210), stroke, 18)
             setOnClickListener {
-                val pages = (root.getChildAt(5) as? ViewGroup)?.tag as? Array<*>
-                val main = pages?.getOrNull(0) as? Switch
-                val chat = pages?.getOrNull(1) as? Switch
                 cfg.edit()
                     .putBoolean(KEY_ENABLED, master.isChecked)
                     .putInt(KEY_MODE, if (native.isChecked) 0 else 1)
-                    .putBoolean(KEY_MAIN, main?.isChecked ?: false)
-                    .putBoolean(KEY_CHAT, chat?.isChecked ?: false)
+                    .putBoolean(KEY_MAIN, main.isChecked)
+                    .putBoolean(KEY_CHAT, chat.isChecked)
                     .putInt(KEY_OPACITY, opacity.progress + 25)
                     .putInt(KEY_RADIUS, radius.progress + 10)
                     .putBoolean(KEY_ANIMATION, animation.isChecked)
