@@ -101,8 +101,25 @@ internal object TNTQFunOriginalEngines {
         return method.invoke(null, *args)
     }
 
-    private fun currentMembers(): LinkedHashSet<String> {
+    private fun currentMembers(groupId: String? = null): LinkedHashSet<String> {
         val ids = LinkedHashSet<String>()
+        // Reuse TNT's QQNT group-member explorer so the original engines receive
+        // real UINs for the active group rather than only the small marked-user set.
+        if (!groupId.isNullOrBlank()) runCatching {
+            val panel = Class.forName("moe.ono.hooks.item.developer.TNTGroupMemberPanel")
+            val instance = panel.getDeclaredField("INSTANCE").apply { isAccessible = true }.get(null)
+            val fetch = panel.declaredMethods.firstOrNull { it.name == "fetch" && it.parameterTypes.size == 3 }
+                ?: error("TNT member fetch entry missing")
+            fetch.isAccessible = true
+            val result = fetch.invoke(instance, Thread.currentThread().contextClassLoader, groupId, 500)
+            val rows = result.javaClass.methods.firstOrNull { it.name == "getRows" }?.invoke(result) as? Iterable<*>
+                ?: emptyList<Any>()
+            rows.forEach { row ->
+                val id = row?.javaClass?.methods?.firstOrNull { it.name == "getUin" }?.invoke(row)?.toString().orEmpty()
+                if (id.matches(Regex("[1-9][0-9]{4,14}"))) ids.add(id)
+            }
+        }.onFailure { Logger.w("TNT QFun group roster fallback: " + it.javaClass.simpleName) }
+
         val cfg = ConfigManager.getDefaultConfig()
         val raw = cfg.getStringOrDefault(MEMBER_KEY, "[]")
         runCatching {
@@ -146,7 +163,7 @@ internal object TNTQFunOriginalEngines {
         val roster = Callable {
             val allowed = LinkedHashSet<String>()
             val allowedMethod = type.methods.firstOrNull { it.name == "allowed" && it.parameterTypes.size == 1 }
-            currentMembers().forEach { id ->
+            currentMembers(peer).forEach { id ->
                 val ok = runCatching { allowedMethod?.invoke(null, id) as? Boolean ?: true }.getOrDefault(false)
                 if (ok) allowed.add(id)
             }
@@ -192,7 +209,7 @@ internal object TNTQFunOriginalEngines {
         val roster = Callable {
             val ctor = teamClass.getDeclaredConstructor(String::class.java).apply { isAccessible = true }
             val team = ctor.newInstance(myUin)
-            currentMembers().forEach { id -> runCatching { invoke(team, "member", id) } }
+            currentMembers(peer).forEach { id -> runCatching { invoke(team, "member", id) } }
             team
         }
         // The original script initializes the Hoops home/friend data source before
