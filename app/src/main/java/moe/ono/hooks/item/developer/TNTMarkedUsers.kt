@@ -1596,7 +1596,7 @@ internal object TNTMarkedUsers : QQMessageViewListener.OnChatViewUpdateListener 
             isClickable = false
             isFocusable = false
             updateMotion(
-                ConfigManager.getDefaultConfig().getStringOrDefault(KEY_AVATAR_MOTION_STYLE, "dance"),
+                styleOverride ?: ConfigManager.getDefaultConfig().getStringOrDefault(KEY_AVATAR_MOTION_STYLE, "dance"),
                 ConfigManager.getDefaultConfig().getIntOrDefault(KEY_AVATAR_MOTION_SPEED, 5).coerceIn(1, 10),
                 ConfigManager.getDefaultConfig().getIntOrDefault(KEY_AVATAR_MOTION_SCALE, 4).coerceIn(2, 7),
                 forcePreview
