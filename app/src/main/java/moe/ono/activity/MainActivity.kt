@@ -247,7 +247,7 @@ class MainActivity : AppCompatTransferActivity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         val id = item.itemId
         when (id){
-            TNTCloudPresence.MENU_ID -> {
+            LIQUID_GLASS_MENU_ID -> {\n                startActivity(android.content.Intent(this, TNTLiquidGlassCenterActivity::class.java))\n            }\n            TNTCloudPresence.MENU_ID -> {
                 TNTCloudPresence.showSettingsDialog(this)
             }
             TNTUpdateManager.MENU_ID -> {
@@ -307,7 +307,7 @@ class MainActivity : AppCompatTransferActivity() {
         super.onCreateOptionsMenu(menu)
         if (HostInfo.isInModuleProcess()) {
             menuInflater.inflate(R.menu.ouo_main_activity_menu, menu)
-            menu.add(Menu.NONE, TNTCloudPresence.MENU_ID, 8, "云端与用户统计")
+            menu.add(Menu.NONE, LIQUID_GLASS_MENU_ID, 7, "液态玻璃界面中心")\n            menu.add(Menu.NONE, TNTCloudPresence.MENU_ID, 8, "云端与用户统计")
             menu.add(Menu.NONE, TNTUpdateManager.MENU_ID, 9, "检查更新")
             updateMenuItems()
         }
