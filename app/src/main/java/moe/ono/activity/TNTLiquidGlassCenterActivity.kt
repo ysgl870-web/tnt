@@ -58,6 +58,16 @@ class TNTLiquidGlassCenterActivity : Activity() {
         val material = card(root, "材质与动态")
         val opacity = seekRow(material, "玻璃透明度", 25, 95, cfg.getIntOrDefault(KEY_OPACITY, 72))
         val radius = seekRow(material, "圆角半径（dp）", 10, 34, cfg.getIntOrDefault(KEY_RADIUS, 22))
+        material.addView(label("玻璃色调", 13f, ink, true).apply { setPadding(0, dp(8), 0, dp(4)) })
+        val tint = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@TNTLiquidGlassCenterActivity,
+                android.R.layout.simple_spinner_item,
+                listOf("星云蓝 · 默认", "冰川白 · 清透", "紫雾 · 柔和")
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            setSelection(cfg.getIntOrDefault(KEY_TINT, 0).coerceIn(0, 2))
+        }
+        material.addView(tint, LinearLayout.LayoutParams(-1, dp(48)))
         val animation = switchRow(material, "动态高光与柔和呼吸动画", "低频轻量动画；关闭后保持静态玻璃材质。", cfg.getBooleanOrFalse(KEY_ANIMATION))
 
         root.addView(label("兼容性", 14f, ink, true).apply { setPadding(dp(2), dp(17), 0, dp(6)) })
@@ -77,6 +87,7 @@ class TNTLiquidGlassCenterActivity : Activity() {
                     .putBoolean(KEY_CHAT, chat.isChecked)
                     .putInt(KEY_OPACITY, opacity.progress + 25)
                     .putInt(KEY_RADIUS, radius.progress + 10)
+                    .putInt(KEY_TINT, tint.selectedItemPosition.coerceIn(0, 2))
                     .putBoolean(KEY_ANIMATION, animation.isChecked)
                     .apply()
                 TNTLiquidGlassRuntime.refreshAll()
@@ -159,5 +170,6 @@ class TNTLiquidGlassCenterActivity : Activity() {
         const val KEY_ANIMATION = "tnt_glass_animation"
         const val KEY_OPACITY = "tnt_glass_opacity"
         const val KEY_RADIUS = "tnt_glass_radius"
+        const val KEY_TINT = "tnt_glass_tint"
     }
 }
