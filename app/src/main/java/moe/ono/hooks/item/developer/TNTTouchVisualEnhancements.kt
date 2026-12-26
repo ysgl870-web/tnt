@@ -375,7 +375,8 @@ internal object TNTTouchVisualEnhancements {
                 trail.toList()
             }
             val image = bitmap
-            if (image != null) {
+            val trailMode = cfg.getStringOrDefault("tnt.touch.visual.trail.mode", "line")
+            if (image != null && trailMode == "image") {
                 val size = cfg.getIntOrDefault("tnt.touch.visual.trail.image.size", 26).coerceIn(8, 80) * density
                 val opacity = cfg.getIntOrDefault("tnt.touch.visual.trail.image.alpha", 85).coerceIn(10, 100) / 100f
                 val rotate = cfg.getBooleanOrDefault("tnt.touch.visual.trail.image.rotate", true)
