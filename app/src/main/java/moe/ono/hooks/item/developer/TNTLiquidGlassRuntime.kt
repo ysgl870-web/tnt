@@ -185,7 +185,12 @@ object TNTLiquidGlassRuntime {
         val targets = (top + bottom + bubbles).distinct().take(18)
         if (targets.isEmpty()) return
         val alpha = (opacity * 1.75f).toInt().coerceIn(55, 190)
-        val tint = cfg.getIntOrDefault(TNTLiquidGlassCenterActivity.KEY_TINT, 0).coerceIn(0, 2)
+        val globalTint = cfg.getIntOrDefault(TNTLiquidGlassCenterActivity.KEY_TINT, 0).coerceIn(0, 2)
+        val pageTint = cfg.getIntOrDefault(
+            if (chatPage) TNTLiquidGlassCenterActivity.KEY_CHAT_TINT else TNTLiquidGlassCenterActivity.KEY_MAIN_TINT,
+            -1
+        )
+        val tint = if (pageTint in 0..2) pageTint else globalTint
         targets.forEach { view ->
             synchronized(applied) {
                 if (applied.containsKey(view)) return@synchronized
