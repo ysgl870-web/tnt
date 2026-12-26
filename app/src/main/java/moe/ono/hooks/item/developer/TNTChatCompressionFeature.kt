@@ -29,7 +29,7 @@ private object TNTChatCompressionRuntime : QQMessageViewListener.OnChatViewUpdat
     const val KEY_AXIS = "tnt.chat.compression.axis"
     const val KEY_DURATION = "tnt.chat.compression.duration"
     const val KEY_MUSIC = "tnt.chat.compression.music"
-    private val lastAnimated = WeakHashMap<View, Long>()
+    private val lastAnimated = WeakHashMap<View, Pair<Long, Long>>()
     private val lastMusicActivity = WeakHashMap<Activity, Boolean>()
 
     override fun onViewUpdateAfter(msgItemView: View, msgRecord: Any) {
@@ -42,8 +42,9 @@ private object TNTChatCompressionRuntime : QQMessageViewListener.OnChatViewUpdat
             val now = SystemClock.uptimeMillis()
             synchronized(lastAnimated) {
                 val previous = lastAnimated[msgItemView]
-                if (previous == sequence && now - (previous ?: 0L) < 900L) return@post
-                lastAnimated[msgItemView] = sequence
+                if (sequence != 0L && previous?.first == sequence) return@post
+                if (sequence == 0L && previous != null && now - previous.second < 900L) return@post
+                lastAnimated[msgItemView] = sequence to now
             }
             val axis = cfg.getIntOrDefault(KEY_AXIS, 0).coerceIn(0, 2)
             val duration = cfg.getIntOrDefault(KEY_DURATION, 300).coerceIn(120, 1200).toLong()
