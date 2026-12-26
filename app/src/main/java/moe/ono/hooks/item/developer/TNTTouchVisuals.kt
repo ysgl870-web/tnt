@@ -300,7 +300,7 @@ private object TNTTouchVisualSettingsDialog {
             }
         })
         AlertDialog.Builder(context).setTitle("TNT · 触摸视觉特效")
-            .setMessage("特效仅绘制在 QQ 页面上方，不会拦截按钮点击或修改控件。")
+            .setMessage("普通拖尾、脉冲与页面动效不会拦截交互；开启深度受击后，被击中的控件会临时隐藏，可使用「一键复活」恢复。")
             .setView(ScrollView(context).apply { isFillViewport = true; addView(panel) })
             .setPositiveButton("保存") { _, _ ->
                 cfg.edit().putBoolean(TRAIL, trail).putBoolean(PULSE, pulse)
@@ -415,7 +415,7 @@ private object TNTTouchOverlay {
             val widthPx = cfg.getIntOrDefault("tnt.touch.visual.trail.width", 4).coerceIn(1, 18) * density * power()
             val color = cfg.getIntOrDefault("tnt.touch.visual.trail.color", 0xFF67D9FF.toInt())
             val snapshot = synchronized(dots) {
-                dots.removeAll { now - it.at > if (it.ring) 520L else fadeMs }
+                dots.removeAll { now - it.at > (if (it.ring) 520L else fadeMs.toLong()) }
                 val trailCount = dots.count { !it.ring }
                 if (trailCount > maxPoints) {
                     var remove = trailCount - maxPoints
@@ -523,5 +523,17 @@ private object TNTPageMotion {
     private fun reset(view: View) {
         view.alpha = 1f; view.rotation = 0f; view.rotationX = 0f; view.rotationY = 0f
         view.translationX = 0f; view.translationY = 0f; view.scaleX = 1f; view.scaleY = 1f
+    }
+}
+
+
+@HookItem(
+    path = "抓取区/一键复活",
+    description = "恢复深度受击模式临时隐藏的 QQ 控件，不需要重启 QQ。"
+)
+class TNTTouchReviveFeature : BaseClickableFunctionHookItem() {
+    override fun entry(classLoader: ClassLoader) = Unit
+    override fun onClick(context: Context) {
+        TNTTouchVisualEnhancements.reviveAllControls(context)
     }
 }
