@@ -116,7 +116,7 @@ private object TNTTouchVisualSettingsDialog {
         var duration = cfg.getIntOrDefault(DURATION, 320).coerceIn(100, 1200)
         var power = cfg.getIntOrDefault(POWER, 60).coerceIn(10, 100)
         var range = cfg.getIntOrDefault(RANGE, 100).coerceIn(50, 300)
-        var trailMode = cfg.getStringOrDefault("tnt.touch.visual.trail.mode", "line")
+        var trailMode = cfg.getStringOrDefault("tnt.touch.visual.trail.mode", "image")
         var trailWidth = cfg.getIntOrDefault("tnt.touch.visual.trail.width", 4).coerceIn(1, 18)
         var trailLength = cfg.getIntOrDefault("tnt.touch.visual.trail.length", 48).coerceIn(8, 128)
         var trailFade = cfg.getIntOrDefault("tnt.touch.visual.trail.fade", 680).coerceIn(120, 1800)
@@ -168,7 +168,7 @@ private object TNTTouchVisualSettingsDialog {
         panel.addView(TextView(context).apply { text = "拖尾样式"; textSize = 14f; setPadding(0, dp(context, 10), 0, dp(context, 4)) })
         val modeNames = listOf("line" to "流线", "dot" to "粒子点", "rainbow" to "彩虹流光", "image" to "猫爪图片")
         val modeLabel = TextView(context).apply {
-            text = "当前样式：" + (modeNames.firstOrNull { it.first == trailMode }?.second ?: "流线")
+            text = "当前样式：" + (modeNames.firstOrNull { it.first == trailMode }?.second ?: "猫爪图片")
             textSize = 12.5f
         }
         panel.addView(modeLabel)
