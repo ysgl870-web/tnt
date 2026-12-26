@@ -143,12 +143,36 @@ internal object TNTQFunFeatureSettings {
         sceneCard.addView(loop)
         sceneCard.addView(shake)
         sceneCard.addView(sound)
-        val basketballCard = section("HOOPS  /  群友篮球动作", "使用 TNT 已缓存的群友头像；不会自动抓取或上传头像。")
+        sceneCard.addView(Button(context).apply {
+            text = "打开原版圣诞互动场景"
+            TNTUi.styleButton(context, this)
+            setOnClickListener {
+                val activity = moe.ono.util.ContextUtils.getCurrentActivity()
+                val peer = runCatching { Session.getCurrentPeerID() }.getOrDefault("")
+                if (activity != null && peer.isNotBlank() &&
+                    TNTQFunOriginalEngines.openWinter(activity, peer)) {
+                    Toast.makeText(context, "已启动原版 Winter WebGL 场景", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "原版场景暂不可用，请先进入 QQ 群聊页面", Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
+        val basketballCard = section("HOOPS  /  群友篮球动作", "接入原版 Hoops 引擎，使用已标记群友名单；不会自动点赞、邀请或加群。")
         basketballCard.addView(basketball)
         basketballCard.addView(Button(context).apply {
-            text = "立即预览篮球动作"
+            text = "打开原版篮球动作面板"
             TNTUi.styleButton(context, this)
-            setOnClickListener { TNTMarkedUsers.triggerBasketballMotion(context) }
+            setOnClickListener {
+                val activity = moe.ono.util.ContextUtils.getCurrentActivity()
+                val peer = runCatching { Session.getCurrentPeerID() }.getOrDefault("")
+                if (activity != null && peer.isNotBlank() &&
+                    TNTQFunOriginalEngines.bindBasketball(activity, peer) &&
+                    TNTQFunOriginalEngines.openBasketball()) {
+                    Toast.makeText(context, "已启动原版 Hoops 篮球引擎", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "篮球引擎暂不可用，请先进入 QQ 群聊页面", Toast.LENGTH_SHORT).show()
+                }
+            }
         })
         basketballCard.addView(Button(context).apply {
             text = "头像演员与动作参数"
@@ -220,6 +244,7 @@ private object TNTQFunRuntime {
         }
         override fun onActivityPaused(activity: Activity) {
             removeOverlay(activity)
+            TNTQFunOriginalEngines.leave(activity)
             if (activeActivity.get() === activity) {
                 activeActivity.clear()
                 unregisterSensor()
@@ -252,6 +277,7 @@ private object TNTQFunRuntime {
                 activeActivity.get()?.let(::removeOverlay)
                 activeActivity.clear()
                 unregisterSensor()
+                TNTQFunOriginalEngines.close()
             }
         }
         if (enabled) {
@@ -279,6 +305,10 @@ private object TNTQFunRuntime {
         activeActivity = WeakReference(activity)
         val cfg = ConfigManager.getDefaultConfig()
         if (cfg.getBooleanOrDefault(CHRISTMAS, false)) attachOverlay(activity) else removeOverlay(activity)
+        if (cfg.getBooleanOrDefault(BASKETBALL_SHAKE, false)) {
+            runCatching { TNTQFunOriginalEngines.bindBasketball(activity, Session.getCurrentPeerID()) }
+                .onFailure { Logger.w("TNT original Hoops session bind failed: " + it.javaClass.simpleName) }
+        }
         val wantsShake = (cfg.getBooleanOrDefault(SHAKE, true) &&
             cfg.getBooleanOrDefault(CHRISTMAS, false)) ||
             cfg.getBooleanOrDefault(BASKETBALL_SHAKE, false)
@@ -287,6 +317,12 @@ private object TNTQFunRuntime {
 
     private fun attachOverlay(activity: Activity) {
         runCatching {
+            val peer = Session.getCurrentPeerID()
+            if (peer.isNotBlank() && TNTQFunOriginalEngines.bindWinter(activity, peer)) {
+                activity.findViewById<ViewGroup>(android.R.id.content)
+                    ?.findViewWithTag<View>(TAG)?.let { it.visibility = View.GONE }
+                return
+            }
             val root = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
             val existing = root.findViewWithTag<ChristmasOverlay>(TAG)
             if (existing != null) {
@@ -340,10 +376,8 @@ private object TNTQFunRuntime {
                 runCatching { TNTTouchVisualEnhancements.playConfiguredMusic(activity) }
             }
         }
-        if (cfg.getBooleanOrDefault(BASKETBALL_SHAKE, false)) {
-            runCatching { TNTMarkedUsers.triggerBasketballMotion(activity) }
-                .onFailure { Logger.w("TNT QFun basketball trigger failed: " + it.javaClass.simpleName) }
-        }
+        // The original Hoops engine owns its basketball shake interaction.
+        // Do not fire the older avatar-only imitation in parallel.
     }
 }
 
