@@ -195,6 +195,9 @@ internal object TNTQFunOriginalEngines {
             currentMembers().forEach { id -> runCatching { invoke(team, "member", id) } }
             team
         }
+        // The original script initializes the Hoops home/friend data source before
+        // attaching the current conversation surface.
+        invoke(instance, "start", activity.applicationContext, activity, myUin, roster, roster)
         invoke(instance, "chat", activity, chatType, peer, myUin, roster, roster)
         courtPeer = peer
         true
