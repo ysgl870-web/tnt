@@ -1,0 +1,168 @@
+package moe.ono.activity
+
+import android.app.Activity
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+import moe.ono.R
+import moe.ono.config.ConfigManager
+import moe.ono.hooks.item.developer.TNTLiquidGlassRuntime
+
+/** Independent page-style manager. QQ's own content and click handling remain underneath. */
+class TNTLiquidGlassCenterActivity : Activity() {
+    private val cfg get() = ConfigManager.getDefaultConfig()
+    private val ink = Color.rgb(235, 242, 255)
+    private val muted = Color.rgb(155, 174, 203)
+    private val accent = Color.rgb(119, 190, 255)
+    private val panel = Color.argb(178, 28, 43, 69)
+    private val stroke = Color.argb(95, 220, 238, 255)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Theme_Ono)
+        super.onCreate(savedInstanceState)
+        TNTLiquidGlassRuntime.install(this)
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.rgb(9, 17, 32))
+            setPadding(dp(16), dp(16), dp(16), dp(28))
+            clipToPadding = false
+        }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(root)
+        setContentView(scroll)
+
+        root.addView(label("TNT  /  INTERFACE STUDIO", 11f, accent, true))
+        root.addView(label("液态玻璃中心", 29f, ink, true).apply { setPadding(0, dp(7), 0, dp(4)) })
+        root.addView(label("独立管理 QQ 主界面与聊天界面的视觉效果。原生页面结构和交互保持不变。", 13f, muted))
+        root.addView(space(18))
+
+        val master = switchRow(root, "启用 TNT 液态玻璃", "关闭后 QQ 完全使用原生界面。", cfg.getBooleanOrFalse(KEY_ENABLED))
+        val modeCard = card(root, "渲染模式")
+        val mode = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val native = RadioButton(this).apply { id = View.generateViewId(); text = "原生 QQ"; setTextColor(ink) }
+        val glass = RadioButton(this).apply { id = View.generateViewId(); text = "TNT 液态玻璃"; setTextColor(ink) }
+        mode.addView(native, RadioGroup.LayoutParams(0, -2, 1f))
+        mode.addView(glass, RadioGroup.LayoutParams(0, -2, 1f))
+        mode.check(if (cfg.getIntOrDefault(KEY_MODE, 1) == 0) native.id else glass.id)
+        modeCard.addView(mode)
+
+        card(root, "页面独立开关").also { c ->
+            c.addView(label("每个页面可以单独使用原生或玻璃效果。", 12f, muted))
+            c.addView(space(8))
+            val main = switchRow(c, "QQ 主界面", "消息列表、联系人列表、顶部栏和底部导航。", cfg.getBooleanOrFalse(KEY_MAIN))
+            val chat = switchRow(c, "QQ 聊天界面", "聊天标题栏、输入区域和底部操作栏。", cfg.getBooleanOrFalse(KEY_CHAT))
+            c.tag = arrayOf(main, chat)
+        }
+
+        val material = card(root, "材质与动态")
+        val opacity = seekRow(material, "玻璃透明度", 25, 95, cfg.getIntOrDefault(KEY_OPACITY, 72))
+        val radius = seekRow(material, "圆角半径（dp）", 10, 34, cfg.getIntOrDefault(KEY_RADIUS, 22))
+        val animation = switchRow(material, "动态高光与柔和呼吸动画", "低频轻量动画；关闭后保持静态玻璃材质。", cfg.getBooleanOrFalse(KEY_ANIMATION))
+
+        root.addView(label("兼容性", 14f, ink, true).apply { setPadding(dp(2), dp(17), 0, dp(6)) })
+        root.addView(label("Android 10–12 使用半透明渐变、边缘高光和磨砂模拟；Android 13+ 后续可启用更完整的着色器折射。若页面结构不匹配，可单独关闭该页面或切回原生模式。", 12f, muted))
+        root.addView(space(18))
+        val save = Button(this).apply {
+            text = "保存并应用到 QQ"
+            isAllCaps = false
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            background = rounded(Color.rgb(44, 128, 210), stroke, 18)
+            setOnClickListener {
+                val pages = (root.getChildAt(5) as? ViewGroup)?.tag as? Array<*>
+                val main = pages?.getOrNull(0) as? Switch
+                val chat = pages?.getOrNull(1) as? Switch
+                cfg.edit()
+                    .putBoolean(KEY_ENABLED, master.isChecked)
+                    .putInt(KEY_MODE, if (native.isChecked) 0 else 1)
+                    .putBoolean(KEY_MAIN, main?.isChecked ?: false)
+                    .putBoolean(KEY_CHAT, chat?.isChecked ?: false)
+                    .putInt(KEY_OPACITY, opacity.progress + 25)
+                    .putInt(KEY_RADIUS, radius.progress + 10)
+                    .putBoolean(KEY_ANIMATION, animation.isChecked)
+                    .apply()
+                TNTLiquidGlassRuntime.refreshAll()
+                Toast.makeText(this@TNTLiquidGlassCenterActivity, "设置已保存；切换 QQ 页面后生效", Toast.LENGTH_SHORT).show()
+            }
+        }
+        root.addView(save, LinearLayout.LayoutParams(-1, dp(54)))
+    }
+
+    private fun card(parent: LinearLayout, title: String): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(15), dp(14), dp(15), dp(14))
+            background = rounded(panel, stroke, 21)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+            addView(label(title, 15f, ink, true))
+        }
+        parent.addView(box)
+        return box
+    }
+
+    private fun switchRow(parent: LinearLayout, title: String, detail: String, checked: Boolean): Switch {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, dp(5))
+        }
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(label(title, 14f, ink, true))
+        texts.addView(label(detail, 11f, muted).apply { setPadding(0, dp(3), 0, 0) })
+        row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+        val sw = Switch(this).apply {
+            isChecked = checked
+            thumbTintList = android.content.res.ColorStateList.valueOf(accent)
+        }
+        row.addView(sw)
+        parent.addView(row)
+        return sw
+    }
+
+    private fun seekRow(parent: LinearLayout, title: String, min: Int, max: Int, value: Int): SeekBar {
+        val caption = label("$title：${value.coerceIn(min, max)}", 13f, ink, true)
+        parent.addView(caption)
+        val seek = SeekBar(this).apply {
+            this.max = max - min
+            progress = value.coerceIn(min, max) - min
+            progressTintList = android.content.res.ColorStateList.valueOf(accent)
+            thumbTintList = android.content.res.ColorStateList.valueOf(accent)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) { caption.text = "$title：${p + min}" }
+                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+            })
+        }
+        parent.addView(seek)
+        return seek
+    }
+
+    private fun label(value: String, size: Float, color: Int, bold: Boolean = false) =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+        }
+    private fun space(height: Int) = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(height)) }
+    private fun rounded(fill: Int, border: Int, radius: Int) = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(radius).toFloat()
+        setColor(fill)
+        setStroke(dp(1), border)
+    }
+    private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
+
+    companion object {
+        const val KEY_ENABLED = "tnt_glass_enabled"
+        const val KEY_MODE = "tnt_glass_mode"
+        const val KEY_MAIN = "tnt_glass_main_page"
+        const val KEY_CHAT = "tnt_glass_chat_page"
+        const val KEY_ANIMATION = "tnt_glass_animation"
+        const val KEY_OPACITY = "tnt_glass_opacity"
+        const val KEY_RADIUS = "tnt_glass_radius"
+    }
+}
