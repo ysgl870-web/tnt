@@ -93,8 +93,6 @@ private object TNTTouchVisualSettingsDialog {
     private const val MOTION = "tnt.touch.visual.motion"
     private const val STYLE = "tnt.touch.visual.style"
     private const val DURATION = "tnt.touch.visual.duration"
-    private const val POWER = "tnt.touch.visual.power"
-    private const val RANGE = "tnt.touch.visual.range"
     private const val HIT = "tnt.touch.visual.hit"
     private const val DEEP = "tnt.touch.visual.deep"
     private const val CONTINUOUS = "tnt.touch.visual.continuous"
@@ -114,8 +112,8 @@ private object TNTTouchVisualSettingsDialog {
         var continuous = cfg.getBooleanOrDefault(CONTINUOUS, false)
         var style = cfg.getStringOrDefault(STYLE, "helix")
         var duration = cfg.getIntOrDefault(DURATION, 320).coerceIn(100, 1200)
-        var power = cfg.getIntOrDefault(POWER, 60).coerceIn(10, 100)
-        var range = cfg.getIntOrDefault(RANGE, 100).coerceIn(50, 300)
+        var powerMode = cfg.getStringOrDefault("tnt.touch.visual.power.mode", "1")
+        var rangeMode = cfg.getStringOrDefault("tnt.touch.visual.range.mode", "1")
         var trailMode = cfg.getStringOrDefault("tnt.touch.visual.trail.mode", "image")
         var trailWidth = cfg.getIntOrDefault("tnt.touch.visual.trail.width", 4).coerceIn(1, 18)
         var trailLength = cfg.getIntOrDefault("tnt.touch.visual.trail.length", 48).coerceIn(8, 128)
@@ -255,33 +253,51 @@ private object TNTTouchVisualSettingsDialog {
                 override fun onStopTrackingTouch(bar: SeekBar?) = Unit
             })
         })
-        val powerLabel = TextView(context).apply { text = "点击威力：" + power + "%"; textSize = 13f }
+        val powerOptions = listOf(
+            "0.1" to "0.1 倍", "0.5" to "0.5 倍", "1" to "1 倍",
+            "2" to "2 倍", "5" to "5 倍", "kill" to "超级罚壳"
+        )
+        val rangeOptions = listOf(
+            "0.5" to "0.5 倍", "1" to "1 倍", "2" to "2 倍",
+            "3" to "3 倍", "5" to "5 倍", "10" to "10 倍", "single" to "单个控件"
+        )
+        val powerLabel = TextView(context).apply { textSize = 13f; setPadding(0, dp(context, 10), 0, dp(context, 4)) }
+        fun refreshPowerLabel() {
+            powerLabel.text = "罚壳威力：" + (powerOptions.firstOrNull { it.first == powerMode }?.second ?: "1 倍")
+        }
+        refreshPowerLabel()
         panel.addView(powerLabel)
-        panel.addView(SeekBar(context).apply {
-            max = 90
-            progress = power - 10
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
-                    power = value + 10
-                    powerLabel.text = "点击威力：" + power + "%"
-                }
-                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
-                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
-            })
+        panel.addView(android.widget.Button(context).apply {
+            text = "选择罚壳威力"
+            isAllCaps = false
+            setOnClickListener {
+                AlertDialog.Builder(context).setTitle("罚壳威力")
+                    .setSingleChoiceItems(powerOptions.map { it.second }.toTypedArray(),
+                        powerOptions.indexOfFirst { it.first == powerMode }.coerceAtLeast(0)) { dialog, which ->
+                        powerMode = powerOptions[which].first
+                        refreshPowerLabel()
+                        dialog.dismiss()
+                    }.showTNTStarfield(context)
+            }
         })
-        val rangeLabel = TextView(context).apply { text = "反馈范围：" + range + "%"; textSize = 13f }
+        val rangeLabel = TextView(context).apply { textSize = 13f; setPadding(0, dp(context, 8), 0, dp(context, 4)) }
+        fun refreshRangeLabel() {
+            rangeLabel.text = "罚壳范围：" + (rangeOptions.firstOrNull { it.first == rangeMode }?.second ?: "1 倍")
+        }
+        refreshRangeLabel()
         panel.addView(rangeLabel)
-        panel.addView(SeekBar(context).apply {
-            max = 250
-            progress = range - 50
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
-                    range = value + 50
-                    rangeLabel.text = "反馈范围：" + range + "%"
-                }
-                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
-                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
-            })
+        panel.addView(android.widget.Button(context).apply {
+            text = "选择罚壳范围"
+            isAllCaps = false
+            setOnClickListener {
+                AlertDialog.Builder(context).setTitle("罚壳范围")
+                    .setSingleChoiceItems(rangeOptions.map { it.second }.toTypedArray(),
+                        rangeOptions.indexOfFirst { it.first == rangeMode }.coerceAtLeast(0)) { dialog, which ->
+                        rangeMode = rangeOptions[which].first
+                        refreshRangeLabel()
+                        dialog.dismiss()
+                    }.showTNTStarfield(context)
+            }
         })
         AlertDialog.Builder(context).setTitle("TNT · 触摸视觉特效")
             .setMessage("特效仅绘制在 QQ 页面上方，不会拦截按钮点击或修改控件。")
@@ -291,7 +307,8 @@ private object TNTTouchVisualSettingsDialog {
                     .putBoolean(MOTION, motion).putBoolean(HIT, hit)
                     .putBoolean(DEEP, deep).putBoolean(CONTINUOUS, continuous)
                     .putString(STYLE, style).putInt(DURATION, duration)
-                    .putInt(POWER, power).putInt(RANGE, range)
+                    .putString("tnt.touch.visual.power.mode", powerMode)
+                    .putString("tnt.touch.visual.range.mode", rangeMode)
                     .putString("tnt.touch.visual.trail.mode", trailMode)
                     .putInt("tnt.touch.visual.trail.width", trailWidth)
                     .putInt("tnt.touch.visual.trail.length", trailLength)
