@@ -215,7 +215,7 @@ internal object TNTTouchVisualEnhancements {
 
     private class EffectOverlay(context: Context) : View(context) {
         private data class TrailPoint(val x: Float, val y: Float, val time: Long, val rotation: Float)
-        private data class Impact(val rect: RectF, val x: Float, val y: Float, val time: Long)
+        private data class Impact(val rect: RectF, val x: Float, val y: Float, val time: Long, val rangeScale: Float, val damage: Float)
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val trail = ArrayList<TrailPoint>(96)
         private val impacts = ArrayList<Impact>(6)
@@ -280,16 +280,37 @@ internal object TNTTouchVisualEnhancements {
 
         private fun addImpact(x: Float, y: Float, time: Long) {
             val decor = (parent as? ViewGroup) ?: return
+            val cfg = ConfigManager.getDefaultConfig()
+            val deep = enabled("tnt.touch.visual.deep", false)
+            val powerMode = cfg.getStringOrDefault("tnt.touch.visual.power.mode", "1")
+            val rangeMode = cfg.getStringOrDefault("tnt.touch.visual.range.mode", "1")
+            val rangeScale = when (rangeMode) {
+                "0.5" -> 0.5f
+                "2" -> 2f
+                "3" -> 3f
+                "5" -> 5f
+                "10" -> 10f
+                else -> 1f
+            }
+            val damage = when (powerMode) {
+                "0.1" -> 0.06f
+                "0.5" -> 0.15f
+                "2" -> 0.50f
+                "5" -> 0.78f
+                "kill" -> 1f
+                else -> 0.28f
+            }
             val origin = IntArray(2)
             decor.getLocationOnScreen(origin)
             val sx = origin[0] + x.toInt()
             val sy = origin[1] + y.toInt()
-            val targets = if (enabled("tnt.touch.visual.deep", false)) {
+            val targets = if (deep) {
                 ArrayList<View>().also { findTargets(decor, sx, sy, this, it, 6) }
             } else {
                 listOfNotNull(findTarget(decor, sx, sy, this))
             }
-            targets.distinct().take(6).forEach { target ->
+            val targetLimit = if (rangeMode == "single") 1 else 6
+            targets.distinct().take(targetLimit).forEach { target ->
                 val pos = IntArray(2)
                 target.getLocationOnScreen(pos)
                 val rect = RectF(
@@ -300,10 +321,10 @@ internal object TNTTouchVisualEnhancements {
                 )
                 if (rect.width() < 12f || rect.height() < 12f) return@forEach
                 synchronized(impacts) {
-                    impacts.add(Impact(rect, x, y, time))
+                    impacts.add(Impact(rect, x, y, time, rangeScale, damage))
                     while (impacts.size > 12) impacts.removeAt(0)
                 }
-                if (enabled("tnt.touch.visual.deep", false)) TNTTouchVisualEnhancements.hideTarget(target)
+                if (deep) TNTTouchVisualEnhancements.hideTarget(target)
             }
         }
 
@@ -416,12 +437,12 @@ internal object TNTTouchVisualEnhancements {
             paint.alpha = (65 * fade).toInt()
             canvas.drawRoundRect(rect, 5f * density, 5f * density, paint)
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 1.6f * density
+            paint.strokeWidth = (1.2f + hit.damage * 1.5f) * density
             paint.color = 0xFFFF3D59.toInt()
             paint.alpha = alpha
             canvas.drawRoundRect(rect, 5f * density, 5f * density, paint)
 
-            val radius = (minOf(rect.width(), rect.height()) * .48f).coerceAtLeast(18f * density)
+            val radius = (minOf(rect.width(), rect.height()) * .48f * hit.rangeScale).coerceAtLeast(18f * density).coerceAtMost(maxOf(width, height) * .45f)
             val crack = Path()
             for (i in 0 until 10) {
                 val angle = Math.PI * 2.0 * i / 10.0
@@ -445,7 +466,7 @@ internal object TNTTouchVisualEnhancements {
             paint.color = 0xCC202431.toInt()
             paint.alpha = alpha
             canvas.drawRoundRect(bar, height, height, paint)
-            bar.right = bar.left + bar.width() * .72f
+            bar.right = bar.left + bar.width() * (1f - hit.damage)
             paint.color = 0xFFFF3D59.toInt()
             paint.alpha = alpha
             canvas.drawRoundRect(bar, height, height, paint)
