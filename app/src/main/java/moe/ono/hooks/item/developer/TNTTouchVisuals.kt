@@ -115,9 +115,34 @@ private object TNTTouchVisualSettingsDialog {
         var duration = cfg.getIntOrDefault(DURATION, 320).coerceIn(100, 1200)
         var power = cfg.getIntOrDefault(POWER, 60).coerceIn(10, 100)
         var range = cfg.getIntOrDefault(RANGE, 100).coerceIn(50, 300)
+        var trailMode = cfg.getStringOrDefault("tnt.touch.visual.trail.mode", "line")
+        var trailWidth = cfg.getIntOrDefault("tnt.touch.visual.trail.width", 4).coerceIn(1, 18)
+        var trailLength = cfg.getIntOrDefault("tnt.touch.visual.trail.length", 48).coerceIn(8, 128)
+        var trailFade = cfg.getIntOrDefault("tnt.touch.visual.trail.fade", 680).coerceIn(120, 1800)
+        var imageSize = cfg.getIntOrDefault("tnt.touch.visual.trail.image.size", 26).coerceIn(8, 80)
+        var imageAlpha = cfg.getIntOrDefault("tnt.touch.visual.trail.image.alpha", 85).coerceIn(10, 100)
+        var imageRotate = cfg.getBooleanOrDefault("tnt.touch.visual.trail.image.rotate", true)
+        var trailColor = cfg.getIntOrDefault("tnt.touch.visual.trail.color", 0xFF67D9FF.toInt())
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(context, 18), dp(context, 8), dp(context, 18), dp(context, 4))
+        }
+        fun addSetting(label: String, value: Int, min: Int, max: Int, onChanged: (Int) -> Unit) {
+            val title = TextView(context).apply { text = "$label：$value"; textSize = 12.5f }
+            panel.addView(title)
+            panel.addView(SeekBar(context).apply {
+                this.max = max - min
+                progress = value - min
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        val selected = progress + min
+                        title.text = "$label：$selected"
+                        onChanged(selected)
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                    override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+                })
+            })
         }
         fun toggle(label: String, checked: Boolean, onChanged: (Boolean) -> Unit) {
             panel.addView(android.widget.Switch(context).apply {
@@ -132,12 +157,60 @@ private object TNTTouchVisualSettingsDialog {
         toggle("点击脉冲", pulse) { pulse = it }
         toggle("页面进入动效", motion) { motion = it }
         toggle("控件受击效果（裂纹 + 血条）", hit) { hit = it }
-        toggle("深度受击（同时标记触点下的嵌套控件）", deep) { deep = it }
+        toggle("深度受击模式（隐藏触点下控件，可一键复活）", deep) { deep = it }
         toggle("长按持续受击（按住后连续生成裂纹）", continuous) { continuous = it }
         panel.addView(android.widget.Button(context).apply {
-            text = "选择拖尾自定义图片"
+            text = "一键复活已隐藏控件"
             isAllCaps = false
-            setOnClickListener { TNTTouchVisualEnhancements.chooseImage(context) }
+            setOnClickListener { TNTTouchVisualEnhancements.reviveAllControls(context) }
+        })
+        panel.addView(TextView(context).apply { text = "拖尾样式"; textSize = 14f; setPadding(0, dp(context, 10), 0, dp(context, 4)) })
+        val modeNames = listOf("line" to "流线", "dot" to "粒子点", "rainbow" to "彩虹流光", "image" to "猫爪图片")
+        val modeLabel = TextView(context).apply {
+            text = "当前样式：" + (modeNames.firstOrNull { it.first == trailMode }?.second ?: "流线")
+            textSize = 12.5f
+        }
+        panel.addView(modeLabel)
+        panel.addView(android.widget.Button(context).apply {
+            text = "切换拖尾样式"
+            isAllCaps = false
+            setOnClickListener {
+                AlertDialog.Builder(context).setTitle("拖尾样式")
+                    .setSingleChoiceItems(modeNames.map { it.second }.toTypedArray(), modeNames.indexOfFirst { it.first == trailMode }.coerceAtLeast(0)) { dialog, which ->
+                        trailMode = modeNames[which].first
+                        modeLabel.text = "当前样式：" + modeNames[which].second
+                        dialog.dismiss()
+                    }.setNegativeButton("关闭", null).showTNTStarfield(context)
+            }
+        })
+        addSetting("线条宽度", trailWidth, 1, 18) { trailWidth = it }
+        addSetting("拖尾轨迹点数", trailLength, 8, 128) { trailLength = it }
+        addSetting("拖尾淡出时长（ms）", trailFade, 120, 1800) { trailFade = it }
+        panel.addView(android.widget.Button(context).apply {
+            text = "选择拖尾颜色"
+            isAllCaps = false
+            setOnClickListener {
+                val colors = listOf(
+                    "冰蓝" to 0xFF67D9FF.toInt(), "玫瑰粉" to 0xFFFF77B7.toInt(),
+                    "紫罗兰" to 0xFF9B82FF.toInt(), "薄荷绿" to 0xFF56E0B3.toInt(),
+                    "暖橙" to 0xFFFFA45C.toInt(), "纯白" to 0xFFFFFFFF.toInt()
+                )
+                AlertDialog.Builder(context).setTitle("拖尾颜色")
+                    .setItems(colors.map { it.first }.toTypedArray()) { _, which -> trailColor = colors[which].second }
+                    .showTNTStarfield(context)
+            }
+        })
+        addSetting("图片拖尾大小", imageSize, 8, 80) { imageSize = it }
+        addSetting("图片拖尾透明度（%）", imageAlpha, 10, 100) { imageAlpha = it }
+        toggle("图片随手指方向旋转", imageRotate) { imageRotate = it }
+        panel.addView(android.widget.Button(context).apply {
+            text = "选择猫爪 / 自定义拖尾图片"
+            isAllCaps = false
+            setOnClickListener {
+                trailMode = "image"
+                modeLabel.text = "当前样式：猫爪图片"
+                TNTTouchVisualEnhancements.chooseImage(context)
+            }
         })
         panel.addView(android.widget.Button(context).apply {
             text = "选择脉冲触发音乐"
@@ -211,13 +284,21 @@ private object TNTTouchVisualSettingsDialog {
         })
         AlertDialog.Builder(context).setTitle("TNT · 触摸视觉特效")
             .setMessage("特效仅绘制在 QQ 页面上方，不会拦截按钮点击或修改控件。")
-            .setView(panel)
+            .setView(ScrollView(context).apply { isFillViewport = true; addView(panel) })
             .setPositiveButton("保存") { _, _ ->
                 cfg.edit().putBoolean(TRAIL, trail).putBoolean(PULSE, pulse)
                     .putBoolean(MOTION, motion).putBoolean(HIT, hit)
                     .putBoolean(DEEP, deep).putBoolean(CONTINUOUS, continuous)
                     .putString(STYLE, style).putInt(DURATION, duration)
-                    .putInt(POWER, power).putInt(RANGE, range).apply()
+                    .putInt(POWER, power).putInt(RANGE, range)
+                    .putString("tnt.touch.visual.trail.mode", trailMode)
+                    .putInt("tnt.touch.visual.trail.width", trailWidth)
+                    .putInt("tnt.touch.visual.trail.length", trailLength)
+                    .putInt("tnt.touch.visual.trail.fade", trailFade)
+                    .putInt("tnt.touch.visual.trail.color", trailColor)
+                    .putInt("tnt.touch.visual.trail.image.size", imageSize)
+                    .putInt("tnt.touch.visual.trail.image.alpha", imageAlpha)
+                    .putBoolean("tnt.touch.visual.trail.image.rotate", imageRotate).apply()
                 TNTTouchOverlay.refreshAll()
                 Toast.makeText(context, "设置已保存", Toast.LENGTH_SHORT).show()
             }.setNegativeButton("取消", null).show()
@@ -291,22 +372,65 @@ private object TNTTouchOverlay {
             super.onDraw(canvas)
             val now = SystemClock.uptimeMillis()
             val density = resources.displayMetrics.density
+            val cfg = ConfigManager.getDefaultConfig()
+            val mode = cfg.getStringOrDefault("tnt.touch.visual.trail.mode", "line")
+            val fadeMs = cfg.getIntOrDefault("tnt.touch.visual.trail.fade", 680).coerceIn(120, 1800)
+            val maxPoints = cfg.getIntOrDefault("tnt.touch.visual.trail.length", 48).coerceIn(8, 128)
+            val widthPx = cfg.getIntOrDefault("tnt.touch.visual.trail.width", 4).coerceIn(1, 18) * density * power()
+            val color = cfg.getIntOrDefault("tnt.touch.visual.trail.color", 0xFF67D9FF.toInt())
             val snapshot = synchronized(dots) {
-                dots.removeAll { now - it.at > if (it.ring) 520L else 360L }
+                dots.removeAll { now - it.at > if (it.ring) 520L else fadeMs }
+                val trailCount = dots.count { !it.ring }
+                if (trailCount > maxPoints) {
+                    var remove = trailCount - maxPoints
+                    val iterator = dots.iterator()
+                    while (iterator.hasNext() && remove > 0) {
+                        if (!iterator.next().ring) { iterator.remove(); remove-- }
+                    }
+                }
                 dots.toList()
             }
             val trail = snapshot.filterNot { it.ring }
-            if (trail.size > 1) {
-                val path = Path()
-                trail.forEachIndexed { index, dot ->
-                    if (index == 0) path.moveTo(dot.x, dot.y) else path.lineTo(dot.x, dot.y)
+            if (trail.isNotEmpty() && mode != "image") {
+                when (mode) {
+                    "dot" -> trail.forEach { dot ->
+                        val fade = (1f - (now - dot.at).toFloat() / fadeMs).coerceIn(0f, 1f)
+                        paint.style = Paint.Style.FILL
+                        paint.color = color
+                        paint.alpha = (255 * fade).toInt()
+                        canvas.drawCircle(dot.x, dot.y, widthPx * .72f, paint)
+                    }
+                    "rainbow" -> {
+                        paint.style = Paint.Style.STROKE
+                        paint.strokeCap = Paint.Cap.ROUND
+                        paint.strokeJoin = Paint.Join.ROUND
+                        paint.strokeWidth = widthPx
+                        for (i in 1 until trail.size) {
+                            val a = trail[i - 1]
+                            val b = trail[i]
+                            val hue = (i * 360f / trail.size + now / 35f) % 360f
+                            paint.color = android.graphics.Color.HSVToColor(
+                                (210 * (1f - (now - b.at).toFloat() / fadeMs).coerceIn(0f, 1f)).toInt(),
+                                floatArrayOf(hue, .82f, 1f)
+                            )
+                            canvas.drawLine(a.x, a.y, b.x, b.y, paint)
+                        }
+                    }
+                    else -> {
+                        paint.style = Paint.Style.STROKE
+                        paint.strokeCap = Paint.Cap.ROUND
+                        paint.strokeJoin = Paint.Join.ROUND
+                        paint.strokeWidth = widthPx
+                        for (i in 1 until trail.size) {
+                            val a = trail[i - 1]
+                            val b = trail[i]
+                            val fade = (1f - (now - b.at).toFloat() / fadeMs).coerceIn(0f, 1f)
+                            paint.color = color
+                            paint.alpha = (220 * fade).toInt()
+                            canvas.drawLine(a.x, a.y, b.x, b.y, paint)
+                        }
+                    }
                 }
-                paint.style = Paint.Style.STROKE
-                paint.strokeCap = Paint.Cap.ROUND
-                paint.strokeJoin = Paint.Join.ROUND
-                paint.strokeWidth = 4f * density * power()
-                paint.color = 0xAA67D9FF.toInt()
-                canvas.drawPath(path, paint)
             }
             snapshot.filter { it.ring }.forEach { dot ->
                 val progress = ((now - dot.at) / 520f).coerceIn(0f, 1f)
