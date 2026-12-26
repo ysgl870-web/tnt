@@ -95,6 +95,8 @@ private object TNTTouchVisualSettingsDialog {
     private const val POWER = "tnt.touch.visual.power"
     private const val RANGE = "tnt.touch.visual.range"
     private const val HIT = "tnt.touch.visual.hit"
+    private const val DEEP = "tnt.touch.visual.deep"
+    private const val CONTINUOUS = "tnt.touch.visual.continuous"
     private val styles = listOf(
         "helix" to "螺旋翻", "flip" to "上下翻", "fade" to "淡入", "zoom" to "缩放",
         "drop" to "下落", "slide" to "推拉", "rotate" to "旋转", "stretch" to "拉伸",
@@ -107,6 +109,8 @@ private object TNTTouchVisualSettingsDialog {
         var pulse = cfg.getBooleanOrDefault(PULSE, true)
         var motion = cfg.getBooleanOrDefault(MOTION, false)
         var hit = cfg.getBooleanOrDefault(HIT, true)
+        var deep = cfg.getBooleanOrDefault(DEEP, false)
+        var continuous = cfg.getBooleanOrDefault(CONTINUOUS, false)
         var style = cfg.getStringOrDefault(STYLE, "helix")
         var duration = cfg.getIntOrDefault(DURATION, 320).coerceIn(100, 1200)
         var power = cfg.getIntOrDefault(POWER, 60).coerceIn(10, 100)
@@ -128,6 +132,8 @@ private object TNTTouchVisualSettingsDialog {
         toggle("点击脉冲", pulse) { pulse = it }
         toggle("页面进入动效", motion) { motion = it }
         toggle("控件受击效果（裂纹 + 血条）", hit) { hit = it }
+        toggle("深度受击（同时标记触点下的嵌套控件）", deep) { deep = it }
+        toggle("长按持续受击（按住后连续生成裂纹）", continuous) { continuous = it }
         panel.addView(android.widget.Button(context).apply {
             text = "选择拖尾自定义图片"
             isAllCaps = false
@@ -208,7 +214,9 @@ private object TNTTouchVisualSettingsDialog {
             .setView(panel)
             .setPositiveButton("保存") { _, _ ->
                 cfg.edit().putBoolean(TRAIL, trail).putBoolean(PULSE, pulse)
-                    .putBoolean(MOTION, motion).putBoolean(HIT, hit).putString(STYLE, style).putInt(DURATION, duration)
+                    .putBoolean(MOTION, motion).putBoolean(HIT, hit)
+                    .putBoolean(DEEP, deep).putBoolean(CONTINUOUS, continuous)
+                    .putString(STYLE, style).putInt(DURATION, duration)
                     .putInt(POWER, power).putInt(RANGE, range).apply()
                 TNTTouchOverlay.refreshAll()
                 Toast.makeText(context, "设置已保存", Toast.LENGTH_SHORT).show()
