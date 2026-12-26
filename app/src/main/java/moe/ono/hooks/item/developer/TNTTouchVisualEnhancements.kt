@@ -34,6 +34,7 @@ internal object TNTTouchVisualEnhancements {
     private const val REQUEST_AUDIO = 0x7A32
     private val overlays = WeakHashMap<Activity, WeakReference<EffectOverlay>>()
     @Volatile private var player: MediaPlayer? = null
+    @Volatile private var backgroundPlayer: MediaPlayer? = null
     @Volatile private var lastMusicAt = 0L
 
     fun chooseImage(context: Context) = choose(context, REQUEST_IMAGE, "image/*")
@@ -79,7 +80,9 @@ internal object TNTTouchVisualEnhancements {
         ConfigManager.getDefaultConfig().edit().remove(IMAGE_KEY).remove(MUSIC_KEY).apply()
         synchronized(overlays) { overlays.values.forEach { it.get()?.clearBitmap(); it.get()?.invalidate() } }
         runCatching { player?.release() }
+        runCatching { backgroundPlayer?.release() }
         player = null
+        backgroundPlayer = null
         Toast.makeText(context, "自定义图片和音乐已清除", Toast.LENGTH_SHORT).show()
     }
 
@@ -112,9 +115,46 @@ internal object TNTTouchVisualEnhancements {
         val activity = activityOf(context) ?: return
         playMusic(activity)
     }
+    /** Start the selected local audio as chat-page background music. */
+    fun startBackgroundMusic(context: Context) {
+        val activity = activityOf(context) ?: return
+        val uri = runCatching {
+            ConfigManager.getDefaultConfig().getStringOrDefault(MUSIC_KEY, "")
+        }.getOrDefault("")
+        if (uri.isBlank()) return
+        if (runCatching { backgroundPlayer?.isPlaying == true }.getOrDefault(false)) return
+        runCatching {
+            backgroundPlayer?.release()
+            backgroundPlayer = MediaPlayer().apply {
+                isLooping = true
+                setDataSource(activity.applicationContext, Uri.parse(uri))
+                setOnPreparedListener { media ->
+                    if (backgroundPlayer === media) runCatching { media.start() }
+                }
+                setOnErrorListener { media, _, _ ->
+                    runCatching { media.release() }
+                    if (backgroundPlayer === media) backgroundPlayer = null
+                    true
+                }
+                prepareAsync()
+            }
+        }.onFailure {
+            runCatching { backgroundPlayer?.release() }
+            backgroundPlayer = null
+            Logger.w("TNT chat background music failed: " + it.javaClass.simpleName)
+        }
+    }
+
+    fun stopBackgroundMusic() {
+        runCatching { backgroundPlayer?.stop() }
+        runCatching { backgroundPlayer?.release() }
+        backgroundPlayer = null
+    }
+
     private fun playMusic(activity: Activity) {
         val now = SystemClock.uptimeMillis()
         if (now - lastMusicAt < 850L) return
+        if (runCatching { backgroundPlayer?.isPlaying == true }.getOrDefault(false)) return
         lastMusicAt = now
         val uri = runCatching { ConfigManager.getDefaultConfig().getStringOrDefault(MUSIC_KEY, "") }.getOrDefault("")
         if (uri.isBlank()) return
