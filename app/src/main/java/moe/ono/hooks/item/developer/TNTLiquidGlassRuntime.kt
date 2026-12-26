@@ -34,6 +34,7 @@ object TNTLiquidGlassRuntime {
     private val applied = WeakHashMap<View, Applied>()
     private val activities = WeakHashMap<Activity, WeakReference<Activity>>()
     private val pageKinds = WeakHashMap<Activity, Boolean>()
+    private val lastPageProbeAt = WeakHashMap<Activity, Long>()
     private val pageWatchers = WeakHashMap<View, ViewTreeObserver.OnGlobalLayoutListener>()
     @Volatile private var installed = false
 
@@ -60,6 +61,7 @@ object TNTLiquidGlassRuntime {
                         restore(activity)
                         synchronized(activities) { activities.remove(activity) }
                         synchronized(pageKinds) { pageKinds.remove(activity) }
+                        synchronized(lastPageProbeAt) { lastPageProbeAt.remove(activity) }
                         val decor = activity.window.decorView
                         val watcher = synchronized(pageWatchers) { pageWatchers.remove(decor) }
                         if (watcher != null) runCatching {
@@ -90,9 +92,24 @@ object TNTLiquidGlassRuntime {
                 val root = runCatching { activity.findViewById<ViewGroup>(android.R.id.content) }.getOrNull()
                     ?: return@OnGlobalLayoutListener
                 val className = activity.javaClass.name.lowercase()
-                val chatNow = className.contains("aio") || className.contains("chat") ||
-                    className.contains("conversation") || containsBottomEditor(root)
+                val explicitChat = className.contains("aio") || className.contains("chat") ||
+                    className.contains("conversation")
                 val previous = synchronized(pageKinds) { pageKinds[activity] }
+                // QQ can trigger dozens of global-layout callbacks per second. Only walk
+                // the view tree for an editor probe twice per second on ambiguous pages.
+                val shouldProbe = explicitChat || synchronized(lastPageProbeAt) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    val last = lastPageProbeAt[activity] ?: 0L
+                    if (now - last >= 500L) {
+                        lastPageProbeAt[activity] = now
+                        true
+                    } else false
+                }
+                val chatNow = when {
+                    explicitChat -> true
+                    shouldProbe -> containsBottomEditor(root)
+                    else -> previous ?: false
+                }
                 if (previous != null && previous != chatNow) {
                     synchronized(pageKinds) { pageKinds[activity] = chatNow }
                     restore(activity)
@@ -127,7 +144,18 @@ object TNTLiquidGlassRuntime {
 
         val opacity = cfg.getIntOrDefault(TNTLiquidGlassCenterActivity.KEY_OPACITY, 72).coerceIn(25, 95)
         val radius = cfg.getIntOrDefault(TNTLiquidGlassCenterActivity.KEY_RADIUS, 22).coerceIn(10, 34)
-        val animate = cfg.getBooleanOrFalse(TNTLiquidGlassCenterActivity.KEY_ANIMATION)
+        val globalAnimation = cfg.getBooleanOrFalse(TNTLiquidGlassCenterActivity.KEY_ANIMATION)
+        val pageAnimation = cfg.getIntOrDefault(
+            if (chatPage) TNTLiquidGlassCenterActivity.KEY_CHAT_ANIMATION
+            else TNTLiquidGlassCenterActivity.KEY_MAIN_ANIMATION,
+            -1
+        )
+        // -1 follows global, 0 forces on, 1 forces off (same order as the settings spinner).
+        val animate = when (pageAnimation) {
+            0 -> true
+            1 -> false
+            else -> globalAnimation
+        }
         val nodes = ArrayList<View>(32)
         collect(root, nodes, 0)
         val rootLocation = IntArray(2)
