@@ -279,15 +279,10 @@ class MainActivity : AppCompatTransferActivity() {
                 MaterialAlertDialogBuilder(this)
                     .setTitle("TNT · 作者与交流群")
                     .setMessage(
-                        "TNT · QQNT Android 模块
-" +
-                        "作者标识：光流依在
-
-" +
-                        "QQ 主页与交流群入口如下。
-" +
-                        "基于 ONO 开源项目（GPL-3.0）
-" +
+                        "TNT · QQNT Android 模块\\n" +
+                        "作者标识：光流依在\\n\\n" +
+                        "QQ 主页与交流群入口如下。\\n" +
+                        "基于 ONO 开源项目（GPL-3.0）\\n" +
                         "源码：https://github.com/ysgl870-web/tnt"
                     )
                     .setNegativeButton("关闭", null)
