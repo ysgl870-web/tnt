@@ -110,7 +110,6 @@ internal object TNTTouchVisualEnhancements {
     /** Reuse the user-selected local audio for other explicitly triggered visual effects. */
     fun playConfiguredMusic(context: Context) {
         val activity = activityOf(context) ?: return
-        if (!enabled("tnt.touch.visual.pulse", true)) return
         playMusic(activity)
     }
     private fun playMusic(activity: Activity) {
