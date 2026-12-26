@@ -303,7 +303,7 @@ internal object TNTTouchVisualEnhancements {
                     impacts.add(Impact(rect, x, y, time))
                     while (impacts.size > 12) impacts.removeAt(0)
                 }
-                if (enabled("tnt.touch.visual.deep", false)) hideTarget(target)
+                if (enabled("tnt.touch.visual.deep", false)) TNTTouchVisualEnhancements.hideTarget(target)
             }
         }
 
