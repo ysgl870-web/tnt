@@ -343,8 +343,26 @@ private object TNTTouchOverlay {
     }
 
     @Synchronized fun refreshAll() { views.values.forEach { it.get()?.postInvalidateOnAnimation() } }
-    private fun power() = runCatching { ConfigManager.getDefaultConfig().getIntOrDefault("tnt.touch.visual.power", 60).coerceIn(10, 100) / 60f }.getOrDefault(1f)
-    private fun range() = runCatching { ConfigManager.getDefaultConfig().getIntOrDefault("tnt.touch.visual.range", 100).coerceIn(50, 300) / 100f }.getOrDefault(1f)
+    private fun power(): Float = runCatching {
+        when (ConfigManager.getDefaultConfig().getStringOrDefault("tnt.touch.visual.power.mode", "1")) {
+            "0.1" -> 0.1f
+            "0.5" -> 0.5f
+            "2" -> 2f
+            "5" -> 5f
+            "kill" -> 6f
+            else -> 1f
+        }
+    }.getOrDefault(1f)
+    private fun range(): Float = runCatching {
+        when (ConfigManager.getDefaultConfig().getStringOrDefault("tnt.touch.visual.range.mode", "1")) {
+            "0.5" -> 0.5f
+            "2" -> 2f
+            "3" -> 3f
+            "5" -> 5f
+            "10" -> 10f
+            else -> 1f
+        }
+    }.getOrDefault(1f)
 
     private fun enabled(key: String, fallback: Boolean) =
         runCatching { ConfigManager.getDefaultConfig().getBooleanOrDefault(key, fallback) }.getOrDefault(fallback)
