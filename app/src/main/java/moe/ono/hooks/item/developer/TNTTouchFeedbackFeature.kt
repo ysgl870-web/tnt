@@ -92,7 +92,7 @@ private object TNTTouchFeedbackRuntime {
     }.getOrDefault(false)
 }
 
-private object TNTTouchFeedbackSettings {
+internal object TNTTouchFeedbackSettings {
     private const val POWER = "tnt.qfun.touch.power"
     private const val RANGE = "tnt.qfun.touch.range"
     private const val DEEP = "tnt.qfun.touch.deep"
