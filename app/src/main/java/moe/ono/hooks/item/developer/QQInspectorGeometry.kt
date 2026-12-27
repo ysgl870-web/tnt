@@ -38,6 +38,7 @@ internal object QQInspectorGeometry {
         val measuredWidth: Int,
         val measuredHeight: Int,
         val layoutParams: ViewGroup.LayoutParams?,
+        val foreground: Drawable?,
         val background: Drawable?,
         val backgroundTint: ColorStateList?,
         val imageTint: ColorStateList?,
@@ -84,6 +85,8 @@ internal object QQInspectorGeometry {
     private val raisedViewOwners = WeakHashMap<View, List<View>>()
     private val visualPriorities = WeakHashMap<View, Float>()
     private val appliedPersistentImages = WeakHashMap<ImageView, Drawable>()
+    private val editedText = WeakHashMap<View, String>()
+    private val templateCovers = WeakHashMap<View, String>()
     // A bounded strong map keeps rules alive while RecyclerView rows are detached/recycled.
     private val followRules = LinkedHashMap<View, FollowRule>()
 
@@ -107,11 +110,12 @@ internal object QQInspectorGeometry {
             measuredWidth = view.width,
             measuredHeight = view.height,
             layoutParams = params,
+            foreground = view.foreground,
             background = view.background,
             backgroundTint = view.backgroundTintList,
             imageTint = (view as? ImageView)?.imageTintList,
             imageDrawable = (view as? ImageView)?.drawable,
-            text = textView?.text?.let(::SpannedString),
+            text = QQInspectorControls.text(view)?.let(::SpannedString),
             textColors = textView?.textColors,
             textSizePx = textView?.textSize ?: 0f,
             elevation = view.elevation,
@@ -152,10 +156,10 @@ internal object QQInspectorGeometry {
         if (height != original.layoutHeight && height > 0) result.put("height", height)
         if (abs(view.alpha - original.alpha) > 0.001f) result.put("alpha", view.alpha.toDouble())
 
+        if (QQInspectorControls.isProtected(view)) return null
+        editedText[view]?.let { result.put("text", it) }
+        templateCovers[view]?.let { result.put("coverBase64", it) }
         if (view is TextView) {
-            if (view.text?.toString() != original.text?.toString()) {
-                result.put("text", view.text?.toString().orEmpty().take(120))
-            }
             if (view.textColors.defaultColor != original.textColors?.defaultColor) {
                 result.put("textColor", view.textColors.defaultColor)
             }
@@ -177,7 +181,8 @@ internal object QQInspectorGeometry {
         ) {
             result.put("imageTint", view.imageTintList!!.defaultColor)
         }
-        if (view is ImageView && view.drawable !== original.imageDrawable) {
+        if (view is ImageView && appliedPersistentImages[view] != null &&
+            view.drawable === appliedPersistentImages[view] && view.drawable !== original.imageDrawable) {
             val bitmap = (view.drawable as? BitmapDrawable)?.bitmap
             if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
                 runCatching {
@@ -189,7 +194,8 @@ internal object QQInspectorGeometry {
                         true
                     ) else bitmap
                     val bytes = java.io.ByteArrayOutputStream()
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 58, bytes)
+                    @Suppress("DEPRECATION")
+                    scaled.compress(Bitmap.CompressFormat.WEBP, 75, bytes)
                     if (scaled !== bitmap) scaled.recycle()
                     val encoded = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
                     if (encoded.length <= 48_000) result.put("imageBase64", encoded)
@@ -201,7 +207,7 @@ internal object QQInspectorGeometry {
 
     @Synchronized
     fun applyPersistentState(view: View, state: JSONObject) {
-        if (view.parent == null || state.length() == 0) return
+        if (view.parent == null || state.length() == 0 || QQInspectorControls.isProtected(view)) return
         remember(view)
         val original = originals[view] ?: return
         var geometryChanged = false
@@ -248,15 +254,15 @@ internal object QQInspectorGeometry {
                 anyChanged = true
             }
         }
+        if (state.has("text")) {
+            val value = state.optString("text").take(240)
+            if (QQInspectorControls.text(view)?.toString() != value && setText(view, value)) anyChanged = true
+        }
+        if (state.has("coverBase64")) {
+            val encoded = state.optString("coverBase64")
+            if (templateCovers[view] != encoded && setTemplateCover(view, encoded)) anyChanged = true
+        }
         if (view is TextView) {
-            if (state.has("text")) {
-                val value = state.optString("text").take(120)
-                if (view.text?.toString() != value) {
-                    view.text = value
-                    geometryChanged = true
-                    anyChanged = true
-                }
-            }
             if (state.has("textColor")) {
                 val color = state.optInt("textColor")
                 if (view.currentTextColor != color) {
@@ -472,6 +478,7 @@ internal object QQInspectorGeometry {
         if (first === second || first.parent == null || second.parent == null) return false
         if (first.windowToken == null || second.windowToken == null || first.rootView !== second.rootView) return false
         if (isAncestor(first, second) || isAncestor(second, first)) return false
+        if (!QQInspectorControls.safeSubtree(first) || !QQInspectorControls.safeSubtree(second)) return false
         val firstPosition = screenPosition(first)
         val secondPosition = screenPosition(second)
         remember(first)
@@ -486,53 +493,39 @@ internal object QQInspectorGeometry {
         true
     }.getOrDefault(false)
 
-    /**
-     * Replaces the target visually and in the parent's layout calculation.
-     * The original view remains attached as GONE so its exact state can be restored.
-     */
+    /** Retain the target's layout slot so sibling reflow cannot move the destination. */
     @Synchronized
     fun replaceAtPosition(target: View, replacement: View): Boolean = runCatching {
         if (target === replacement || target.parent == null || replacement.parent == null) return false
         if (target.windowToken == null || replacement.windowToken == null || target.rootView !== replacement.rootView) return false
         if (isAncestor(target, replacement) || isAncestor(replacement, target)) return false
+        if (!target.isShown || !replacement.isShown || target.width <= 0 || target.height <= 0 ||
+            replacement.layoutParams == null || !QQInspectorControls.safeSubtree(target) ||
+            !QQInspectorControls.safeSubtree(replacement)) return false
         val targetPosition = screenPosition(target)
-        val targetWidth = target.width.coerceAtLeast(1)
-        val targetHeight = target.height.coerceAtLeast(1)
         remember(target)
         remember(replacement)
-        moveToScreen(replacement, targetPosition[0], targetPosition[1])
-        resizeTo(replacement, targetWidth, targetHeight)
-        target.visibility = View.GONE
-        target.requestLayout()
-        target.invalidate()
-        replacement.invalidate()
-
-        val root = target.rootView
-        val observer = root.viewTreeObserver
-        if (observer.isAlive) {
-            val listener = object : ViewTreeObserver.OnGlobalLayoutListener {
-                override fun onGlobalLayout() {
+        val previous = capture(replacement)
+        try {
+            resizeTo(replacement, target.width, target.height)
+            moveToScreen(replacement, targetPosition[0], targetPosition[1])
+            target.visibility = View.INVISIBLE
+            // Re-align once after measurement. Ignore a pending callback after Restore or detach.
+            androidx.core.view.OneShotPreDrawListener.add(replacement) {
+                if (target.visibility == View.INVISIBLE && target.isAttachedToWindow &&
+                    target.rootView === replacement.rootView && target in originals && replacement in originals) {
                     runCatching {
-                        val currentObserver = root.viewTreeObserver
-                        if (currentObserver.isAlive) currentObserver.removeOnGlobalLayoutListener(this)
-                        if (replacement.parent != null) {
-                            moveToScreen(replacement, targetPosition[0], targetPosition[1])
-                            applyVisualPriority(replacement)
-                            applySameClassFollow(replacement)
-                        }
+                        val position = screenPosition(target)
+                        moveToScreen(replacement, position[0], position[1])
+                        applySameClassFollow(replacement)
                     }
                 }
             }
-            observer.addOnGlobalLayoutListener(listener)
-            root.requestLayout()
-        } else {
-            root.post {
-                if (replacement.parent != null) {
-                    moveToScreen(replacement, targetPosition[0], targetPosition[1])
-                    applyVisualPriority(replacement)
-                    applySameClassFollow(replacement)
-                }
-            }
+        } catch (_: Throwable) {
+            target.visibility = View.VISIBLE
+            releaseVisualPriority(replacement)
+            restoreSnapshot(replacement, previous)
+            return false
         }
         true
     }.getOrDefault(false)
@@ -562,7 +555,8 @@ internal object QQInspectorGeometry {
     private fun invokeCompat(view: View, name: String, args: Array<Any?>, types: Array<Class<*>>): Boolean {
         var type: Class<*>? = view.javaClass
         while (type != null && type != Any::class.java) {
-            val method = runCatching { type.getDeclaredMethod(name, *types).apply { isAccessible = true } }.getOrNull()
+            val owner = type
+            val method = runCatching { owner.getDeclaredMethod(name, *types).apply { isAccessible = true } }.getOrNull()
             if (method != null) {
                 val ok = runCatching { method.invoke(view, *args); true }.getOrDefault(false)
                 if (ok) return true
@@ -574,22 +568,38 @@ internal object QQInspectorGeometry {
 
     @Synchronized
     fun setText(view: View, value: CharSequence): Boolean = runCatching {
+        if (!QQInspectorControls.canEditText(view) || value.length > 240) return false
         remember(view)
-        val target = view as? TextView
-        if (target != null) {
-            target.text = value
-            target.requestLayout()
-            target.invalidate()
-            return@runCatching true
+        val before = QQInspectorControls.text(view) ?: return false
+        if (before.toString() == value.toString() && view !in templateCovers) return false
+        if (!QQInspectorControls.writeText(view, value)) {
+            QQInspectorControls.writeText(view, before)
+            return false
         }
-        val applied = invokeCompat(view, "setText", arrayOf<Any?>(value), arrayOf<Class<*>>(CharSequence::class.java)) ||
-            invokeCompat(view, "setText", arrayOf<Any?>(value.toString()), arrayOf<Class<*>>(String::class.java))
-        if (applied) {
-            view.requestLayout()
-            view.invalidate()
-        }
-        applied
+        clearTemplateCover(view)
+        // Persist only explicit edits, never text rebound by QQ while a row is recycled.
+        if (originals[view]?.text?.toString() == value.toString()) editedText.remove(view)
+        else editedText[view] = value.toString()
+        true
     }.getOrDefault(false)
+
+    /** Cross-type replacement is a visual layer, not a reparented host View or click target. */
+    @Synchronized
+    fun setTemplateCover(view: View, encoded: String): Boolean = runCatching {
+        if (view.parent == null || !QQInspectorControls.safeSubtree(view)) return false
+        val bitmap = QQInspectorCollectedControls.decodePreview(encoded) ?: return false
+        remember(view)
+        val image = BitmapDrawable(view.resources, bitmap).apply { gravity = android.view.Gravity.FILL }
+        // Cover the old content even when the sample is transparent (icons, text, etc.).
+        view.foreground = android.graphics.drawable.LayerDrawable(arrayOf(ColorDrawable(TNTColors.paper), image))
+        templateCovers[view] = encoded
+        view.invalidate()
+        true
+    }.getOrDefault(false)
+
+    private fun clearTemplateCover(view: View) {
+        if (templateCovers.remove(view) != null) view.foreground = originals[view]?.foreground
+    }
 
     @Synchronized
     fun setTextColor(view: View, color: Int): Boolean = runCatching {
@@ -657,9 +667,11 @@ internal object QQInspectorGeometry {
     @Synchronized
     fun setImageBitmap(view: View, bitmap: Bitmap): Boolean = runCatching {
         val target = view as? ImageView ?: return false
-        if (target.parent == null) return false
+        if (target.parent == null || QQInspectorControls.isProtected(target)) return false
         remember(target)
+        clearTemplateCover(target)
         target.setImageBitmap(bitmap)
+        target.drawable?.let { appliedPersistentImages[target] = it } ?: return false
         target.requestLayout()
         target.invalidate()
         true
@@ -839,7 +851,7 @@ internal object QQInspectorGeometry {
             val scaleYChanged = abs(profile.scaleY - base.scaleY) > 0.001f
             val alphaChanged = abs(profile.alpha - base.alpha) > 0.001f
             val sourceIsText = source is TextView
-            val sourceTextChanged = sourceIsText && profile.text?.toString() != base.text?.toString()
+            val sourceText = editedText[source]
             val sourceTextColorChanged = sourceIsText && !sameColorState(profile.textColors, base.textColors)
             val sourceTextSizeChanged = sourceIsText && abs(profile.textSizePx - base.textSizePx) > 0.5f
             val sourceBackgroundTintChanged = !sameColorState(profile.backgroundTint, base.backgroundTint)
@@ -850,7 +862,7 @@ internal object QQInspectorGeometry {
 
             val peers = collectMatching(root, rule.signature)
             peers.forEach { peer ->
-                if (peer === source || peer.rootView !== root) return@forEach
+                if (peer === source || peer.rootView !== root || QQInspectorControls.isProtected(peer)) return@forEach
                 if (peer.layoutParams != null && source.layoutParams != null &&
                     peer.layoutParams!!::class.java != source.layoutParams!!::class.java
                 ) return@forEach
@@ -920,12 +932,9 @@ internal object QQInspectorGeometry {
                     peer.imageTintList = profile.imageTint
                     touched = true
                 }
+                if (sourceText != null && QQInspectorControls.text(peer)?.toString() != sourceText &&
+                    setText(peer, sourceText)) touched = true
                 if (sourceIsText && peer is TextView) {
-                    if (sourceTextChanged && peer.text?.toString() != profile.text?.toString()) {
-                        peer.text = profile.text
-                        touched = true
-                        needsLayout = true
-                    }
                     if (sourceTextColorChanged && !sameColorState(peer.textColors, profile.textColors)) {
                         profile.textColors?.let(peer::setTextColor)
                         touched = true
@@ -965,8 +974,12 @@ internal object QQInspectorGeometry {
             view.setImageDrawable(saved.imageDrawable)
             appliedPersistentImages.remove(view)
         }
-        if (view is TextView) {
-            if (saved.text != null) view.text = saved.text
+        if (templateCovers.remove(view) != null) view.foreground = saved.foreground
+        val edit = editedText.remove(view)
+        if (edit != null && saved.text != null && QQInspectorControls.text(view)?.toString() == edit) {
+            QQInspectorControls.writeText(view, saved.text)
+        }
+        if (view is TextView && !QQInspectorControls.isProtected(view)) {
             if (saved.textColors != null) view.setTextColor(saved.textColors)
             if (saved.textSizePx > 0f) view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, saved.textSizePx)
         }

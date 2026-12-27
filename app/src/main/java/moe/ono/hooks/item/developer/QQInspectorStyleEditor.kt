@@ -5,7 +5,6 @@ import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
-import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -49,8 +48,28 @@ internal object QQInspectorStyleEditor {
         ColorChoice("透明", 0x00000000)
     )
 
-    fun show(activity: Activity, target: View, onApplied: (Int) -> Unit) {
-        if (activity.isFinishing || activity.isDestroyed || target.parent == null) return
+    fun show(activity: Activity, target: View, onApplied: (View, Int) -> Unit) {
+        if (activity.isFinishing || activity.isDestroyed || target.parent == null ||
+            QQInspectorControls.isProtected(target)) return
+        if (target is ViewGroup) {
+            val labels = QQInspectorControls.descendants(target, QQInspectorControls::canEditText)
+            if (labels.isNotEmpty()) {
+                val choices = listOf("当前容器 · 背景与透明度") + labels.mapIndexed { index, child ->
+                    val id = runCatching { child.resources.getResourceEntryName(child.id) }.getOrDefault("无资源 ID")
+                    "文字 ${index + 1} · ${child.javaClass.simpleName} · $id · ${child.width}×${child.height}"
+                }
+                AlertDialog.Builder(activity).setTitle("选择要修改的控件")
+                    .setItems(choices.toTypedArray()) { _, which ->
+                        edit(activity, if (which == 0) target else labels[which - 1], onApplied)
+                    }.setNegativeButton("取消", null).show().applyTNTDialogSkin(activity)
+                return
+            }
+        }
+        edit(activity, target, onApplied)
+    }
+
+    private fun edit(activity: Activity, target: View, onApplied: (View, Int) -> Unit) {
+        if (!target.isAttachedToWindow || QQInspectorControls.isProtected(target)) return
 
         val density = activity.resources.displayMetrics.density
         fun dp(value: Int) = (value * density + 0.5f).toInt()
@@ -183,14 +202,10 @@ internal object QQInspectorStyleEditor {
             return PaletteUi(wrapper, enabled) { selected }
         }
 
-        // Include EditText-style controls as well: QQ uses editable text views for search boxes,
-        // nicknames and inputs, and those previously could not have their displayed text changed.
-        // Password fields are still excluded so masked secrets are never exposed here.
-        val isText = target is TextView &&
-            target.transformationMethod !is PasswordTransformationMethod
+        val isText = target is TextView
         var textInput: EditText? = null
         var textEnabled: CheckBox? = null
-        if (isText) {
+        if (QQInspectorControls.canEditText(target)) {
             val pair = textField(
                 "修改显示文字",
                 "输入新的显示内容（最多 120 字）",
@@ -199,6 +214,11 @@ internal object QQInspectorStyleEditor {
             )
             textEnabled = pair.first
             textInput = pair.second
+            pair.second.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { pair.first.isChecked = true }
+                override fun afterTextChanged(s: android.text.Editable?) = Unit
+            })
             content.addView(pair.first)
             content.addView(pair.second)
             content.addView(label("不会自动读取或预填当前聊天文字"))
@@ -229,7 +249,7 @@ internal object QQInspectorStyleEditor {
             )
             sizeEnabled = pair.first
             sizeInput = pair.second
-            pair.second.setText(((target as TextView).textSize / density).toInt().toString())
+            pair.second.setText(((target as TextView).textSize / activity.resources.displayMetrics.scaledDensity).toInt().toString())
             content.addView(sizeEnabled)
             content.addView(sizeInput)
         } else {
@@ -264,7 +284,7 @@ internal object QQInspectorStyleEditor {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                if (target.parent == null) {
+                if (!target.isAttachedToWindow || QQInspectorControls.isProtected(target)) {
                     dialog.dismiss()
                     return@setOnClickListener
                 }
@@ -284,14 +304,20 @@ internal object QQInspectorStyleEditor {
                 val textColor = textColorUi?.takeIf { it.enabled.isChecked }?.selectedColor()
                 val backgroundColor = backgroundUi.takeIf { it.enabled.isChecked }?.selectedColor()
                 var changed = 0
-                if (newText != null && QQInspectorGeometry.setText(target, newText)) changed++
+                if (newText != null) {
+                    if (QQInspectorGeometry.setText(target, newText)) changed++
+                    else if (QQInspectorControls.text(target)?.toString() != newText) {
+                        textInput?.error = "此控件未接受文字，请选择其他文字图层"
+                        return@setOnClickListener
+                    }
+                }
                 if (textColor != null && QQInspectorGeometry.setTextColor(target, textColor)) changed++
                 if (backgroundColor != null && QQInspectorGeometry.setBackgroundColor(target, backgroundColor)) changed++
                 if (newSize != null && QQInspectorGeometry.setTextSizeSp(target, newSize)) changed++
                 if (newAlpha != null && QQInspectorGeometry.setAlpha(target, newAlpha / 100f)) changed++
                 QQInspectorGeometry.applySameClassFollow(target)
                 dialog.dismiss()
-                onApplied(changed)
+                onApplied(target, changed)
             }
         }
         dialog.show()

@@ -29,10 +29,10 @@
             app:summary="消息预览、回应入口与可选动画净化" />
 
         <Preference
-            app:key="液态玻璃"
+            app:key="页面 UI 区"
             app:icon="@drawable/ic_baseline_border_color_24"
-            app:title="液态玻璃"
-            app:summary="独立页面：切换 QQ 主界面 / 聊天界面的原生与液态玻璃风格" />
+            app:title="页面 UI 区"
+            app:summary="原生 QQ、液态玻璃、顶栏与底栏" />
 
         <Preference
             app:key="群组工具区"

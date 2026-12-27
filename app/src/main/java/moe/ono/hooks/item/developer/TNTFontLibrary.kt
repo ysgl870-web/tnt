@@ -119,7 +119,7 @@ object TNTFontLibrary {
             val item = JSONObject()
                 .put("id", id)
                 .put("fontId", fontId)
-                .put("name", row.optString("name").ifBlank { id }.take(80))
+                .put("name", displayName(row).take(80))
                 .put("imageUrl", row.optString("imageUrl"))
             val localPath = row.optString("ttfPath")
             if (localPath.isNotBlank()) {
@@ -208,7 +208,12 @@ object TNTFontLibrary {
                 if (candidate.optString("id") == id) { old = candidate; break }
             }
             val row = old ?: JSONObject().put("id", id).also { current.put(it) }
-            row.put("id", id).put("fontId", fontId).put("name", name)
+            row.put("id", id).put("fontId", fontId)
+            if (!row.optBoolean("nameCustom")) {
+                val mergedName = if (fontId <= 0) name else TNTDecorationNames.clean(incoming.opt("name"))
+                    ?: TNTDecorationNames.clean(row.opt("name")) ?: "字体 #$fontId"
+                row.put("name", mergedName)
+            }
             if (incoming.optString("imageUrl").startsWith("https://")) row.put("imageUrl", incoming.optString("imageUrl"))
             if (restoredPath.isNotBlank()) {
                 row.put("ttfPath", restoredPath).put("size", File(restoredPath).length())
@@ -227,7 +232,7 @@ object TNTFontLibrary {
         for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i) ?: continue
             if (row.optString("id") == id) {
-                if (!name.isNullOrBlank() && row.optString("name").startsWith("字体 ")) {
+                if (!name.isNullOrBlank()) {
                     row.put("name", name.take(40)).put("nameCustom", true)
                 }
                 if (!note.isNullOrBlank()) row.put("note", note.take(120))
@@ -464,7 +469,7 @@ object TNTFontLibrary {
                 setPadding(dp(context, 10), 0, dp(context, 4), 0)
             }
             val nameView = TextView(context).apply {
-                text = entry.optString("name").ifBlank { "未命名字体" }
+                text = displayName(entry)
                 textSize = 13f
                 setTextColor(TNTColors.textPrimary)
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -478,13 +483,17 @@ object TNTFontLibrary {
                 setPadding(0, dp(context, 5), 0, 0)
             })
             textBlock.addView(TextView(context).apply {
-                text = if (entry.optString("imagePath").isNotBlank()) "官方预览已获取" else "正在尝试获取官方名称与图片…"
+                text = when {
+                    entry.optInt("fontId") <= 0 -> "本地字体"
+                    entry.optString("imagePath").isNotBlank() -> "官方预览已获取"
+                    else -> "点按可获取官方名称与图片"
+                }
                 textSize = 9.5f
                 setTextColor(TNTColors.accent)
                 setPadding(0, dp(context, 3), 0, 0)
             })
             row.addView(textBlock, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            row.setOnClickListener { showDetail(context, entry) }
+            row.setOnClickListener { showDetail(context, entry, imageView, nameView) }
             root.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 .apply { bottomMargin = dp(context, 8) })
             if (entry.optInt("fontId", 0) > 0) {
@@ -501,7 +510,7 @@ object TNTFontLibrary {
             .showTNTStarfield(context)
     }
 
-    private fun showDetail(context: Context, entry: JSONObject) {
+    private fun showDetail(context: Context, entry: JSONObject, imageView: ImageView, nameView: TextView) {
         val fontId = entry.optInt("fontId", 0)
         val path = entry.optString("ttfPath")
         val actions = ArrayList<String>()
@@ -518,11 +527,11 @@ object TNTFontLibrary {
         }
         actions.add("删除这条收藏")
         AlertDialog.Builder(context)
-            .setTitle(entry.optString("name").ifBlank { "字体详情" })
+            .setTitle(displayName(entry))
             .setItems(actions.toTypedArray()) { _, which ->
                 when (actions[which]) {
                     "获取官方字体名称与预览图" -> {
-                        resolveFontDetailAsync(context, fontId, entry, null, null, force = true)
+                        resolveFontDetailAsync(context, fontId, entry, imageView, nameView, force = true)
                         Toast.makeText(context, "已开始获取字体名称与官方预览图", Toast.LENGTH_SHORT).show()
                     }
                     "查看 QQ 官方字体详情" -> openOfficialFontDetail(context, fontId)
@@ -574,27 +583,30 @@ object TNTFontLibrary {
         context: Context,
         fontId: Int,
         entry: JSONObject,
-        targetImage: ImageView?,
-        targetName: TextView?,
+        targetImage: ImageView,
+        targetName: TextView,
         force: Boolean = false
     ) {
         if (fontId <= 0) return
         val cachedPath = entry.optString("imagePath")
-        val cachedName = entry.optString("name")
-        val fetchedAt = entry.optLong("fontDetailFetchedAt", 0L)
-        if (!force && fetchedAt > 0L && cachedPath.isNotBlank() &&
-            File(cachedPath).isFile && !isRejectedFontName(cachedName) &&
-            !cachedName.startsWith("字体 ")) return
+        val hasName = entry.optBoolean("nameCustom") || TNTDecorationNames.clean(entry.opt("name")) != null
+        if (!force && hasName && cachedPath.isNotBlank() && File(cachedPath).isFile) return
         fontResolver.execute {
-            val dom = readOfficialFontDetail(context, fontId) ?: return@execute
-            val validName = dom.first?.takeIf { !isRejectedFontName(it) }
+            val dom = readOfficialFontDetail(context, fontId)
+            val validName = dom?.first
+            if (force && validName == null) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    Toast.makeText(context, "未找到与字体 ID $fontId 对应的名称，已保留原名称或 ID", Toast.LENGTH_SHORT).show()
+                }
+            }
+            if (dom == null) return@execute
             val imageUrl = dom.second
-            val imagePath = imageUrl?.let { downloadFontPreview(fontId, it) }
+            val imagePath = imageUrl?.let { runCatching { downloadFontPreview(fontId, it) }.getOrNull() }
             val rows = read()
-            var updated = false
+            var updated: JSONObject? = null
             for (i in 0 until rows.length()) {
                 val row = rows.optJSONObject(i) ?: continue
-                if (row.optInt("fontId", 0) != fontId) continue
+                if (row.optInt("fontId", 0) != fontId || row.optString("id") != entry.optString("id")) continue
                 if (!row.optBoolean("nameCustom", false) && !validName.isNullOrBlank()) {
                     row.put("name", validName).put("nameSource", "qq-kuikly")
                 }
@@ -603,20 +615,17 @@ object TNTFontLibrary {
                 if (!imagePath.isNullOrBlank()) row.put("imagePath", imagePath)
                 row.put("officialUrl", officialFontUrl(fontId))
                     .put("fontDetailFetchedAt", System.currentTimeMillis())
-                updated = true
+                updated = row
+                break
             }
-            if (updated) persist(rows)
+            val saved = updated ?: return@execute
+            persist(rows)
             val bitmap = imagePath?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }
-            targetImage?.let { image ->
-                image.post {
-                    if (image.isAttachedToWindow && bitmap != null) image.setImageBitmap(bitmap)
-                }
-            }
-            targetName?.let { nameView ->
-                nameView.post {
-                    if (nameView.isAttachedToWindow && !validName.isNullOrBlank() &&
-                        !entry.optBoolean("nameCustom", false)) nameView.text = validName
-                }
+            targetName.post {
+                entry.put("name", saved.optString("name")).put("nameCustom", saved.optBoolean("nameCustom"))
+                if (imagePath != null) entry.put("imagePath", imagePath)
+                if (targetName.isAttachedToWindow) targetName.text = displayName(entry)
+                if (targetImage.isAttachedToWindow && bitmap != null) targetImage.setImageBitmap(bitmap)
             }
         }
     }
@@ -639,34 +648,56 @@ object TNTFontLibrary {
                 web.isClickable = false
                 web.isFocusable = false
                 web.alpha = 0.01f
-                (activity.window?.decorView as? ViewGroup)?.addView(web, ViewGroup.LayoutParams(1, 1))
+                web.translationX = -10000f
+                (activity.window?.decorView as? ViewGroup)?.addView(
+                    web, ViewGroup.LayoutParams(dp(activity, 360), dp(activity, 640))
+                )
                 web.webViewClient = object : WebViewClient() {
                     private var attempts = 0
                     private fun inspect(view: WebView) {
-                        val script = "(function(){try{" +
-                            "var b=document.body?document.body.innerText:'';" +
-                            "var m=document.querySelector('meta[property=\\\"og:title\\\"]');" +
-                            "var imgs=[].slice.call(document.images||[]).map(function(i){return {src:i.currentSrc||i.src||i.getAttribute('data-src')||'',alt:i.alt||'',w:i.naturalWidth||i.width||0,h:i.naturalHeight||i.height||0}});" +
-                            "var bg=[].slice.call(document.querySelectorAll('*')).map(function(e){var v=getComputedStyle(e).backgroundImage||'';var m=v.match(/url\\([\\\"']?(.*?)[\\\"']?\\)/);return m?m[1]:''}).filter(Boolean).slice(0,100);" +
-                            "var scripts=[].slice.call(document.scripts||[]).map(function(e){return e.textContent||''}).filter(function(t){return /font|dress|item|goods|name|preview/i.test(t)}).join('\\n').slice(0,12000);" +
-                            "var targetId = '$fontId';" +
-                            "var strongIdKeys=['font_id','fontId','item_id','itemId','goods_id','goodsId','dress_id','dressId','product_id','productId'];" +
-                            "var nameKeys=['font_name','fontName','item_name','itemName','goods_name','goodsName','dress_name','dressName','theme_name','themeName','sub_name','subName','str_name','strName','product_name','productName','name'];" +
-                            "var imageKeys=['preview_url','previewUrl','image_url','imageUrl','cover_url','coverUrl','pic_url','picUrl','icon_url','iconUrl'];" +
-                            "function findProduct(node,depth,budget){if(!node||depth>14||budget.n++>7000)return null;if(Array.isArray(node)){for(var i=0;i<node.length;i++){var r=findProduct(node[i],depth+1,budget);if(r)return r;}return null;}if(typeof node!=='object')return null;var keys=Object.keys(node);var strongMatched=keys.some(function(k){return strongIdKeys.indexOf(k)>=0&&String(node[k])===targetId;});var appId=String(node.app_id||node.appId||'');var categoryMatches=!appId||appId==='5';var genericMatched=String(node.id||'')===targetId&&appId==='5';if(categoryMatches&&(strongMatched||genericMatched)){var n='',im='';for(var a=0;a<nameKeys.length;a++){var v=node[nameKeys[a]];if(typeof v==='string'&&v.trim().length>=2&&v.trim().length<=40&&!/(找回密码|忘记密码|登录|统一登录|安全验证|验证码|会员|客服|返回|取消|装扮商城|商品详情|立即购买|字体商城|我的字体|全部字体|个性装扮)/.test(v)){n=v.trim();break;}}for(var b=0;b<imageKeys.length;b++){var q=node[imageKeys[b]];if(typeof q==='string'&&/^https:\\/\\//i.test(q)){im=q;break;}}if(n||im)return {id:targetId,name:n,image:im};}for(var j=0;j<keys.length;j++){var child=node[keys[j]];if(child&&typeof child==='object'){var found=findProduct(child,depth+1,budget);if(found)return found;}}return null;}" +
-                            "var roots=[];['__INITIAL_STATE__','__INITIAL_DATA__','__APP_DATA__','__NUXT__','__NEXT_DATA__','__APOLLO_STATE__','__PRELOADED_STATE__'].forEach(function(k){try{if(window[k])roots.push(window[k]);}catch(e){}});" +
-                            "[].slice.call(document.querySelectorAll('script[type=application/json],script#__NEXT_DATA__,script[data-state]')).forEach(function(el){try{roots.push(JSON.parse(el.textContent||''));}catch(e){}});" +
-                            "var product=null;roots.forEach(function(root){if(!product)product=findProduct(root,0,{n:0});});" +
-                            "if(product)window.__tntFontProduct=product;" +
-                            "var fetchedUrls=window.__tntFontFetchedUrls||(window.__tntFontFetchedUrls={});" +
-                            "(performance.getEntriesByType('resource')||[]).map(function(e){return e.name;}).filter(function(u){try{var p=new URL(u);return p.origin===location.origin&&/(api|detail|item|goods|dress|font|vas)/i.test(p.pathname+p.search);}catch(e){return false;}}).slice(-32).forEach(function(u){if(fetchedUrls[u])return;fetchedUrls[u]=true;fetch(u,{credentials:'include'}).then(function(r){return r.text();}).then(function(t){try{var p=findProduct(JSON.parse(t),0,{n:0});if(p)window.__tntFontProduct=p;}catch(e){}}).catch(function(){});});" +
-                            "var productData=window.__tntFontProduct||{};" +
-                            "return JSON.stringify({productId:productData.id||'',productName:productData.name||'',productImage:productData.image||'',images:imgs,backgrounds:bg});" +
-                            "}catch(e){return ''}})()"
+                        if (latch.count == 0L) return
+                        val script = """
+                            (function(){try{
+                              ${TNTDecorationNames.productScript}
+                              var target = '$fontId';
+                              var reader = readDecoration('5', target);
+                              var roots = [];
+                              ['__INITIAL_STATE__','__INITIAL_DATA__','__APP_DATA__','__NUXT__','__NEXT_DATA__','__APOLLO_STATE__','__PRELOADED_STATE__'].forEach(function(k){
+                                try { if (window[k]) roots.push(window[k]); } catch(e) {}
+                              });
+                              Array.prototype.forEach.call(document.querySelectorAll('script[type="application/json"],script#__NEXT_DATA__,script[data-state]'),function(el){
+                                try { roots.push(JSON.parse(el.textContent || '')); } catch(e) {}
+                              });
+                              var key = '__tntFontProduct_' + target;
+                              var result = window[key] || (window[key] = {id:target, appId:'5', name:'', image:''});
+                              function merge(product) {
+                                if (!product) return;
+                                if (product.name) result.name = product.name;
+                                if (product.image) result.image = product.image;
+                              }
+                              merge(reader.product(roots));
+                              if (!result.name) result.name = reader.domName();
+                              var fetchedUrls = window.__tntFontFetchedUrls || (window.__tntFontFetchedUrls = {});
+                              (performance.getEntriesByType('resource') || []).map(function(e){return e.name;}).filter(function(u){
+                                try {
+                                  var p = new URL(u);
+                                  return p.origin === location.origin && /(api|detail|item|goods|dress|font|vas)/i.test(p.pathname+p.search);
+                                } catch(e) { return false; }
+                              }).slice(-32).forEach(function(u){
+                                if (fetchedUrls[u]) return;
+                                fetchedUrls[u] = true;
+                                fetch(u,{credentials:'include'}).then(function(r){return r.text();}).then(function(t){
+                                  merge(reader.product(JSON.parse(t)));
+                                }).catch(function(){});
+                              });
+                              return JSON.stringify(result);
+                            } catch(e) { return ''; }})()
+                        """.trimIndent()
                         view.evaluateJavascript(script) { raw ->
                             val detail = parseFontDom(raw, fontId)
-                            if (detail?.first != null || detail?.second != null || attempts++ >= 9) {
-                                result.set(detail)
+                            // The preview can arrive before the product name. Keep polling for both.
+                            if (detail != null) result.set(detail)
+                            if ((detail?.first != null && detail.second != null) || attempts++ >= 9) {
                                 latch.countDown()
                             } else {
                                 view.postDelayed({ inspect(view) }, 800L)
@@ -699,28 +730,17 @@ object TNTFontLibrary {
 
         // Never attach a page-wide image to a font. Trust preview URL only inside the
         // structured product object whose returned ID matches this exact font ID.
-        val returnedId = jsonText.optString("productId").toLongOrNull()
-        val matchedProduct = returnedId == expectedFontId.toLong()
-        if (!matchedProduct) return null
-
-        val productName = jsonText.optString("productName").trim()
-        val name = productName.takeIf { it.isNotBlank() && !isRejectedFontName(it) }
-        val image = jsonText.optString("productImage").trim()
+        if (jsonText.optString("id") != expectedFontId.toString() || jsonText.optString("appId") != "5") return null
+        val name = TNTDecorationNames.clean(jsonText.opt("name"))
+        val image = jsonText.optString("image").trim()
             .takeIf { it.startsWith("https://") }
         return if (name != null || image != null) name to image else null
     }
 
-    private fun isRejectedFontName(value: String): Boolean {
-        val compact = value.replace(Regex("\\s+"), "")
-        val blocked = listOf(
-            "找回密码", "忘记密码", "登录", "统一登录", "安全验证", "验证码",
-            "账号", "帐号", "立即开通", "开通会员", "我的装扮", "装扮商城",
-            "QQ轻松聊出趣", "手机统一登录", "腾讯视频", "返回", "确认", "取消", "客服", "帮助",
-            "商品详情", "详情页", "立即购买", "立即使用", "字体商城", "全部字体", "我的字体", "个性装扮"
-        )
-        return compact.length < 2 || compact.length > 32 ||
-            blocked.any { compact.contains(it, true) } ||
-            compact.startsWith("http", true)
+    private fun displayName(row: JSONObject): String {
+        val fontId = row.optInt("fontId")
+        if (fontId <= 0 || row.optBoolean("nameCustom")) return row.optString("name").ifBlank { "未命名字体" }
+        return TNTDecorationNames.clean(row.opt("name")) ?: "字体 #$fontId"
     }
 
     private fun downloadFontPreview(fontId: Int, imageUrl: String): String? {

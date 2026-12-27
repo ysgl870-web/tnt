@@ -2,6 +2,7 @@ package moe.ono.hooks.item.developer
 
 import android.app.AlertDialog
 import android.content.Context
+import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -89,6 +90,8 @@ internal fun enforceTNTDialogContrast(dialog: AlertDialog) {
         list.divider = ColorDrawable(TNTColors.paperLine)
         list.dividerHeight = dpOf(context, 1)
         list.setCacheColorHint(TNTColors.paperBright)
+        list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> enforceReadableContent(list) }
+        list.setRecyclerListener { row -> row.post { if (row.isShown) enforceReadableContent(row) } }
         for (index in 0 until list.childCount) {
             (list.getChildAt(index) as? TextView)?.setTextColor(TNTColors.ink)
         }
@@ -136,9 +139,13 @@ private fun styleTNTControls(root: View?) {
     fun walk(view: View) {
         if (visited++ > 900) return
         when (view) {
+            is CompoundButton -> {
+                view.buttonTintList = android.content.res.ColorStateList.valueOf(TNTColors.accentWarm)
+                view.setTextColor(TNTColors.ink)
+            }
             is Button -> {
                 view.isAllCaps = false
-                view.textSize = if (view.textSize > 15f) 13f else view.textSize
+                view.textSize = 13f
                 view.setTextColor(TNTColors.accentWarm)
                 view.background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
@@ -151,10 +158,6 @@ private fun styleTNTControls(root: View?) {
             is SeekBar -> {
                 view.progressTintList = android.content.res.ColorStateList.valueOf(TNTColors.accent)
                 view.thumbTintList = android.content.res.ColorStateList.valueOf(TNTColors.accent)
-            }
-            is CompoundButton -> {
-                view.buttonTintList = android.content.res.ColorStateList.valueOf(TNTColors.accent)
-                view.setTextColor(TNTColors.ink)
             }
             is EditText -> {
                 view.setTextColor(TNTColors.ink)
@@ -176,50 +179,43 @@ private fun styleTNTControls(root: View?) {
     walk(root)
 }
 
-/** Correct low-contrast inherited text without recolouring intentionally styled cards. */
-internal fun enforceReadableContent(root: View?) {
+/** Composite a translucent panel over its actual parent before testing text contrast. */
+internal fun compositeOn(front: Int, background: Int): Int {
+    val a = Color.alpha(front)
+    fun channel(x: Int, y: Int) = (x * a + y * (255 - a) + 127) / 255
+    return Color.rgb(channel(Color.red(front), Color.red(background)),
+        channel(Color.green(front), Color.green(background)), channel(Color.blue(front), Color.blue(background)))
+}
+
+internal fun readableInk(foreground: Int, background: Int): Int {
+    val bg = Color.luminance(background) + .05f
+    val fg = Color.luminance(compositeOn(foreground, background)) + .05f
+    if (maxOf(bg, fg) >= 4.5f * minOf(bg, fg)) return foreground
+    return if (bg * bg >= .0525f) Color.BLACK else Color.WHITE
+}
+
+internal fun enforceReadableContent(root: View?, panel: Int = TNTColors.paper) {
     if (root == null) return
     var visited = 0
-
-    fun luminance(color: Int): Float {
-        val r = android.graphics.Color.red(color) / 255f
-        val g = android.graphics.Color.green(color) / 255f
-        val b = android.graphics.Color.blue(color) / 255f
-        return 0.299f * r + 0.587f * g + 0.114f * b
+    fun fill(drawable: Drawable?): Int? = when (drawable) {
+        is ColorDrawable -> drawable.color
+        is GradientDrawable -> drawable.color?.defaultColor ?: if (android.os.Build.VERSION.SDK_INT >= 29)
+            drawable.colors?.let { it.getOrNull(it.size / 2) } else null
+        is android.graphics.drawable.LayerDrawable -> if (drawable.numberOfLayers > 0) fill(drawable.getDrawable(0)) else null
+        else -> null
     }
-
-    fun backgroundTone(view: View): Boolean? {
-        val background: Drawable = runCatching { view.background }.getOrNull() ?: return null
-        val color = when (background) {
-            is ColorDrawable -> background.color
-            is GradientDrawable -> runCatching {
-                background.color?.defaultColor ?: return null
-            }.getOrNull() ?: return null
-            else -> return null
-        }
-        if (android.graphics.Color.alpha(color) < 24) return null
-        return luminance(color) > 0.55f
-    }
-
-    fun walk(view: View, onLightSurface: Boolean) {
-        if (visited++ > 700) return
-        val lightHere = backgroundTone(view) ?: onLightSurface
-        if (view is TextView && view !is Button && view !is EditText) {
-            val color = runCatching { view.currentTextColor }.getOrDefault(TNTColors.ink)
-            val invisible = android.graphics.Color.alpha(color) < 32
-            val ownLight = backgroundTone(view) == true
-            if (!ownLight) {
-                if (lightHere && (invisible || luminance(color) > 0.78f)) {
-                    view.setTextColor(TNTColors.ink)
-                } else if (!lightHere && (invisible || luminance(color) < 0.45f)) {
-                    view.setTextColor(TNTColors.paperBright)
-                }
+    fun walk(view: View, parent: Int) {
+        if (visited++ >= 900) return
+        val surface = fill(view.background)?.let { compositeOn(it, parent) } ?: parent
+        if (view is TextView) {
+            val ink = readableInk(view.currentTextColor, surface)
+            if (ink != view.currentTextColor) view.setTextColor(ink)
+            if (view is EditText) {
+                val hint = readableInk(view.currentHintTextColor, surface)
+                if (hint != view.currentHintTextColor) view.setHintTextColor(hint)
             }
         }
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) walk(view.getChildAt(index), lightHere)
-        }
+        if (view is ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i), surface)
     }
-
-    walk(root, true)
+    walk(root, compositeOn(panel, TNTColors.paper))
 }

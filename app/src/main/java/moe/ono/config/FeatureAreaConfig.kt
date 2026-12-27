@@ -13,7 +13,7 @@ object FeatureAreaConfig {
     const val BASE_AREA = "基础区"
     const val CHAT_AREA = "聊天增强区"
     const val CLEAN_AREA = "界面净化区"
-    const val GLASS_AREA = "液态玻璃"
+    const val GLASS_AREA = "页面 UI 区"
     const val GROUP_AREA = "群组工具区"
     const val LOCAL_AREA = "本地工具区"
 
@@ -29,7 +29,7 @@ object FeatureAreaConfig {
             GRAB_AREA -> GRAB_AREA
             "聊天增强" -> CHAT_AREA
             "界面净化" -> CLEAN_AREA
-            "液态玻璃" -> GLASS_AREA
+            "液态玻璃", GLASS_AREA -> GLASS_AREA
             "群组工具" -> GROUP_AREA
             "本地工具" -> LOCAL_AREA
             else -> BASE_AREA

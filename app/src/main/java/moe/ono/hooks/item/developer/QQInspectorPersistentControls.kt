@@ -114,8 +114,13 @@ internal object QQInspectorPersistentControls {
 
     @Synchronized
     fun save(activity: Activity, view: View): Boolean = runCatching {
+        if (!view.isAttachedToWindow || QQInspectorControls.isProtected(view)) return false
+        val root = activity.findViewById<ViewGroup>(android.R.id.content) ?: return false
+        if (root.rootView !== view.rootView) return false
         val follow = QQInspectorGeometry.hasSameClassFollow(view)
         val signature = signature(activity, view) ?: return false
+        // A popup or ambiguous list row must not overwrite an unrelated saved rule.
+        if (!follow && !isUniqueTarget(root, signature, view)) return false
         // Anonymous Views are allowed too; their parent structure and child index form
         // a conservative fallback identity, and the target must resolve uniquely on restore.
         val state = QQInspectorGeometry.exportPersistentState(view) ?: JSONObject()
@@ -133,13 +138,11 @@ internal object QQInspectorPersistentControls {
         for (index in start until next.length()) next.optJSONObject(index)?.let(trimmed::put)
         ConfigManager.getDefaultConfig().edit().putString(STORAGE_KEY, trimmed.toString()).apply()
 
-        val root = runCatching { activity.findViewById<ViewGroup>(android.R.id.content) }.getOrNull()
-        if (root != null && trimmed.length() > 0) {
+        if (trimmed.length() > 0) {
             ensureWatcher(activity, root)
             root.post { applyRulesToRoot(activity, root) }
         }
-        val uniquelyResolvable = follow || (root != null && isUniqueTarget(root, signature))
-        shouldStore && uniquelyResolvable
+        shouldStore
     }.getOrElse {
         Logger.w("TNT visual rule save failed: " + it.javaClass.simpleName)
         false
@@ -238,16 +241,16 @@ internal object QQInspectorPersistentControls {
         }
     }
 
-    private fun isUniqueTarget(root: ViewGroup, target: Signature): Boolean {
+    private fun isUniqueTarget(root: ViewGroup, target: Signature, edited: View): Boolean {
         val candidates = ArrayList<Candidate>(2)
         var visited = 0
+        var truncated = false
         fun walk(view: View, depth: Int) {
-            if (visited >= MAX_NODES_PER_SCAN || depth > MAX_DEPTH || candidates.size > 1) return
+            if (view.javaClass.simpleName == "InspectorOverlay" || view.tag == "tnt.qq.inspector.entry") return
+            if (visited >= MAX_NODES_PER_SCAN || depth > MAX_DEPTH) { truncated = true; return }
             visited++
-            if (view !== root && (view.id != View.NO_ID || target.resource == "NO_ID") &&
-                view.javaClass.simpleName != "InspectorOverlay" &&
-                view.tag != "tnt.qq.inspector.entry"
-            ) {
+            if (view !== root && view.javaClass.name == target.viewClass &&
+                (view.id != View.NO_ID || target.resource == "NO_ID")) {
                 val current = signatureFromView(target.activity, view)
                 if (current != null && current.key() == target.key()) {
                     candidates.add(Candidate(view, current.childIndex))
@@ -258,9 +261,9 @@ internal object QQInspectorPersistentControls {
             }
         }
         walk(root, 0)
-        if (candidates.size == 1) return true
-        val exact = candidates.count { it.childIndex == target.childIndex }
-        return exact == 1
+        if (truncated) return false
+        val exact = candidates.singleOrNull { it.childIndex == target.childIndex }
+        return (exact ?: candidates.singleOrNull())?.view === edited
     }
 
     private fun signatureFromView(activityClassName: String, view: View): Signature? {
@@ -293,20 +296,18 @@ internal object QQInspectorPersistentControls {
             val matches = HashMap<String, MutableList<Candidate>>()
             val needsAnonymousViews = rules.values.any { it.optString("resource") == "NO_ID" }
             var visited = 0
+            var truncated = false
             fun walk(view: View, depth: Int) {
-                if (visited >= MAX_NODES_PER_SCAN || depth > MAX_DEPTH) return
+                if (view.javaClass.simpleName == "InspectorOverlay" || view.tag == "tnt.qq.inspector.entry") return
+                if (visited >= MAX_NODES_PER_SCAN || depth > MAX_DEPTH) { truncated = true; return }
                 visited++
                 if (view !== root && (view.id != View.NO_ID || needsAnonymousViews)) {
-                    if (view.javaClass.simpleName != "InspectorOverlay" &&
-                        view.tag != "tnt.qq.inspector.entry"
-                    ) {
-                        val candidate = signature(activity, view)
-                        if (candidate != null) {
-                            val key = candidate.key()
-                            if (rules.containsKey(key)) {
-                                matches.getOrPut(key) { ArrayList() }
-                                    .add(Candidate(view, candidate.childIndex))
-                            }
+                    val candidate = signature(activity, view)
+                    if (candidate != null) {
+                        val key = candidate.key()
+                        if (rules.containsKey(key)) {
+                            matches.getOrPut(key) { ArrayList() }
+                                .add(Candidate(view, candidate.childIndex))
                         }
                     }
                 }
@@ -315,6 +316,7 @@ internal object QQInspectorPersistentControls {
                 }
             }
             walk(root, 0)
+            if (truncated) return@runCatching
 
             rules.forEach { (key, rule) ->
                 val candidates = matches[key].orEmpty()

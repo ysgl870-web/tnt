@@ -6,18 +6,15 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
-import android.text.Spannable
+import android.text.Spanned
 import android.text.style.URLSpan
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.WebView
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import com.tencent.qqnt.kernel.nativeinterface.MsgRecord
-import moe.ono.config.CacheConfig
 import moe.ono.config.ConfigManager
 import moe.ono.hooks._base.BaseClickableFunctionHookItem
 import moe.ono.hooks._core.annotation.HookItem
@@ -47,7 +44,13 @@ class TNTDirectLinkEntry : BaseClickableFunctionHookItem() {
             Toast.makeText(context, "请先在 QQ 聊天界面里打开", Toast.LENGTH_SHORT).show()
             return
         }
-        TNTDirectLinkLab.show(activity)
+        if (activity.javaClass.name.startsWith("moe.ono.")) {
+            AlertDialog.Builder(activity).setTitle("页面直链")
+                .setMessage("设置页没有目标网页。返回 QQ，打开要查看的网页或弹窗，再从控件探测器选择“页面直链”。")
+                .setPositiveButton("知道了", null)
+                .setNeutralButton("查看历史") { _, _ -> TNTDirectLinkLab.showHistory(activity) }
+                .showTNTStarfield(activity)
+        } else TNTDirectLinkLab.show(activity)
     }
 }
 
@@ -85,25 +88,13 @@ object TNTDirectLinkLab {
     }
 
     private fun isOwnOverlay(view: View): Boolean {
-        if (view.tag == "tnt.qq.inspector.entry") return true
+        if (view.tag == "tnt.qq.inspector.entry" || view.tag == "tnt.dialog.root") return true
         val name = view.javaClass.name
         return name.contains("InspectorOverlay", true) || name.contains("tnt.inspector", true)
     }
 
-    /** All window roots currently attached to this process, including dialogs and popups. */
-    private fun windowRoots(): List<View> = runCatching {
-        val cls = Class.forName("android.view.WindowManagerGlobal")
-        val instance = cls.getMethod("getInstance").invoke(null)
-        val field = cls.getDeclaredField("mViews").apply { isAccessible = true }
-        @Suppress("UNCHECKED_CAST")
-        (field.get(instance) as? List<View>) ?: emptyList()
-    }.getOrDefault(emptyList())
-
     fun scan(activity: Activity): Bundle {
         val pageUrl = QQInspectorLinks.currentPageUrl(activity)
-            ?: runCatching { activity.intent?.dataString }
-                .getOrNull()
-                ?.takeIf { it.startsWith("http", true) || it.startsWith("mqq", true) }
         val pageLinks = LinkedHashMap<String, Item>()
         val popupLinks = LinkedHashMap<String, Item>()
 
@@ -114,23 +105,19 @@ object TNTDirectLinkLab {
             val trimmed = url.trim()
             if (trimmed.length < 8) return
             val category = categoryOf(trimmed)
-            // Image / file direct links only work with their signed query (rkey, g_tk ...), so the
-            // sanitized form is for display only; the stored value keeps the usable URL.
-            val keepFull = full || category == "图片直链"
-            val key = if (keepFull) trimmed else QQInspectorLinks.sanitize(trimmed) ?: trimmed
-            if (into.containsKey(key)) return
-            into[key] = Item(category, if (keepFull) trimmed else key, source, keepFull)
+            if (QQInspectorLinks.sanitize(trimmed) == null || into.size >= 80) return
+            // Keep SPA #routes and escaped query bytes for explicit copy, never in persistent history.
+            into.putIfAbsent(trimmed, Item(category, trimmed, source, full))
         }
+        pageUrl?.let { add(pageLinks, it, "当前页面", true) }
 
         var visited = 0
         fun readView(view: View, source: String, into: LinkedHashMap<String, Item>) {
             // Keep the walk bounded so a deep chat list cannot block the UI thread.
             if (visited++ > 2000) return
             if (view.visibility != View.VISIBLE || isOwnOverlay(view)) return
-            if (view is WebView) {
-                runCatching { view.url }.getOrNull()?.let { add(into, it, "$source/WebView", false) }
-                runCatching { view.originalUrl }.getOrNull()?.let { add(into, it, "$source/WebView.original", false) }
-            }
+            if (view is EditText || (view is TextView && QQInspectorControls.isProtected(view))) return
+            QQPageLinks.webUrl(view)?.let { add(into, it, "$source/WebView", false) }
             val className = view.javaClass.simpleName
             view.contentDescription?.toString()?.let { value ->
                 QQInspectorLinks.extractUrls(value).take(8).forEach { add(into, it, "$source/$className/contentDescription", false) }
@@ -141,7 +128,7 @@ object TNTDirectLinkLab {
             if (view is TextView && view !is EditText) {
                 val text = runCatching { view.text }.getOrNull()
                 if (text != null && text.isNotEmpty()) {
-                    val spans: Array<URLSpan> = if (text is Spannable) {
+                    val spans: Array<URLSpan> = if (text is Spanned) {
                         text.getSpans(0, text.length, URLSpan::class.java)
                     } else {
                         emptyArray()
@@ -160,60 +147,16 @@ object TNTDirectLinkLab {
             }
         }
 
-        if (activityRoot != null) {
+        QQPageLinks.roots(activity).forEachIndexed { index, root ->
             visited = 0
-            readView(activityRoot, activitySource, pageLinks)
+            if (root === activityRoot) readView(root, activitySource, pageLinks)
+            else readView(root, "弹窗#${index + 1}", popupLinks)
         }
-
-        windowRoots().forEachIndexed { index, root ->
-            if (root === activityRoot) return@forEachIndexed
-            visited = 0
-            val label = root.javaClass.name.substringAfterLast('.')
-            readView(root, "弹窗#$index/$label", popupLinks)
-        }
-
-        // QQ pictures and cards never expose a URL as text; read them from the message record.
-        readMessageRecord { url, source, full -> add(pageLinks, url, source, full) }
-
-        pageUrl?.let { add(pageLinks, it, "当前页面", true) }
         return Bundle(pageUrl, pageLinks.values.toList(), popupLinks.values.toList())
     }
 
-    /** Pulls direct links out of the message elements rendered last (pictures, cards, files). */
-    private fun readMessageRecord(add: (String, String, Boolean) -> Unit) {
-        val record = runCatching { CacheConfig.getMsgRecord() }.getOrNull() ?: return
-        val elements = runCatching { record.elements }.getOrNull() ?: return
-        for (element in elements) {
-            runCatching { element.picElement }.getOrNull()?.let { pic ->
-                listOf(
-                    runCatching { pic.originImageUrl }.getOrNull(),
-                    runCatching { pic.emojiWebUrl }.getOrNull(),
-                    runCatching { pic.sourcePath }.getOrNull()
-                ).filterNotNull()
-                    .filter { it.startsWith("http", true) }
-                    .forEach { add(it, "消息图片", true) }
-            }
-            runCatching { element.arkElement }.getOrNull()?.let { ark ->
-                val raw = runCatching { ark.bytesData }.getOrNull().orEmpty()
-                if (raw.isNotBlank()) {
-                    QQInspectorLinks.extractUrls(raw).take(12).forEach { add(it, "消息卡片", false) }
-                    runCatching { org.json.JSONObject(raw) }.getOrNull()?.let { json ->
-                        sequenceOf("jumpUrl", "qqdocurl", "url", "preview", "icon", "tagIcon")
-                            .mapNotNull { key -> json.optString(key).takeIf { it.startsWith("http", true) } }
-                            .forEach { add(it, "消息卡片/$it".take(24), false) }
-                    }
-                }
-            }
-            runCatching { element.fileElement }.getOrNull()?.let { file ->
-                runCatching { file.filePath }.getOrNull()?.takeIf { it.startsWith("http", true) }
-                    ?.let { add(it, "消息文件", true) }
-            }
-            runCatching { element.videoElement }.getOrNull()?.let { video ->
-                runCatching { video.filePath }.getOrNull()?.takeIf { it.startsWith("http", true) }
-                    ?.let { add(it, "消息视频", true) }
-            }
-        }
-    }
+    private fun historyUrl(value: String): String = QQInspectorLinks.sanitize(value)
+        ?.let { QQInspectorLinks.mask(it) }.orEmpty()
 
     fun grabAndStore(activity: Activity): Bundle {
         val bundle = scan(activity)
@@ -222,18 +165,19 @@ object TNTDirectLinkLab {
     }
 
     private fun store(bundle: Bundle) {
+        if (bundle.all.isEmpty()) return
         val rows = read()
         val now = System.currentTimeMillis()
         bundle.all.take(40).forEach { item ->
             rows.put(JSONObject()
                 .put("time", now)
                 .put("category", item.category)
-                .put("url", item.url)
+                .put("url", historyUrl(item.url))
                 .put("source", item.source)
-                .put("page", bundle.pageUrl.orEmpty()))
+                .put("page", historyUrl(bundle.pageUrl.orEmpty())))
         }
         while (rows.length() > MAX) rows.remove(0)
-        ConfigManager.getDefaultConfig().edit().putString(KEY, rows.toString()).commit()
+        ConfigManager.getDefaultConfig().edit().putString(KEY, rows.toString()).apply()
     }
 
     private fun read(): JSONArray = runCatching {
@@ -249,10 +193,11 @@ object TNTDirectLinkLab {
             setPadding(dpOf(activity, 16), dpOf(activity, 10), dpOf(activity, 16), dpOf(activity, 12))
         }
         val pageCard = TNTUi.card(activity, 12)
-        pageCard.addView(TNTUi.chip(activity, "CURRENT PAGE"))
+        pageCard.addView(TNTUi.chip(activity, if (bundle.pageUrl != null) "当前页面 · 点按复制" else "当前页面"))
+        bundle.pageUrl?.let { url -> pageCard.setOnClickListener { copy(activity, "页面直链", url) } }
         pageCard.addView(TNTUi.label(
             activity,
-            bundle.pageUrl?.let { QQInspectorLinks.mask(it) } ?: "未识别到 WebView 地址",
+            bundle.pageUrl?.let { QQInspectorLinks.mask(it) } ?: "当前原生页没有可识别的网页地址",
             12f, TNTColors.textSecondary
         ).apply { setPadding(0, dpOf(activity, 8), 0, 0) })
         root.addView(pageCard, LinearLayout.LayoutParams(
@@ -269,7 +214,7 @@ object TNTDirectLinkLab {
                     orientation = LinearLayout.VERTICAL
                     setOnClickListener { copy(activity, item.category, item.url) }
                     setOnLongClickListener {
-                        QQInspectorLinks.extractUrls(item.url).firstOrNull()?.let { open(activity, it) }
+                        open(activity, item.url)
                         true
                     }
                     contentDescription = "${item.category} 链接，点按复制，长按打开"
@@ -289,8 +234,8 @@ object TNTDirectLinkLab {
             }
         }
 
-        section("页面链接", bundle.pageLinks)
-        section("弹窗 / 浮层链接", bundle.popupLinks)
+        section("页面链接", bundle.pageLinks.filterNot { it.url == bundle.pageUrl })
+        section("弹窗 / 浮层链接", bundle.popupLinks.filterNot { it.url == bundle.pageUrl })
         if (bundle.all.isEmpty()) {
             root.addView(TNTUi.emptyState(
                 activity, "当前页面没有可识别链接",
@@ -318,7 +263,7 @@ object TNTDirectLinkLab {
             .setTitle("页面直链 / 弹窗链接 · ${bundle.all.size}")
             .setView(scroll)
             .setPositiveButton("复制全部") { _, _ ->
-                copy(activity, "TNT links", bundle.all.joinToString("\n") { "[${it.category}] ${it.url}" })
+                if (bundle.all.isNotEmpty()) copy(activity, "TNT links", bundle.all.joinToString("\n") { "[${it.category}] ${it.url}" })
             }
             .setNeutralButton("按分类") { _, _ -> showCategories(activity, bundle.all) }
             .setNegativeButton("关闭", null)
@@ -346,11 +291,11 @@ object TNTDirectLinkLab {
             val rows = read()
             items.take(40).forEach { item ->
                 rows.put(JSONObject().put("time", System.currentTimeMillis())
-                    .put("category", item.category).put("url", item.url)
+                    .put("category", item.category).put("url", historyUrl(item.url))
                     .put("source", item.source).put("page", "clipboard"))
             }
             while (rows.length() > MAX) rows.remove(0)
-            ConfigManager.getDefaultConfig().edit().putString(KEY, rows.toString()).commit()
+            ConfigManager.getDefaultConfig().edit().putString(KEY, rows.toString()).apply()
         }
         AlertDialog.Builder(activity)
             .setTitle("剪贴板链接 · ${items.size}")
@@ -397,7 +342,7 @@ object TNTDirectLinkLab {
             "$time · ${row.optString("category")} · " + QQInspectorLinks.mask(row.optString("url")).take(60)
         }.toTypedArray()
         AlertDialog.Builder(context)
-            .setTitle("直链历史（${rows.length()}）")
+            .setTitle("直链历史 · 已脱敏（${rows.length()}）")
             .setItems(labels) { _, which ->
                 val row = rows.optJSONObject(rows.length() - 1 - which) ?: return@setItems
                 copy(context, "link", row.optString("url"))

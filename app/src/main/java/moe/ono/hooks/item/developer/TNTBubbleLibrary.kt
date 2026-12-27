@@ -67,6 +67,7 @@ class TNTBubbleSaver : BaseSwitchFunctionHookItem() {
 object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     private val messageViews = WeakHashMap<View, MsgRecord>()
     private val imageLoader = Executors.newFixedThreadPool(3)
+    private val nameLoader = Executors.newSingleThreadExecutor()
 
     override fun onViewUpdateAfter(msgItemView: View, msgRecord: Any) {
         val record = msgRecord as? MsgRecord ?: return
@@ -107,9 +108,8 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         }
         val immediateId = extractBubbleId(record).takeIf { it.isNotBlank() && it != "0" }
         if (immediateId != null) {
-            val localName = localBubbleName(immediateId)?.takeUnless { isGenericBubbleName(it) }
-            add(context, immediateId, localName ?: "气泡 #$immediateId")
-            if (localName == null) resolveBubbleNameAsync(context, immediateId)
+            add(context, immediateId, "气泡 #$immediateId")
+            resolveBubbleNameAsync(context, immediateId)
             Toast.makeText(context, "已保存气泡 ID：$immediateId；正在通过 QQ 官方详情页补全名称", Toast.LENGTH_LONG).show()
             return
         }
@@ -143,9 +143,8 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             Toast.makeText(pending.context, "已收到当前消息，但其中没有可识别的气泡 ID", Toast.LENGTH_LONG).show()
             return
         }
-        val localName = localBubbleName(id)?.takeUnless { isGenericBubbleName(it) }
-        add(pending.context, id, localName ?: "气泡 #$id")
-        if (localName == null) resolveBubbleNameAsync(pending.context, id)
+        add(pending.context, id, "气泡 #$id")
+        resolveBubbleNameAsync(pending.context, id)
         pendingSave = null
         Toast.makeText(pending.context, "已保存气泡 ID：$id；正在通过 QQ 官方详情页补全名称", Toast.LENGTH_LONG).show()
     }
@@ -302,6 +301,17 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             if (found.isNotBlank()) return found
         }
 
+        // QQ 9.5.0 exposes the catalog ID separately from subBubbleId and bubbleDiyTextId.
+        if (record is MsgRecord) {
+            runCatching {
+                record.msgAttrs?.values?.forEach { attr ->
+                    val vas = attr?.vasMsgInfo ?: return@forEach
+                    val bubble = vas.javaClass.getMethod("getBubbleInfo").invoke(vas) ?: return@forEach
+                    val id = readLong(bubble, "getBubbleId")
+                    if (id > 0) return id.toString()
+                }
+            }
+        }
         val fields = generateSequence(record.javaClass as Class<*>?) { it.superclass }
             .flatMap { it.declaredFields.asSequence() }
             .filter { it.name.contains("bubble", true) || it.name.contains("vas", true) }
@@ -335,7 +345,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 // Keep a user-edited or previously resolved display name when a duplicate
                 // message is saved again; generic fallback labels may be upgraded.
                 val oldName = row.optString("name")
-                if (isGenericBubbleName(oldName) && !isGenericBubbleName(name)) {
+                if (!row.optBoolean("nameCustom") && isGenericBubbleName(oldName) && !isGenericBubbleName(name)) {
                     row.put("name", name).put("nameCustom", false)
                 } else if (oldName.isBlank()) {
                     row.put("name", name)
@@ -420,6 +430,8 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         countLabel.setPadding(dpOf(context, 3), dpOf(context, 9), 0, dpOf(context, 8))
         root.addView(countLabel)
 
+        // Keep search fixed, but let the controls scroll with the rows on short screens.
+        val header = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val cloudActions = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -451,16 +463,16 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
             marginStart = dpOf(context, 6)
         })
-        root.addView(cloudActions, LinearLayout.LayoutParams(
+        header.addView(cloudActions, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpOf(context, 8) })
-        root.addView(TNTUi.label(
+        header.addView(TNTUi.label(
             context,
             if (moe.ono.util.TNTCloudPresence.isEnabled()) "云端授权已开启 · 同步前会校验令牌并自动修复失效绑定"
             else "云端同步未授权 · 点击右侧按钮完成授权",
             11f, TNTColors.textMuted
         ).apply { setPadding(dpOf(context, 3), 0, 0, dpOf(context, 4)) })
-        root.addView(TNTUi.card(context, 8).apply {
+        header.addView(TNTUi.card(context, 8).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(TNTUi.label(
@@ -474,21 +486,17 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         })
 
         val empty = TNTUi.emptyState(context, "还没有匹配的气泡", "收藏气泡后会显示在这里；也可以导入 JSON 备份。")
+        header.addView(empty)
         val list = ListView(context).apply {
             divider = android.graphics.drawable.ColorDrawable(TNTColors.paperLine)
             dividerHeight = dpOf(context, 7)
             clipToPadding = false
             setPadding(0, dpOf(context, 2), 0, dpOf(context, 2))
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            isNestedScrollingEnabled = true
-            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            isVerticalScrollBarEnabled = true
+            addHeaderView(header, null, false)
         }
-        root.addView(list, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, TNTUi.listHeight(context, filtered.size, rowHeightDp = 92, maxHeightDp = 360)
-        ))
-        root.addView(empty, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dpOf(context, 150)
-        ))
+        root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val adapter = object : BaseAdapter() {
             override fun getCount(): Int = filtered.size
@@ -524,7 +532,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 val textColumn = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
                 val nameView = TNTUi.label(
                     context,
-                    row.optString("name").takeUnless { isGenericBubbleName(it) } ?: "气泡 #$id",
+                    displayName(row),
                     14f, TNTColors.textPrimary, true
                 )
                 textColumn.addView(nameView)
@@ -537,7 +545,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 item.addView(TNTUi.label(context, "›", 26f, TNTColors.textMuted))
                 // List previews load cached/CDN images only; script-rendered name resolution is
                 // deferred until the user opens the detail view to avoid one WebView per row.
-                loadBubbleImage(context, row, thumbnail, nameView, resolveName = false)
+                loadBubbleImage(row, thumbnail)
                 return item
             }
         }
@@ -547,16 +555,13 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             filtered.clear()
             for (i in 0 until rows.length()) {
                 val row = rows.optJSONObject(i) ?: continue
-                if (needle.isEmpty() || row.optString("name").lowercase().contains(needle) ||
+                if (needle.isEmpty() || displayName(row).lowercase().contains(needle) ||
                     row.optString("id").contains(needle)) filtered.add(row)
             }
-            adapter.notifyDataSetChanged()
             countLabel.text = "显示 ${filtered.size} / ${rows.length()} 个收藏"
-            list.visibility = if (filtered.isEmpty()) View.GONE else View.VISIBLE
             empty.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
-            list.layoutParams = list.layoutParams.apply {
-                height = if (filtered.isEmpty()) dpOf(context, 150) else TNTUi.listHeight(context, filtered.size, rowHeightDp = 92, maxHeightDp = 480)
-            }
+            adapter.notifyDataSetChanged()
+            list.setSelection(0)
         }
         search.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -564,10 +569,11 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             override fun afterTextChanged(s: android.text.Editable?) = Unit
         })
         list.setOnItemClickListener { _, _, position, _ ->
-            filtered.getOrNull(position)?.let { showDetail(context, it) }
+            val row = list.getItemAtPosition(position) as? JSONObject ?: return@setOnItemClickListener
+            showDetail(context, row) { adapter.notifyDataSetChanged() }
         }
         list.setOnItemLongClickListener { _, _, position, _ ->
-            val id = filtered.getOrNull(position)?.optString("id").orEmpty()
+            val id = (list.getItemAtPosition(position) as? JSONObject)?.optString("id").orEmpty()
             if (id.isNotBlank()) {
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                 clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("TNT 气泡 ID", id))
@@ -588,17 +594,22 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             .setNeutralButton("数据管理") { _, _ -> showImportAndCleanup(context) }
             .setNegativeButton("关闭", null)
             .showTNTStarfield(context)
-        libraryDialog.window?.setLayout(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            (context.resources.displayMetrics.heightPixels * 0.88f).toInt()
-        )
+        libraryDialog.window?.apply {
+            setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            setLayout(attributes.width, (context.resources.displayMetrics.heightPixels * 0.88f).toInt())
+        }
     }
 
     fun exportJson(): String = JSONObject()
         .put("format", "TNT-BUBBLES")
         .put("version", 1)
         .put("exportedAt", System.currentTimeMillis())
-        .put("bubbles", read()).toString(2)
+        .put("bubbles", read().also { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                row.put("name", displayName(row))
+            }
+        }).toString(2)
 
     private fun showImportAndCleanup(context: Context) {
         AlertDialog.Builder(context).setTitle("气泡数据管理")
@@ -628,7 +639,11 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     private fun importJson(context: Context, raw: String) {
         val incoming = runCatching {
             if (raw.trimStart().startsWith("[")) JSONArray(raw)
-            else JSONObject(raw).optJSONArray("bubbles") ?: throw IllegalArgumentException("缺少 bubbles 字段")
+            else JSONObject(raw).let { root ->
+                root.optJSONArray("bubbles") ?: root.optJSONObject("backup")?.optJSONArray("bubbles")
+                    ?: root.optJSONObject("data")?.optJSONObject("backup")?.optJSONArray("bubbles")
+                    ?: throw IllegalArgumentException("缺少 bubbles 字段")
+            }
         }.getOrElse {
             Toast.makeText(context, "导入失败：JSON 格式不正确", Toast.LENGTH_LONG).show()
             return
@@ -640,7 +655,8 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             val item = incoming.optJSONObject(i) ?: continue
             val id = item.optString("id")
             if (!id.matches(Regex("[0-9]{1,12}"))) continue
-            val name = item.optString("name").takeIf { it.isNotBlank() && !isGenericBubbleName(it) } ?: "气泡 $id"
+            val custom = (item.opt("name") as? String)?.takeIf { item.optBoolean("nameCustom") && it.isNotBlank() }
+            val name = custom?.take(40) ?: TNTDecorationNames.clean(item.opt("name"))
             val imageUrl = item.optString("imageUrl").takeIf { it.startsWith("https://") }
             var found: JSONObject? = null
             for (j in 0 until current.length()) {
@@ -648,12 +664,15 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 if (existing.optString("id") == id) { found = existing; break }
             }
             if (found == null) {
-                val normalized = JSONObject().put("id", id).put("name", name)
+                val normalized = JSONObject().put("id", id).put("name", name ?: "气泡 #$id")
+                    .put("nameCustom", custom != null)
                     .put("createdAt", item.optLong("createdAt", System.currentTimeMillis()))
                 if (imageUrl != null) normalized.put("imageUrl", imageUrl)
                 current.put(normalized); added++
             } else {
-                if (found.optString("name").startsWith("气泡 ") && name != "气泡 $id") found.put("name", name)
+                if (name != null && !found.optBoolean("nameCustom") && isGenericBubbleName(found.optString("name"))) {
+                    found.put("name", name).put("nameCustom", custom != null)
+                }
                 if (found.optString("imageUrl").isBlank() && imageUrl != null) found.put("imageUrl", imageUrl)
                 updated++
             }
@@ -691,7 +710,8 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             val id = rows.optJSONObject(i)?.optString("id").orEmpty()
             if (!id.matches(Regex("[0-9]{1,12}")) || !seen.add(id)) {
                 rows.remove(i); removed++
-            } else if (isGenericBubbleName(rows.optJSONObject(i)?.optString("name").orEmpty())) {
+            } else if (rows.optJSONObject(i)?.optBoolean("nameCustom") != true &&
+                isGenericBubbleName(rows.optJSONObject(i)?.optString("name").orEmpty())) {
                 rows.optJSONObject(i)?.put("name", "气泡 $id")
             }
         }
@@ -712,25 +732,14 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         Toast.makeText(context, "清理完成：无效/重复收藏 $removed 条、孤立图片 $orphanImages 张、临时文件 $tempRemoved 个；有效收藏已保留", Toast.LENGTH_LONG).show()
     }
 
-    private fun isGenericBubbleName(name: String): Boolean {
-        val value = name.trim().replace(Regex("\\s+"), "")
-        if (value.length < 2 || value.length > 32) return true
-        // Never treat account recovery, authentication or mall navigation copy as a product name.
-        val blocked = listOf(
-            "找回密码", "忘记密码", "重置密码", "修改密码", "请输入密码", "密码",
-            "手机统一登录", "统一登录", "立即登录", "登录", "安全验证", "验证码",
-            "账号", "帐号", "账号申诉", "安全中心", "忘记账号", "账号密码",
-            "立即开通", "开通会员", "SVIP", "VIP", "网页无法打开", "轻松聊出趣",
-            "我的装扮", "装扮商城", "全部装扮", "气泡商城", "个性装扮", "返回", "取消", "确认", "客服", "帮助",
-            "QQ", "腾讯视频", "腾讯充值", "商品详情", "详情页", "立即购买", "立即使用", "续费", "暂不支持"
-        )
-        return value.startsWith("气泡") ||
-            blocked.any { value.contains(it, ignoreCase = true) } ||
-            value.startsWith("http", true) || value.startsWith("https", true) ||
-            value.contains("com.tencent", true)
+    private fun isGenericBubbleName(name: String) = TNTDecorationNames.clean(name) == null
+
+    private fun displayName(row: JSONObject): String {
+        if (row.optBoolean("nameCustom") && row.optString("name").isNotBlank()) return row.optString("name")
+        return TNTDecorationNames.clean(row.opt("name")) ?: "气泡 #${row.optString("id")}"
     }
 
-    private fun showDetail(context: Context, row: JSONObject) {
+    private fun showDetail(context: Context, row: JSONObject, onNameChanged: () -> Unit) {
         val id = row.optString("id")
         val preview = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -743,7 +752,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 setTextColor(TNTColors.accent)
             })
             val nameView = TextView(context).apply {
-                text = row.optString("name").takeUnless { isGenericBubbleName(it) } ?: "气泡 #$id"
+                text = displayName(row)
                 textSize = 18f
                 setTextColor(TNTColors.ink)
                 setPadding(0, dpOf(context, 10), 0, dpOf(context, 6))
@@ -757,7 +766,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 setOnClickListener {
                     val input = EditText(context).apply {
                         setSingleLine(true)
-                        setText(row.optString("name").takeUnless { isGenericBubbleName(it) }.orEmpty())
+                        setText(displayName(row).takeUnless { it == "气泡 #$id" }.orEmpty())
                         hint = "输入气泡名称"
                     }
                     AlertDialog.Builder(context)
@@ -765,13 +774,14 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                         .setView(input)
                         .setPositiveButton("保存") { _, _ ->
                             val value = input.text.toString().trim()
-                            if (value.isNotBlank() && !isGenericBubbleName(value)) {
+                            if (value.isNotBlank()) {
                                 row.put("name", value.take(40)).put("nameCustom", true)
-                                persistMetadata(row)
+                                persistMetadata(id, name = value.take(40), custom = true)
                                 nameView.text = value.take(40)
+                                onNameChanged()
                                 Toast.makeText(context, "名称已保存到本地气泡库", Toast.LENGTH_SHORT).show()
                             } else {
-                                Toast.makeText(context, "名称不能为空或使用 QQ 登录页标题", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "名称不能为空", Toast.LENGTH_SHORT).show()
                             }
                         }
                         .setNegativeButton("取消", null)
@@ -790,7 +800,20 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dpOf(context, 150)
             ).apply { bottomMargin = dpOf(context, 10) })
-            loadBubbleImage(context, row, image, nameView)
+            loadBubbleImage(row, image)
+            if (!row.optBoolean("nameCustom")) {
+                nameLoader.execute {
+                    val resolved = fetchBubbleName(id) ?: return@execute
+                    if (!persistMetadata(id, name = resolved)) return@execute
+                    nameView.post {
+                        if (!row.optBoolean("nameCustom")) {
+                            row.put("name", resolved)
+                            nameView.text = resolved
+                            onNameChanged()
+                        }
+                    }
+                }
+            }
             addView(TextView(context).apply {
                 text = "气泡 ID  ·  $id"
                 textSize = 13f
@@ -806,21 +829,19 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         }
         val detailScroll = ScrollView(context).apply {
             isFillViewport = true
-            clipToPadding = false
-            overScrollMode = View.OVER_SCROLL_ALWAYS
             isVerticalScrollBarEnabled = true
-            isNestedScrollingEnabled = true
-            // A dialog ScrollView measured WRAP_CONTENT collapses to its child height and then
-            // cannot scroll on small screens. Pin its height so the content is scrollable.
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                (context.resources.displayMetrics.heightPixels * 0.62f).toInt()
-            )
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             addView(preview, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ))
         }
-        val detailDialog = AlertDialog.Builder(context).setTitle("气泡详情").setView(detailScroll)
+        // AlertDialog replaces its direct child's layout params. Give the ScrollView only
+        // the space remaining between the title and buttons, not a screen-based height.
+        val detailRoot = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(detailScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+        val detailDialog = AlertDialog.Builder(context).setTitle("气泡详情").setView(detailRoot)
             .setPositiveButton("应用此气泡") { _, _ ->
                 if (!runCatching { moe.ono.hooks._core.factory.HookItemFactory.getItem(QQBubbleRedirect::class.java).isEnabled }.getOrDefault(false)) {
                     Toast.makeText(context, "请先开启气泡重定向功能", Toast.LENGTH_LONG).show()
@@ -895,24 +916,11 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     }
 
     /** Fetch preview images from QQ's public bubble preview CDN, not the Kuikly shell page. */
-    private fun loadBubbleImage(context: Context, row: JSONObject, target: ImageView, nameTarget: TextView, resolveName: Boolean = true) {
+    private fun loadBubbleImage(row: JSONObject, target: ImageView) {
         val id = row.optString("id")
         if (!id.matches(Regex("[0-9]{1,12}"))) return
+        val cachedUrl = row.optString("imageUrl").takeIf { it.startsWith("https://") }
         imageLoader.execute {
-            if (resolveName && !row.optBoolean("nameCustom", false)) {
-                if (isGenericBubbleName(row.optString("name"))) {
-                    val fallbackName = "气泡 #$id"
-                    row.put("name", fallbackName)
-                    persistMetadata(row)
-                    nameTarget.post { if (nameTarget.isAttachedToWindow) nameTarget.text = fallbackName }
-                }
-                val fetchedName = fetchBubbleName(id)
-                if (!fetchedName.isNullOrBlank() && !isGenericBubbleName(fetchedName)) {
-                    row.put("name", fetchedName)
-                    persistMetadata(row)
-                    nameTarget.post { if (nameTarget.isAttachedToWindow) nameTarget.text = fetchedName }
-                }
-            }
             val imageFile = runCatching {
                 val dir = localDataDir()?.let { File(it, "bubble_images") } ?: return@runCatching null
                 if (!dir.exists()) dir.mkdirs()
@@ -923,7 +931,6 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 target.post { if (target.isAttachedToWindow) target.setImageBitmap(localBitmap) }
                 return@execute
             }
-            val cachedUrl = row.optString("imageUrl").takeIf { it.startsWith("https://") }
             val candidates = listOfNotNull(
                 cachedUrl,
                 "https://tianquan.gtimg.cn/bubble/item/$id/newPreview1.png",
@@ -944,8 +951,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                     } finally { connection.disconnect() }
                 }.getOrNull()
                 if (bitmap != null) {
-                    row.put("imageUrl", candidate)
-                    persistMetadata(row)
+                    if (candidate != cachedUrl) persistMetadata(id, imageUrl = candidate)
                     runCatching {
                         imageFile?.let { file ->
                             file.parentFile?.let { if (!it.exists()) it.mkdirs() }
@@ -963,21 +969,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         }
     }
 
-    /**
-     * Resolve the real dress name from QQ's item-detail payload (bubble catalog app_id=2).
-     *
-     * The previous implementation fetched the public page without QQ's WebView
-     * cookies. Tencent then returned the generic "手机统一登录" shell and its
-     * title was sometimes mistaken for the bubble name. Read the QQ WebView
-     * cookies, inspect item-specific JSON fields first, and reject login shells.
-     */
-    /**
-     * Resolve the bubble display name.
-     *
-     * QQ keeps no public name table, and the mall detail page is a script-rendered shell that
-     * only answers a real WebView with the account ticket. Three sources are tried in order:
-     * local downloaded bubble resources, a real WebView on the detail page, then null.
-     */
+    /** Prefer local item metadata. A WebView shell without a matching product yields no name. */
     private fun fetchBubbleName(id: String): String? {
         if (!id.matches(Regex("[0-9]{1,12}"))) return null
         localBubbleName(id)?.let { return it }
@@ -1000,13 +992,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             "dress_id", "dressid", "dressId", "bubble_id", "bubbleid", "bubbleId",
             "product_id", "productId"
         )
-        val explicitNameKeys = listOf(
-            "bubble_name", "bubbleName", "dress_name", "dressName",
-            "item_name", "itemName", "goods_name", "goodsName",
-            "theme_name", "themeName", "sub_name", "subName",
-            "str_name", "strName", "product_name", "productName"
-        )
-        val productContext = Regex("(bubble|dress|product|goods|iteminfo|vas|theme)", RegexOption.IGNORE_CASE)
+        val appKeys = listOf("app_id", "appId", "appid")
 
         fun idMatches(value: Any?): Boolean = when (value) {
             is String -> value.trim().removeSuffix(".0") == id
@@ -1017,58 +1003,34 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             else -> false
         }
 
-        fun valid(value: String): Boolean {
-            val name = value.trim().replace(Regex("\\s+"), " ")
-            return name.length in 2..40 &&
-                name.any { it.isLetterOrDigit() } &&
-                !name.contains("http", true) &&
-                !isGenericBubbleName(name) &&
-                listOf("登录", "统一", "验证", "会员", "客服", "返回", "确认", "取消", "我的装扮", "装扮商城", "商品详情", "立即购买", "详情页", "气泡商城").none { name.contains(it) }
-        }
-
         var budget = 5000
-        var bestName: String? = null
-        var bestScore = Int.MIN_VALUE
-        fun visit(value: Any?, depth: Int, path: String) {
-            if (value == null || depth > 14 || budget-- <= 0) return
-            if (value is org.json.JSONObject) {
-                val keys = value.keys().asSequence().toList()
-                val strongMatched = strongIdKeys.any { key -> value.has(key) && idMatches(value.opt(key)) }
-                val hasExplicitName = explicitNameKeys.any { value.opt(it) is String }
-                val appId = value.optString("app_id", value.optString("appId"))
-                val categoryMatches = appId.isBlank() || appId == "2"
-                val genericIdMatched = value.has("id") && idMatches(value.opt("id")) &&
-                    (appId == "2" || hasExplicitName || productContext.containsMatchIn(path))
-
-                if (categoryMatches && (strongMatched || genericIdMatched)) {
-                    for ((index, key) in explicitNameKeys.withIndex()) {
-                        val candidate = value.optString(key).trim()
-                        if (!valid(candidate)) continue
-                        val score = (if (strongMatched) 100 else 60) +
-                            (explicitNameKeys.size - index) +
-                            (if (productContext.containsMatchIn(path)) 8 else 0)
-                        if (score > bestScore) {
-                            bestScore = score
-                            bestName = candidate
-                        }
-                    }
-                    val genericName = value.optString("name").trim()
-                    if (valid(genericName)) {
-                        val score = (if (strongMatched) 90 else 50) +
-                            (if (productContext.containsMatchIn(path)) 8 else 0)
-                        if (score > bestScore) {
-                            bestScore = score
-                            bestName = genericName
-                        }
+        fun visit(value: Any?, depth: Int, inheritedApp: String): String? {
+            if (value == null || depth > 14 || budget-- <= 0) return null
+            if (value is JSONObject) {
+                val categories = appKeys.filter { value.has(it) }.map { value.optString(it) }
+                val app = categories.firstOrNull() ?: inheritedApp
+                val ids = strongIdKeys.filter { value.has(it) }
+                val matches = if (ids.isEmpty()) app == "2" && idMatches(value.opt("id"))
+                    else ids.all { idMatches(value.opt(it)) }
+                if (matches && (app.isEmpty() || app == "2") && categories.all { it == "2" } &&
+                    !value.has("fontId") && !value.has("font_id") && !value.has("fontid")) {
+                    for (key in TNTDecorationNames.bubbleKeys) {
+                        TNTDecorationNames.clean(value.opt(key))?.let { return it }
                     }
                 }
-                for (key in keys) visit(value.opt(key), depth + 1, "$path.$key")
-            } else if (value is org.json.JSONArray) {
-                for (index in 0 until value.length()) visit(value.opt(index), depth + 1, "$path[]")
+                val keys = value.keys()
+                while (keys.hasNext() && budget > 0) {
+                    visit(value.opt(keys.next()), depth + 1, app)?.let { return it }
+                }
+            } else if (value is JSONArray) {
+                for (index in 0 until value.length()) {
+                    if (budget <= 0) break
+                    visit(value.opt(index), depth + 1, inheritedApp)?.let { return it }
+                }
             }
+            return null
         }
-        visit(root, 0, "")
-        return bestName
+        return visit(root, 0, "")
     }
 
     /** QQ process context, for reading the host app's own data dir. */
@@ -1121,22 +1083,9 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
     }
 
     private fun resolveBubbleNameAsync(context: Context, id: String) {
-        imageLoader.execute {
-            val resolved = runCatching { webViewBubbleName(id) }.getOrNull()
-                ?.takeUnless { isGenericBubbleName(it) } ?: return@execute
-            val rows = read()
-            var changed = false
-            for (index in 0 until rows.length()) {
-                val row = rows.optJSONObject(index) ?: continue
-                if (row.optString("id") != id) continue
-                if (isGenericBubbleName(row.optString("name")) && !row.optBoolean("nameCustom", false)) {
-                    row.put("name", resolved).put("nameSource", "qq-kuikly")
-                        .put("nameResolvedAt", System.currentTimeMillis())
-                    changed = true
-                }
-            }
-            if (changed) {
-                persist(rows)
+        nameLoader.execute {
+            val resolved = runCatching { fetchBubbleName(id) }.getOrNull() ?: return@execute
+            if (persistMetadata(id, name = resolved)) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     Toast.makeText(context, "已获取官方气泡名称：$resolved", Toast.LENGTH_LONG).show()
                 }
@@ -1175,52 +1124,13 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 web.webViewClient = object : WebViewClient() {
                     private var attempts = 0
                     private fun inspect(view: WebView) {
+                        if (latch.count == 0L) return
                         val js = """
                             (function() {
                               try {
                                 var target = "$id";
-                                var strongIdKeys = ["item_id","itemid","itemId","goods_id","goodsid","goodsId","dress_id","dressid","dressId","bubble_id","bubbleid","bubbleId","product_id","productId"];
-                                var explicitNameKeys = ["bubble_name","bubbleName","dress_name","dressName","item_name","itemName","goods_name","goodsName","theme_name","themeName","sub_name","subName","str_name","strName","product_name","productName"];
-                                var productContext = /(?:bubble|dress|product|goods|iteminfo|vas|theme)/i;
-                                function valid(v) {
-                                  if (typeof v !== "string") return false;
-                                  v = v.replace(/\s+/g," ").trim();
-                                  return v.length >= 2 && v.length <= 40 && /[\u4e00-\u9fffA-Za-z]/.test(v) &&
-                                    !/(找回密码|忘记密码|手机统一登录|统一登录|立即登录|登录|安全验证|验证码|会员|客服|返回|确认|取消|我的装扮|装扮商城|气泡商城|商品详情|立即购买|详情页)/.test(v) &&
-                                    !/^(QQ|SVIP|VIP|TNT)(\b|$)/i.test(v) && !/^https?:/i.test(v);
-                                }
-                                var seen = 0;
-                                function walk(node, depth, path) {
-                                  if (!node || depth > 14 || seen++ > 5000) return null;
-                                  path = path || "";
-                                  if (Array.isArray(node)) {
-                                    for (var i=0;i<node.length;i++) { var v=walk(node[i],depth+1,path+"[]"); if(v) return v; }
-                                    return null;
-                                  }
-                                  if (typeof node !== "object") return null;
-                                  var keys = Object.keys(node);
-                                  var strongMatched = keys.some(function(k){return strongIdKeys.indexOf(k)>=0 && String(node[k])===target;});
-                                  var hasExplicitName = explicitNameKeys.some(function(k){return typeof node[k]==="string";});
-                                  var appId = String(node.app_id || node.appId || "");
-                                  var categoryMatches = !appId || appId==="2";
-                                  var genericIdMatched = String(node.id || "")===target &&
-                                    (appId==="2" || hasExplicitName || productContext.test(path));
-                                  if (categoryMatches && (strongMatched || genericIdMatched)) {
-                                    for (var n=0;n<explicitNameKeys.length;n++) {
-                                      var candidate=node[explicitNameKeys[n]];
-                                      if (valid(candidate)) return candidate.replace(/\s+/g," ").trim();
-                                    }
-                                    if (valid(node.name)) return node.name.replace(/\s+/g," ").trim();
-                                  }
-                                  for (var j=0;j<keys.length;j++) {
-                                    var child=node[keys[j]];
-                                    if (child && typeof child==="object") {
-                                      var found=walk(child,depth+1,path+"."+keys[j]);
-                                      if(found) return found;
-                                    }
-                                  }
-                                  return null;
-                                }
+                                ${TNTDecorationNames.productScript}
+                                var reader = readDecoration('2', target);
                                 var roots = [];
                                 ["__INITIAL_STATE__","__INITIAL_DATA__","__APP_DATA__","__NUXT__","__NEXT_DATA__","__APOLLO_STATE__","__PRELOADED_STATE__"].forEach(function(k) {
                                   try { if (window[k]) roots.push(window[k]); } catch(e) {}
@@ -1242,33 +1152,16 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                                   fetch(u, {credentials:"include"}).then(function(r){return r.text();}).then(function(body) {
                                     try {
                                       var data = JSON.parse(body);
-                                      var found = walk(data, 0, "");
-                                      if (found) window[cacheKey + "_name"] = found;
+                                      var found = reader.product(data);
+                                      if (found && found.name) window[cacheKey + "_name"] = found.name;
                                     } catch(e) {}
                                   }).catch(function(){});
                                 });
                                 Array.prototype.forEach.call(document.querySelectorAll('script[type="application/json"],script#__NEXT_DATA__,script[data-state]'),function(script) {
                                   try { var parsed=JSON.parse(script.textContent||""); if(parsed) roots.push(parsed); } catch(e) {}
                                 });
-                                var result = null;
-                                for (var r=0;r<roots.length && !result;r++) result=walk(roots[r],0,"");
-                                if (!result) result = window[cacheKey + "_name"] || null;
-                                if (!result) {
-                                  var nodes = document.querySelectorAll("[data-item-id],[data-itemid],[item-id],[data-goods-id],[data-dress-id],[data-bubble-id],[data-product-id]");
-                                  for (var x=0;x<nodes.length && !result;x++) {
-                                    var el=nodes[x];
-                                    var vals=[el.getAttribute("data-item-id"),el.getAttribute("data-itemid"),el.getAttribute("item-id"),el.getAttribute("data-goods-id"),el.getAttribute("data-dress-id"),el.getAttribute("data-bubble-id"),el.getAttribute("data-product-id")];
-                                    if (!vals.some(function(v){return v && String(v)===target;})) continue;
-                                    var direct=[el.getAttribute("data-bubble-name"),el.getAttribute("data-item-name"),el.getAttribute("data-goods-name"),el.getAttribute("data-dress-name"),el.getAttribute("data-product-name")];
-                                    for(var d=0;d<direct.length && !result;d++) if(valid(direct[d])) result=direct[d].trim();
-                                    var names=el.querySelectorAll('[data-bubble-name],[data-item-name],[data-goods-name],[data-dress-name],[data-product-name],[class*="item-name"],[class*="goods-name"],[class*="dress-name"],[class*="bubble-name"]');
-                                    for(var y=0;y<names.length && !result;y++) {
-                                      var child=names[y];
-                                      var candidate=child.getAttribute("data-bubble-name")||child.getAttribute("data-item-name")||child.getAttribute("data-goods-name")||child.getAttribute("data-dress-name")||child.getAttribute("data-product-name")||child.textContent||"";
-                                      if(valid(candidate)) result=candidate.replace(/\s+/g," ").trim();
-                                    }
-                                  }
-                                }
+                                var product = reader.product(roots);
+                                var result = (product && product.name) || window[cacheKey + "_name"] || reader.domName();
                                 return JSON.stringify({appId:2,itemId:target, matched:!!result, name:result});
                               } catch(e) { return JSON.stringify({itemId:target,matched:false,name:null}); }
                             })()
@@ -1307,23 +1200,24 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         if (!payload.optBoolean("matched", false) ||
             payload.optString("itemId") != expectedId ||
             payload.optInt("appId", 0) != 2) return null
-        val name = payload.optString("name").trim().replace(Regex("\\s+"), " ")
-        if (name.length !in 2..40 || !name.any { it.isLetterOrDigit() } ||
-            isGenericBubbleName(name) ||
-            listOf("找回密码", "手机统一登录", "登录", "统一", "安全验证", "验证码", "会员", "客服", "返回", "确认", "取消", "我的装扮", "装扮商城", "商品详情", "立即购买", "详情页").any { name.contains(it) }
-        ) return null
-        return name
+        return TNTDecorationNames.clean(payload.opt("name"))
     }
 
-    private fun persistMetadata(updated: JSONObject) {
+    // Apply only the completed field to the latest row, never a stale list/preview snapshot.
+    @Synchronized
+    private fun persistMetadata(id: String, name: String? = null, custom: Boolean = false, imageUrl: String? = null): Boolean {
         val rows = read()
         for (i in 0 until rows.length()) {
             val item = rows.optJSONObject(i) ?: continue
-            if (item.optString("id") == updated.optString("id")) {
-                if (updated.has("imageUrl")) item.put("imageUrl", updated.optString("imageUrl"))
-                if (updated.has("name")) item.put("name", updated.optString("name"))
+            if (item.optString("id") != id) continue
+            if (imageUrl != null) item.put("imageUrl", imageUrl)
+            if (name != null) {
+                if (!custom && item.optBoolean("nameCustom")) return false
+                item.put("name", name).put("nameCustom", custom)
             }
+            persist(rows)
+            return true
         }
-        persist(rows)
+        return false
     }
 }

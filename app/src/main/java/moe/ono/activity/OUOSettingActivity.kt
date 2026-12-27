@@ -151,7 +151,7 @@ open class OUOSettingActivity : BaseActivity() {
             }
         }
 
-        setHyperBackground()
+        if (title != FeatureAreaConfig.GLASS_AREA) setHyperBackground()
 
         mAppBarLayout = findViewById(R.id.topAppBarLayout)
         mAppToolBar = findViewById(R.id.topAppBar)
@@ -182,6 +182,8 @@ open class OUOSettingActivity : BaseActivity() {
                 R.id.settings,
                 if (title == null) {
                     SettingsFragment()
+                } else if (isInHostProcess && title == FeatureAreaConfig.GLASS_AREA) {
+                    PageAppearanceFragment()
                 } else {
                     SettingsFragmentNextStep(title)
                 }
@@ -221,6 +223,7 @@ open class OUOSettingActivity : BaseActivity() {
                 })
                 return
             }
+            findPreference<Preference>(FeatureAreaConfig.GLASS_AREA)?.isVisible = isInHostProcess
             val version = findPreference<Preference>("version")
             val buildTime = findPreference<Preference>("build_time")
             val buildUUID = findPreference<Preference>("build_uuid")
@@ -270,6 +273,24 @@ open class OUOSettingActivity : BaseActivity() {
                     true
                 }
             })
+        }
+
+        override fun onResume() {
+            super.onResume()
+            if (!isInHostProcess) return
+            runCatching {
+                val cfg = ConfigManager.getDefaultConfig()
+                val groups = getDynamicSwitchSettings().distinctBy { it.path }.groupBy { it.t }
+                groups.forEach { (zone, items) ->
+                    val row = findPreference<Preference>(zone) ?: return@forEach
+                    val count = items.count { cfg.getBooleanOrFalse(PrekXXX + it.path) }
+                    val status = if (cfg.getBooleanOrDefault(FeatureAreaConfig.masterKeyForZone(zone), true))
+                        "已选 $count / ${items.size}" else "分区已停用"
+                    row.summary = row.summary?.toString()?.substringBefore("  ·  ").orEmpty() + "  ·  " + status
+                }
+                findPreference<Preference>(FeatureAreaConfig.GLASS_AREA)?.summary =
+                    (if (moe.ono.hooks.item.developer.TNTLiquidGlassRuntime.isGlassEnabled()) "液态玻璃" else "原生 QQ") + "  ·  页面风格与顶底栏"
+            }.onFailure { android.util.Log.w("TNT-Settings", "分区状态暂不可用", it) }
         }
 
         override fun onPreferenceTreeClick(preference: Preference): Boolean {
@@ -355,6 +376,7 @@ open class OUOSettingActivity : BaseActivity() {
     }
 
     override fun doOnDestroy() {
+        mHandler.removeCallbacks(runnableBgEffect)
         super.doOnDestroy()
         synchronized(mPendingActionsLock) {
             mPendingOnStartActions.clear()
@@ -405,6 +427,7 @@ open class OUOSettingActivity : BaseActivity() {
         mBgEffectView = contentView.findViewById(R.id.bgEffectView)
 
         mBgEffectView.post {
+            if (isFinishing || isDestroyed) return@post
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 mBgEffectPainter = BgEffectPainter(hostInfo.application)
                 val isThemeLightMode = resources.getBoolean(R.bool.is_night_mode)
@@ -574,8 +597,8 @@ open class OUOSettingActivity : BaseActivity() {
             }
 
             // Rebuild area membership from HookItem path. Legacy/unknown paths stay in 基础区.
-            val switches = allSwitchSettings.filter { it.t == zone }
-            val actions = allClickableSettings.filter { it.t == zone }
+            val switches = allSwitchSettings.filter { it.t == zone }.distinctBy { it.path }
+            val actions = allClickableSettings.filter { it.t == zone }.distinctBy { it.path }
 
             runCatching {
                 val masterGroup = PreferenceCategory(ctx).apply {
@@ -659,7 +682,7 @@ open class OUOSettingActivity : BaseActivity() {
                 runCatching {
                     val extra = PreferenceCategory(ctx).apply {
                         title = "其他基础设置"
-                        summary = "TNT 的常用兼容选项与云端服务"
+                        summary = "TNT 的常用兼容选项"
                         isEnabled = areaEnabled
                         areaGroups.add(this)
                     }
@@ -673,20 +696,6 @@ open class OUOSettingActivity : BaseActivity() {
                             runCatching {
                                 config.edit().putBoolean(PrekSendFakeFile, newValue as? Boolean ?: false).apply()
                             }.onFailure { note("保存发送假文件设置失败", it) }
-                            true
-                        }
-                    })
-                    extra.addPreference(Preference(ctx).apply {
-                        key = "tnt.cloud.notice.presence"
-                        title = "云端公告与用户统计"
-                        summary = if (TNTCloudPresence.isEnabled()) {
-                            "已授权：QQ 前台运行时发送心跳，可随时撤回"
-                        } else {
-                            "查看公告、用户统计、绑定审核状态与模块版本更新"
-                        }
-                        setOnPreferenceClickListener {
-                            runCatching { TNTCloudPresence.showSettingsDialog(ctx) }
-                                .onFailure { note("打开云端设置失败", it) }
                             true
                         }
                     })
