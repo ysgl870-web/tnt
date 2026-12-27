@@ -721,8 +721,8 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             "手机统一登录", "统一登录", "立即登录", "登录", "安全验证", "验证码",
             "账号", "帐号", "账号申诉", "安全中心", "忘记账号", "账号密码",
             "立即开通", "开通会员", "SVIP", "VIP", "网页无法打开", "轻松聊出趣",
-            "我的装扮", "装扮商城", "全部装扮", "返回", "取消", "确认", "客服", "帮助",
-            "QQ", "腾讯视频", "腾讯充值"
+            "我的装扮", "装扮商城", "全部装扮", "气泡商城", "个性装扮", "返回", "取消", "确认", "客服", "帮助",
+            "QQ", "腾讯视频", "腾讯充值", "商品详情", "详情页", "立即购买", "立即使用", "续费", "暂不支持"
         )
         return value.startsWith("气泡") ||
             blocked.any { value.contains(it, ignoreCase = true) } ||
@@ -807,7 +807,15 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         val detailScroll = ScrollView(context).apply {
             isFillViewport = true
             clipToPadding = false
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            overScrollMode = View.OVER_SCROLL_ALWAYS
+            isVerticalScrollBarEnabled = true
+            isNestedScrollingEnabled = true
+            // A dialog ScrollView measured WRAP_CONTENT collapses to its child height and then
+            // cannot scroll on small screens. Pin its height so the content is scrollable.
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (context.resources.displayMetrics.heightPixels * 0.62f).toInt()
+            )
             addView(preview, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ))
@@ -1015,7 +1023,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 name.any { it.isLetterOrDigit() } &&
                 !name.contains("http", true) &&
                 !isGenericBubbleName(name) &&
-                listOf("登录", "统一", "验证", "会员", "客服", "返回", "确认", "取消", "我的装扮").none { name.contains(it) }
+                listOf("登录", "统一", "验证", "会员", "客服", "返回", "确认", "取消", "我的装扮", "装扮商城", "商品详情", "立即购买", "详情页", "气泡商城").none { name.contains(it) }
         }
 
         var budget = 5000
@@ -1178,7 +1186,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                                   if (typeof v !== "string") return false;
                                   v = v.replace(/\s+/g," ").trim();
                                   return v.length >= 2 && v.length <= 40 && /[\u4e00-\u9fffA-Za-z]/.test(v) &&
-                                    !/(找回密码|忘记密码|手机统一登录|统一登录|立即登录|登录|安全验证|验证码|会员|客服|返回|确认|取消|我的装扮|装扮商城)/.test(v) &&
+                                    !/(找回密码|忘记密码|手机统一登录|统一登录|立即登录|登录|安全验证|验证码|会员|客服|返回|确认|取消|我的装扮|装扮商城|气泡商城|商品详情|立即购买|详情页)/.test(v) &&
                                     !/^(QQ|SVIP|VIP|TNT)(\b|$)/i.test(v) && !/^https?:/i.test(v);
                                 }
                                 var seen = 0;
@@ -1302,7 +1310,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         val name = payload.optString("name").trim().replace(Regex("\\s+"), " ")
         if (name.length !in 2..40 || !name.any { it.isLetterOrDigit() } ||
             isGenericBubbleName(name) ||
-            listOf("找回密码", "手机统一登录", "登录", "统一", "安全验证", "验证码", "会员", "客服", "返回", "确认", "取消", "我的装扮").any { name.contains(it) }
+            listOf("找回密码", "手机统一登录", "登录", "统一", "安全验证", "验证码", "会员", "客服", "返回", "确认", "取消", "我的装扮", "装扮商城", "商品详情", "立即购买", "详情页").any { name.contains(it) }
         ) return null
         return name
     }

@@ -48,6 +48,7 @@ internal fun AlertDialog.Builder.showTNTStarfield(context: Context): AlertDialog
     val dialog = create()
     dialog.show()
     dialog.window?.let { window ->
+        runCatching { window.decorView.tag = "tnt.dialog.root" }
         window.setBackgroundDrawable(GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(TNTColors.paperBright, TNTColors.paper, TNTColors.paperRaised)
@@ -90,6 +91,40 @@ internal fun enforceTNTDialogContrast(dialog: AlertDialog) {
         list.setCacheColorHint(TNTColors.paperBright)
         for (index in 0 until list.childCount) {
             (list.getChildAt(index) as? TextView)?.setTextColor(TNTColors.ink)
+        }
+    }
+}
+
+/** Style an already-created AlertDialog with the shared TNT Signal paper surface. */
+internal fun AlertDialog.applyTNTDialogSkin(
+    context: Context,
+    maxWidthDp: Int = 520,
+    maxHeightFraction: Float? = null
+) {
+    window?.let { window ->
+        runCatching { window.decorView.tag = "tnt.dialog.root" }
+        val metrics = context.resources.displayMetrics
+        val width = (metrics.widthPixels * .94f).toInt().coerceAtMost(dpOf(context, maxWidthDp))
+        window.setBackgroundDrawable(GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(TNTColors.paperBright, TNTColors.paper, TNTColors.paperRaised)
+        ).apply {
+            cornerRadius = dpOf(context, 20).toFloat()
+            setStroke(dpOf(context, 1), TNTColors.paperLine)
+        })
+        val height = if (maxHeightFraction != null) {
+            (metrics.heightPixels * maxHeightFraction).toInt().coerceAtLeast(dpOf(context, 260))
+        } else {
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+        window.setLayout(width, height)
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.setDimAmount(0.28f)
+        window.decorView.post {
+            styleTNTControls(window.decorView)
+            enforceTNTDialogContrast(this)
+            enforceReadableContent(window.decorView)
         }
     }
 }

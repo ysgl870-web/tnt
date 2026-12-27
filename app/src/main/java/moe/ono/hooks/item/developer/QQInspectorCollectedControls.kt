@@ -75,10 +75,26 @@ internal object QQInspectorCollectedControls {
         val bitmap = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.WHITE)
+        canvas.save()
         canvas.scale(scale, scale)
-        view.draw(canvas)
+        var drew = false
+        try {
+            view.draw(canvas)
+            drew = true
+        } catch (_: Throwable) {
+            drew = false
+        }
+        canvas.restore()
+        // Some QQ views refuse to draw outside their hardware layer. Fall back to a
+        // tinted placeholder so every collected control still has a visible thumbnail.
+        var target = bitmap
+        if (!drew) {
+            val tint = colorFromBackground(view) ?: TNTColors.paperRaised
+            Canvas(bitmap).drawColor(tint)
+            target = bitmap
+        }
         val stream = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 52, stream)
+        target.compress(Bitmap.CompressFormat.JPEG, 52, stream)
         bitmap.recycle()
         val bytes = stream.toByteArray()
         if (bytes.size > 22_000) return@runCatching null
@@ -162,13 +178,15 @@ internal object QQInspectorCollectedControls {
             }
             var touched = 0
             val previewViews = nodes
-                .filter {
-                    kindOf(it.view) == "IMAGE" ||
-                        it.view.background != null ||
-                        (it.view is TextView && it.view !is EditText && ((it.view as? ViewGroup)?.childCount ?: 0) == 0)
+                .asSequence()
+                .filter { node ->
+                    val v = node.view
+                    v.width > 0 && v.height > 0 && v.isAttachedToWindow &&
+                        (kindOf(v) == "IMAGE" || kindOf(v) == "TEXT" || v.background != null)
                 }
-                .sortedByDescending { it.area }
-                .take(32)
+                // Leaf controls (text / image) render far more reliably than containers.
+                .sortedBy { if (it.view is ViewGroup) 1 else 0 }
+                .take(72)
                 .map { it.view }
                 .toSet()
             nodes.forEach { node ->
@@ -259,9 +277,15 @@ internal object QQInspectorCollectedControls {
         val alpha = record.optDouble("alpha", 1.0).toFloat().coerceIn(0.1f, 1f)
         if (kotlin.math.abs(target.alpha - alpha) > 0.001f && QQInspectorGeometry.setAlpha(target, alpha)) changed++
 
-        if (target is ImageView && record.optString("kind") == "IMAGE") {
+        if (target is ImageView) {
             val bitmap = decodePreview(record)
             if (bitmap != null && QQInspectorGeometry.setImageBitmap(target, bitmap)) changed++
+        }
+        // A record captured from a container may not carry text or a solid background; still
+        // make sure the target's alpha follows the sample so the replacement has a visible effect.
+        if (changed == 0 && kotlin.math.abs(target.alpha - alpha) <= 0.001f) {
+            val tint = if (record.optBoolean("hasBackgroundColor")) record.optInt("backgroundColor") else 0
+            if (tint != 0 && QQInspectorGeometry.setBackgroundColor(target, tint)) changed++
         }
         QQInspectorGeometry.finishEditing(target)
         return changed

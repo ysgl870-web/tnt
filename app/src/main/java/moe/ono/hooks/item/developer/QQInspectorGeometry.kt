@@ -558,23 +558,55 @@ internal object QQInspectorGeometry {
         true
     }.getOrDefault(false)
 
+    /** Reflection fallback for QQ custom text controls that do not extend TextView. */
+    private fun invokeCompat(view: View, name: String, args: Array<Any?>, types: Array<Class<*>>): Boolean {
+        var type: Class<*>? = view.javaClass
+        while (type != null && type != Any::class.java) {
+            val method = runCatching { type.getDeclaredMethod(name, *types).apply { isAccessible = true } }.getOrNull()
+            if (method != null) {
+                val ok = runCatching { method.invoke(view, *args); true }.getOrDefault(false)
+                if (ok) return true
+            }
+            type = type.superclass
+        }
+        return false
+    }
+
     @Synchronized
     fun setText(view: View, value: CharSequence): Boolean = runCatching {
-        val target = view as? TextView ?: return false
         remember(view)
-        target.text = value
-        target.requestLayout()
-        target.invalidate()
-        true
+        val target = view as? TextView
+        if (target != null) {
+            target.text = value
+            target.requestLayout()
+            target.invalidate()
+            return@runCatching true
+        }
+        val applied = invokeCompat(view, "setText", arrayOf<Any?>(value), arrayOf<Class<*>>(CharSequence::class.java)) ||
+            invokeCompat(view, "setText", arrayOf<Any?>(value.toString()), arrayOf<Class<*>>(String::class.java))
+        if (applied) {
+            view.requestLayout()
+            view.invalidate()
+        }
+        applied
     }.getOrDefault(false)
 
     @Synchronized
     fun setTextColor(view: View, color: Int): Boolean = runCatching {
-        val target = view as? TextView ?: return false
         remember(view)
-        target.setTextColor(color)
-        target.invalidate()
-        true
+        val target = view as? TextView
+        if (target != null) {
+            target.setTextColor(color)
+            target.invalidate()
+            return@runCatching true
+        }
+        val applied = invokeCompat(
+            view, "setTextColor", arrayOf<Any?>(color), arrayOf<Class<*>>(Int::class.javaPrimitiveType!!)
+        ) || invokeCompat(
+            view, "setTextColor", arrayOf<Any?>(color), arrayOf<Class<*>>(Int::class.javaObjectType)
+        )
+        if (applied) view.invalidate()
+        applied
     }.getOrDefault(false)
 
     @Synchronized
@@ -591,13 +623,26 @@ internal object QQInspectorGeometry {
 
     @Synchronized
     fun setTextSizeSp(view: View, sizeSp: Float): Boolean = runCatching {
-        val target = view as? TextView ?: return false
-        if (sizeSp !in 6f..48f) return false
+        if (sizeSp !in 6f..48f) return@runCatching false
         remember(view)
-        target.textSize = sizeSp
-        target.requestLayout()
-        target.invalidate()
-        true
+        val target = view as? TextView
+        if (target != null) {
+            target.textSize = sizeSp
+            target.requestLayout()
+            target.invalidate()
+            return@runCatching true
+        }
+        val applied = invokeCompat(
+            view, "setTextSize", arrayOf<Any?>(sizeSp), arrayOf<Class<*>>(Float::class.javaPrimitiveType!!)
+        ) || invokeCompat(
+            view, "setTextSize", arrayOf<Any?>(2, sizeSp),
+            arrayOf<Class<*>>(Int::class.javaPrimitiveType!!, Float::class.javaPrimitiveType!!)
+        )
+        if (applied) {
+            view.requestLayout()
+            view.invalidate()
+        }
+        applied
     }.getOrDefault(false)
 
     @Synchronized

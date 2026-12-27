@@ -17,7 +17,7 @@
             android:exported="false" />
         <activity
             android:name=".activity.TNTLiquidGlassCenterActivity"
-            android:exported="false"
+            android:exported="true"
             android:theme="@style/Theme.Ono" />
         <activity
             android:name=".activity.MainActivity"

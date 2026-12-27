@@ -101,6 +101,9 @@ object TNTDirectLinkLab {
 
     fun scan(activity: Activity): Bundle {
         val pageUrl = QQInspectorLinks.currentPageUrl(activity)
+            ?: runCatching { activity.intent?.dataString }
+                .getOrNull()
+                ?.takeIf { it.startsWith("http", true) || it.startsWith("mqq", true) }
         val pageLinks = LinkedHashMap<String, Item>()
         val popupLinks = LinkedHashMap<String, Item>()
 

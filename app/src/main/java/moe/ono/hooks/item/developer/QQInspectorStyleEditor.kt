@@ -57,7 +57,7 @@ internal object QQInspectorStyleEditor {
         fun label(value: String) = TextView(activity).apply {
             text = value
             textSize = 11f
-            setTextColor(0xFF49627C.toInt())
+            setTextColor(TNTColors.textMuted)
             setPadding(dp(3), dp(9), dp(3), dp(3))
         }
 
@@ -66,14 +66,14 @@ internal object QQInspectorStyleEditor {
             setPadding(dp(14), dp(9), dp(14), dp(14))
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
-                setColor(0xFFF1F6FB.toInt())
-                setStroke(dp(1), 0xFFDAE7F1.toInt())
+                setColor(TNTColors.paperBright)
+                setStroke(dp(1), TNTColors.paperLine)
             }
         }
         content.addView(TextView(activity).apply {
             text = "勾选要修改的项目，再直接点选预设色块。修改会保存在 TNT 本地；有唯一稳定资源 ID 的控件可在 QQ 页面重建后自动恢复。"
             textSize = 11f
-            setTextColor(0xFF60758B.toInt())
+            setTextColor(TNTColors.textSecondary)
             setLineSpacing(dp(2).toFloat(), 1f)
         })
 
@@ -81,13 +81,14 @@ internal object QQInspectorStyleEditor {
             val enabled = CheckBox(activity).apply {
                 text = title
                 textSize = 13f
-                setTextColor(0xFF19334D.toInt())
-                buttonTintList = android.content.res.ColorStateList.valueOf(0xFF168DCE.toInt())
+                setTextColor(TNTColors.ink)
+                buttonTintList = android.content.res.ColorStateList.valueOf(TNTColors.accent)
             }
             val input = EditText(activity).apply {
                 this.hint = hint
                 textSize = 13f
-                setTextColor(0xFF1D344B.toInt())
+                setTextColor(TNTColors.ink)
+                setHintTextColor(TNTColors.textMuted)
                 setPadding(dp(11), dp(8), dp(11), dp(8))
                 this.inputType = inputType
                 if (multiline) {
@@ -97,8 +98,8 @@ internal object QQInspectorStyleEditor {
                 } else setSingleLine(true)
                 background = GradientDrawable().apply {
                     cornerRadius = dp(10).toFloat()
-                    setColor(0xFFFFFFFF.toInt())
-                    setStroke(dp(1), 0xFFD3E2EF.toInt())
+                    setColor(TNTColors.paper)
+                    setStroke(dp(1), TNTColors.paperLine)
                 }
             }
             return enabled to input
@@ -108,8 +109,8 @@ internal object QQInspectorStyleEditor {
             val enabled = CheckBox(activity).apply {
                 text = title
                 textSize = 13f
-                setTextColor(0xFF19334D.toInt())
-                buttonTintList = android.content.res.ColorStateList.valueOf(0xFF168DCE.toInt())
+                setTextColor(TNTColors.ink)
+                buttonTintList = android.content.res.ColorStateList.valueOf(TNTColors.accent)
             }
             var selected: Int? = palette.firstOrNull { it.color == current }?.color
                 ?: palette.firstOrNull { it.color == defaultColor }?.color
@@ -121,7 +122,7 @@ internal object QQInspectorStyleEditor {
 
             fun contrastColor(color: Int): Int {
                 val luminance = (Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) / 1000
-                return if (Color.alpha(color) < 80 || luminance > 164) 0xFF20364A.toInt() else Color.WHITE
+                return if (Color.alpha(color) < 80 || luminance > 164) TNTColors.ink else Color.WHITE
             }
 
             fun refresh() {
@@ -129,8 +130,8 @@ internal object QQInspectorStyleEditor {
                     val chosen = selected == choice.color
                     chip.background = GradientDrawable().apply {
                         cornerRadius = dp(10).toFloat()
-                        setColor(if (choice.color == Color.TRANSPARENT) 0xFFE6EBF1.toInt() else choice.color)
-                        setStroke(dp(if (chosen) 2 else 1), if (chosen) 0xFF087DBB.toInt() else 0x553D6385)
+                        setColor(if (choice.color == Color.TRANSPARENT) TNTColors.paperRaised else choice.color)
+                        setStroke(dp(if (chosen) 2 else 1), if (chosen) TNTColors.accent else TNTColors.paperLine)
                     }
                     chip.setTextColor(contrastColor(choice.color))
                     chip.text = (if (chosen) "✓ " else "") + choice.name
@@ -182,7 +183,10 @@ internal object QQInspectorStyleEditor {
             return PaletteUi(wrapper, enabled) { selected }
         }
 
-        val isText = target is TextView && target !is EditText &&
+        // Include EditText-style controls as well: QQ uses editable text views for search boxes,
+        // nicknames and inputs, and those previously could not have their displayed text changed.
+        // Password fields are still excluded so masked secrets are never exposed here.
+        val isText = target is TextView &&
             target.transformationMethod !is PasswordTransformationMethod
         var textInput: EditText? = null
         var textEnabled: CheckBox? = null
@@ -210,8 +214,8 @@ internal object QQInspectorStyleEditor {
 
         val currentBackground = target.backgroundTintList?.defaultColor
             ?: (target.background as? android.graphics.drawable.ColorDrawable)?.color
-            ?: 0xFF1888CC.toInt()
-        val backgroundUi = paletteField("修改背景颜色", currentBackground, 0xFF1888CC.toInt())
+            ?: 0xFF2196F3.toInt()
+        val backgroundUi = paletteField("修改背景颜色", currentBackground, 0xFF2196F3.toInt())
         content.addView(backgroundUi.view)
         content.addView(label("保留原控件圆角和背景形状；无背景控件会创建纯色背景"))
 
@@ -291,20 +295,6 @@ internal object QQInspectorStyleEditor {
             }
         }
         dialog.show()
-        dialog.window?.let { window ->
-            window.setBackgroundDrawable(GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(0xFFF7FAFD.toInt())
-                setStroke(dp(1), 0x9957BFE5.toInt())
-            })
-            val metrics = activity.resources.displayMetrics
-            window.setLayout(
-                (metrics.widthPixels * .92f).toInt().coerceAtMost(dp(500)),
-                (metrics.heightPixels * .78f).toInt().coerceAtMost(dp(700))
-            )
-            window.setSoftInputMode(
-                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-            )
-        }
+        dialog.applyTNTDialogSkin(activity, maxWidthDp = 500, maxHeightFraction = .78f)
     }
 }

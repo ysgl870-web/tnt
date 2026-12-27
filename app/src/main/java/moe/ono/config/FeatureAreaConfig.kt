@@ -13,12 +13,14 @@ object FeatureAreaConfig {
     const val BASE_AREA = "基础区"
     const val CHAT_AREA = "聊天增强区"
     const val CLEAN_AREA = "界面净化区"
+    const val GLASS_AREA = "液态玻璃"
     const val GROUP_AREA = "群组工具区"
     const val LOCAL_AREA = "本地工具区"
 
     const val BASE_MASTER_KEY = "tnt_base_area_enabled"
     const val CHAT_MASTER_KEY = "tnt_chat_enhance_area_enabled"
     const val CLEAN_MASTER_KEY = "tnt_ui_clean_area_enabled"
+    const val GLASS_MASTER_KEY = "tnt_liquid_glass_area_enabled"
     const val GROUP_MASTER_KEY = "tnt_group_tools_area_enabled"
     const val LOCAL_MASTER_KEY = "tnt_local_tools_area_enabled"
 
@@ -27,6 +29,7 @@ object FeatureAreaConfig {
             GRAB_AREA -> GRAB_AREA
             "聊天增强" -> CHAT_AREA
             "界面净化" -> CLEAN_AREA
+            "液态玻璃" -> GLASS_AREA
             "群组工具" -> GROUP_AREA
             "本地工具" -> LOCAL_AREA
             else -> BASE_AREA
@@ -39,6 +42,7 @@ object FeatureAreaConfig {
         GRAB_AREA -> GrabAreaConfig.MASTER_KEY
         CHAT_AREA -> CHAT_MASTER_KEY
         CLEAN_AREA -> CLEAN_MASTER_KEY
+        GLASS_AREA -> GLASS_MASTER_KEY
         GROUP_AREA -> GROUP_MASTER_KEY
         LOCAL_AREA -> LOCAL_MASTER_KEY
         else -> BASE_MASTER_KEY
@@ -51,6 +55,7 @@ object FeatureAreaConfig {
             BASE_MASTER_KEY,
             CHAT_MASTER_KEY,
             CLEAN_MASTER_KEY,
+            GLASS_MASTER_KEY,
             GROUP_MASTER_KEY,
             LOCAL_MASTER_KEY
         )

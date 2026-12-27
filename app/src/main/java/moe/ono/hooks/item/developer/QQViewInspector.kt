@@ -303,6 +303,7 @@ private fun AlertDialog.Builder.showInspectorStyled(
     val dialog = create()
     dialog.show()
     dialog.window?.let { window ->
+        runCatching { window.decorView.tag = "tnt.dialog.root" }
         val metrics = context.resources.displayMetrics
         val width = (metrics.widthPixels * .94f).toInt().coerceAtMost(dp(context, 500))
         val maxHeight = (metrics.heightPixels * maxHeightFraction).toInt()
@@ -581,22 +582,84 @@ private object InspectorReflectionCache {
 }
 
 private object InspectorTree {
-    private const val MAX_NODES = 1400
-    private const val MAX_DEPTH = 42
+    private const val MAX_NODES = 3200
+    private const val MAX_VISITED = 20000
+    private const val MAX_DEPTH = 64
+    private const val MAX_WINDOWS = 6
+    private const val OUR_DIALOG_TAG = "tnt.dialog.root"
+
+    private fun isAncestor(candidate: View, node: View): Boolean {
+        var current: Any? = node
+        var guard = 0
+        while (current is View && guard++ < 96) {
+            if (current === candidate) return true
+            current = runCatching { current.parent }.getOrNull()
+        }
+        return false
+    }
+
+    /**
+     * Collects every window root owned by the current QQ process, not just the Activity content
+     * tree. PopupWindow, Dialog, PopupMenu and floating panels live in their own window and are
+     * invisible to `findViewById(android.R.id.content)`, which is why some controls could not be
+     * captured before. TNT's own dialogs are skipped via OUR_DIALOG_TAG.
+     */
+    private fun windowRoots(activity: Activity): List<View> {
+        val content = runCatching { activity.findViewById<View>(android.R.id.content) }.getOrNull()
+        val roots = ArrayList<View>()
+        runCatching {
+            val wmg = Class.forName("android.view.WindowManagerGlobal")
+            val instance = wmg.getMethod("getInstance").invoke(null)
+            val field = wmg.getDeclaredField("mViews").apply { isAccessible = true }
+            val views = field.get(instance) as? List<*> ?: return@runCatching
+            val pkg = activity.packageName
+            for (item in views) {
+                val root = item as? View ?: continue
+                if (root.tag == OUR_DIALOG_TAG) continue
+                val rootPkg = runCatching { root.context.packageName }.getOrNull()
+                val owned = rootPkg == pkg || (content != null && isAncestor(root, content))
+                if (owned) roots.add(root)
+            }
+        }
+        if (content != null && roots.none { it === content || isAncestor(it, content) }) roots.add(content)
+        if (roots.isEmpty() && content != null) roots.add(content)
+        val unique = ArrayList<View>()
+        for (index in roots.indices) {
+            val view = roots[index]
+            if (unique.any { it === view }) continue
+            val covered = roots.indices.any { other -> other != index && isAncestor(roots[other], view) }
+            if (!covered) unique.add(view)
+        }
+        return unique.take(MAX_WINDOWS)
+    }
+
+    private fun isPriorityNode(view: View): Boolean {
+        if (view is TextView || view is ImageView || view is EditText) return true
+        if (view.isClickable || view.isFocusable || view.isLongClickable) return true
+        val name = view.javaClass.name
+        return name.contains("Edit", true) || name.contains("Text", true) || name.contains("Button", true)
+    }
 
     fun collect(activity: Activity): List<InspectorNode> {
-        val root = runCatching { activity.findViewById<ViewGroup>(android.R.id.content) }.getOrNull()
-            ?: return emptyList()
+        val roots = runCatching { windowRoots(activity) }.getOrDefault(emptyList())
+        if (roots.isEmpty()) return emptyList()
         val result = ArrayList<InspectorNode>()
+        val priorityNodes = ArrayList<InspectorNode>()
+        val ordinaryNodes = ArrayList<InspectorNode>()
         val historyEntries = ArrayList<QQInspectorLinks.LinkEntry>(96)
         // The current Activity URL and intent data are captured separately by the
         // scan report. Do not re-walk the whole tree here; collect only per-control data.
         val pageUrl = QQInspectorLinks.currentPageUrl(activity)
+        var visitedCount = 0
 
         fun visit(view: View, depth: Int) {
-            if (result.size >= MAX_NODES || depth > MAX_DEPTH) return
+            if (visitedCount >= MAX_VISITED || depth > MAX_DEPTH) return
+            visitedCount++
             if (view is InspectorOverlay || view.tag == "tnt.qq.inspector.entry") return
-            if (view.visibility != View.VISIBLE || view.alpha <= 0.03f || !view.isShown) return
+            // GONE subtrees and detached views cannot be edited anyway. INVISIBLE/covered views are
+            // kept on purpose: hidden controls (collapsed panels, zero-alpha animations, ancestor
+            // INVISIBLE) were previously dropped by the isShown check and could never be captured.
+            if (!view.isAttachedToWindow || view.visibility == View.GONE || view.alpha <= 0.03f) return
 
             val visibleRect = Rect()
             val isVisible = view.getGlobalVisibleRect(visibleRect)
@@ -641,40 +704,49 @@ private object InspectorTree {
                 cardJsons.forEach { card ->
                     historyEntries.add(QQInspectorLinks.LinkEntry("CARD_JSON_VIEW", card, source, full = true, parentUrl = pageUrl))
                 }
-                result.add(
-                    InspectorNode(
-                        view = view,
-                        className = view.javaClass.name,
-                        resourceId = resourceId,
-                        bounds = rect,
-                        width = rect.width(),
-                        height = rect.height(),
-                        area = rect.width().toLong() * rect.height().toLong(),
-                        depth = depth,
-                        clickable = view.isClickable,
-                        longClickable = view.isLongClickable,
-                        focusable = view.isFocusable,
-                        enabled = view.isEnabled,
-                        alpha = view.alpha,
-                        childCount = childCount,
-                        directLinks = directLinks,
-                        imageLinks = imageLinks,
-                        cardJsons = cardJsons,
-                        links = (directLinks + imageLinks + cardLinks).distinct()
-                    )
+                val node = InspectorNode(
+                    view = view,
+                    className = view.javaClass.name,
+                    resourceId = resourceId,
+                    bounds = rect,
+                    width = rect.width(),
+                    height = rect.height(),
+                    area = rect.width().toLong() * rect.height().toLong(),
+                    depth = depth,
+                    clickable = view.isClickable,
+                    longClickable = view.isLongClickable,
+                    focusable = view.isFocusable,
+                    enabled = view.isEnabled,
+                    alpha = view.alpha,
+                    childCount = childCount,
+                    directLinks = directLinks,
+                    imageLinks = imageLinks,
+                    cardJsons = cardJsons,
+                    links = (directLinks + imageLinks + cardLinks).distinct()
                 )
+                // Text / edit / clickable / image controls are kept first so deep container
+                // hierarchies can no longer crowd real controls out when the list is capped.
+                if (isPriorityNode(view)) priorityNodes.add(node) else ordinaryNodes.add(node)
             }
 
             if (view is ViewGroup) {
                 for (index in 0 until view.childCount) {
                     visit(view.getChildAt(index), depth + 1)
-                    if (result.size >= MAX_NODES) break
+                    if (visitedCount >= MAX_VISITED) break
                 }
             }
         }
 
-        visit(root, 0)
+        roots.forEach { visit(it, 0) }
         QQInspectorLinks.addBatch(historyEntries)
+        for (node in priorityNodes) {
+            if (result.size >= MAX_NODES) break
+            result.add(node)
+        }
+        for (node in ordinaryNodes) {
+            if (result.size >= MAX_NODES) break
+            result.add(node)
+        }
         // Screenshot behavior: smallest controls appear first.
         return result.sortedWith(compareBy<InspectorNode> { it.area }.thenByDescending { it.depth })
     }
@@ -1671,10 +1743,9 @@ private class InspectorOverlay private constructor(
         }
 
         addSection("LIVE SCAN  /  实时扫描", "仅提取当前页面可见控件与 WebView 数据")
-        addRow("✦  扫描当前页面" to { scanCurrentPage() },
+        addRow("✦  扫描当前页面" to { scanCurrentPage() }, "↻  刷新控件树" to { refresh() },
             colors = intArrayOf(TNTColors.accent, TNTColors.ink))
-        addRow("↻  刷新控件树" to { refresh() }, "▦  查看全部控件 · ${nodes.size}" to { showList() })
-        addRow("▧  控件缩略图与分类" to { showList() }, "⌕  搜索 / 筛选控件" to { showList() })
+        addRow("▧  控件列表 / 缩略图 · ${nodes.size}" to { showList() }, "⌕  搜索 / 筛选控件" to { showList() })
         addRow("▧  图片 / JSON 数据" to { pullCardData() }, "⌁  保存页面链接" to { saveCurrentLinks() })
         addRow("▤  控件收集库 · " + QQInspectorCollectedControls.count() to { showCollectedControls(null) },
             "✦  自定义控件" to {
@@ -1731,13 +1802,8 @@ private class InspectorOverlay private constructor(
         addRow("▣  群快捷栏自定义" to { TNTGroupShortcutEditor().onClick(activity) },
             "✧  触摸特效脚本设置" to { TNTTouchVisualsSettings().onClick(activity) },
             colors = intArrayOf(TNTColors.accentWarm, TNTColors.ink))
-        addRow("♙  群成员信息获取" to { TNTGroupMemberExplorer().onClick(activity) },
-            "☷  群成员数据导出" to { TNTGroupMemberExplorer().onClick(activity) },
+        addRow("♙  群成员信息获取 / 导出" to { TNTGroupMemberExplorer().onClick(activity) },
             colors = intArrayOf(TNTColors.accent, TNTColors.accentWarm))
-
-        addRow("🎄  圣诞互动场景设置" to { TNTChristmasSceneFeature().onClick(activity) },
-            "🏀  群友头像篮球设置" to { TNTGroupBasketballFeature().onClick(activity) },
-            colors = intArrayOf(TNTColors.accentWarm, TNTColors.accent))
 
         addSection("LINK LAB  /  链接与协议", "链接分类、协议包本地抓取与跳转")
         addRow("◈  链接分类记录" to { showLinkHistory() },
@@ -1757,10 +1823,15 @@ private class InspectorOverlay private constructor(
             },
             colors = intArrayOf(TNTColors.accent, TNTColors.ink))
 
-        addSection("INTERFACE STATE  /  界面状态", "顶栏、底栏颜色透明度与悬浮面板同步")
+        addSection("INTERFACE STATE  /  界面状态", "顶栏、底栏颜色透明度、悬浮窗与液态玻璃")
         addRow("▤  顶栏 / 底栏控制" to { QQInterfaceStateDialog.show(activity) },
             "◉  悬浮窗外观" to { QQInspectorAppearanceDialog.show(activity) },
             colors = intArrayOf(TNTColors.accent, TNTColors.ink))
+        addRow("◈  液态玻璃中心" to {
+            runCatching {
+                TNTLiquidGlassCenterEntry.openCenter(activity)
+            }.onFailure { showInspectorToast("无法打开液态玻璃中心") }
+        }, colors = intArrayOf(TNTColors.accentWarm, TNTColors.ink))
 
         addSection("RANDOM CONTROL  /  随机控件", "随机修改当前页面控件参数；使用同一份抓取区配置")
         addRow("⚄  随机参数配置" to {
@@ -3083,25 +3154,95 @@ private class InspectorOverlay private constructor(
                 .showInspectorStyled(activity)
             return
         }
-        val labels = records.mapIndexed { index, record ->
-            val kind = when (record.optString("kind")) {
-                "IMAGE" -> "图片"
-                "TEXT" -> "文字"
-                "CONTAINER" -> "容器"
-                else -> "控件"
+        fun kindLabel(record: JSONObject): String = when (record.optString("kind")) {
+            "IMAGE" -> "图片"
+            "TEXT" -> "文字"
+            "CONTAINER" -> "容器"
+            else -> "控件"
+        }
+
+        val list = android.widget.ListView(activity).apply {
+            divider = android.graphics.drawable.ColorDrawable(TNTColors.paperLine)
+            dividerHeight = dp(activity, 1)
+            setPadding(0, dp(activity, 2), 0, dp(activity, 2))
+            clipToPadding = false
+        }
+        list.adapter = object : android.widget.BaseAdapter() {
+            override fun getCount(): Int = records.size
+            override fun getItem(position: Int): JSONObject = records[position]
+            override fun getItemId(position: Int): Long = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val record = getItem(position)
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(activity, 10), dp(activity, 8), dp(activity, 10), dp(activity, 8))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(activity, 14).toFloat()
+                        setColor(TNTColors.paperBright)
+                        setStroke(dp(activity, 1), TNTColors.paperLine)
+                    }
+                }
+                val thumbnail = ImageView(activity).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    contentDescription = "控件缩略图：" + record.optString("title")
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(activity, 10).toFloat()
+                        setColor(TNTColors.paper)
+                        setStroke(dp(activity, 1), TNTColors.paperLine)
+                    }
+                    setPadding(dp(activity, 2), dp(activity, 2), dp(activity, 2), dp(activity, 2))
+                }
+                val preview = QQInspectorCollectedControls.decodePreview(record)
+                if (preview != null) {
+                    thumbnail.setImageBitmap(preview)
+                } else {
+                    // Older records were captured before thumbnails were always stored.
+                    val tint = if (record.optBoolean("hasBackgroundColor")) record.optInt("backgroundColor")
+                    else TNTColors.paperRaised
+                    thumbnail.background = GradientDrawable().apply {
+                        cornerRadius = dp(activity, 10).toFloat()
+                        setColor(tint)
+                        setStroke(dp(activity, 1), TNTColors.paperLine)
+                    }
+                }
+                row.addView(thumbnail, LinearLayout.LayoutParams(dp(activity, 56), dp(activity, 56)).apply {
+                    marginEnd = dp(activity, 10)
+                })
+                val caption = record.optString("textContent").replace('\n', ' ').take(38)
+                val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                column.addView(TextView(activity).apply {
+                    text = "[" + kindLabel(record) + "] " + record.optString("title").take(44)
+                    textSize = 13f
+                    setTextColor(TNTColors.ink)
+                    setSingleLine(true)
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                val meta = record.optString("class").substringAfterLast('.') + " · " +
+                    record.optInt("width") + "×" + record.optInt("height")
+                column.addView(TextView(activity).apply {
+                    text = if (caption.isBlank()) meta else meta + " · " + caption
+                    textSize = 11f
+                    setTextColor(TNTColors.textMuted)
+                    setSingleLine(true)
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                row.addView(column, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                return row
             }
-            val caption = record.optString("textContent").replace('\n', ' ').take(38)
-            (index + 1).toString() + ". [" + kind + "] " +
-                record.optString("title").take(48) + "\n" +
-                record.optString("class").substringAfterLast('.') + " · " +
-                record.optInt("width") + "×" + record.optInt("height") +
-                if (caption.isNotBlank()) "\n" + caption else ""
-        }.toTypedArray()
+        }
+        list.setOnItemClickListener { _, _, position, _ ->
+            records.getOrNull(position)?.let { showCollectedControlDetail(it, target) }
+        }
+        val listHeight = dp(activity, (records.size.coerceIn(1, 6) * 78).coerceIn(140, 420))
+        val container = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(activity, 12), dp(activity, 4), dp(activity, 12), dp(activity, 4))
+            addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, listHeight))
+        }
         AlertDialog.Builder(activity)
             .setTitle("控件收集库 · " + records.size + " 条")
-            .setItems(labels) { _, which ->
-                records.getOrNull(which)?.let { showCollectedControlDetail(it, target) }
-            }
+            .setView(container)
             .setNeutralButton("清空收集库") { _, _ ->
                 val count = QQInspectorCollectedControls.clear()
                 buildToolbar()
@@ -3209,12 +3350,7 @@ private class InspectorOverlay private constructor(
             .setNegativeButton("返回", null)
             .create()
         dialog.show()
-        dialog.window?.let { window ->
-            window.setLayout(
-                (activity.resources.displayMetrics.widthPixels * .9f).toInt().coerceAtMost(dp(activity, 480)),
-                (activity.resources.displayMetrics.heightPixels * .78f).toInt().coerceAtMost(dp(activity, 720))
-            )
-        }
+        dialog.applyTNTDialogSkin(activity, maxWidthDp = 480, maxHeightFraction = .78f)
     }
 
     private fun showNode(node: InspectorNode) {
@@ -4300,11 +4436,17 @@ internal object QQInspectorLinks {
             if (found != null) return
             if (view is WebView || view.javaClass.name.contains("webview", true) ||
                 view.javaClass.name.contains("x5", true) || view.javaClass.name.contains("tweb", true)) {
-                val url = runCatching {
+                val raw = runCatching {
                     view.javaClass.methods.firstOrNull { it.name == "getUrl" && it.parameterTypes.isEmpty() }
                         ?.invoke(view)?.toString()
                 }.getOrNull()
-                if (url != null && sanitize(url) != null) found = url
+                val url = raw?.takeIf { sanitize(it) != null } ?: runCatching {
+                    listOf("getOriginalUrl", "getCurrentUrl", "getWebUrl").firstNotNullOfOrNull { name ->
+                        view.javaClass.methods.firstOrNull { it.name == name && it.parameterTypes.isEmpty() }
+                            ?.invoke(view)?.toString()?.takeIf { sanitize(it) != null }
+                    }
+                }.getOrNull()
+                if (url != null) found = url
             }
         }
 

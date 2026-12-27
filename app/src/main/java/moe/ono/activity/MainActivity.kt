@@ -211,9 +211,6 @@ class MainActivity : AppCompatTransferActivity() {
             R.id.cv_github -> {
                 jump(this, "https://github.com/ysgl870-web/tnt/tree/main")
             }
-            R.id.cv_liquid_glass_center -> {
-                startActivity(android.content.Intent(this, TNTLiquidGlassCenterActivity::class.java))
-            }
         }
     }
 
@@ -250,9 +247,6 @@ class MainActivity : AppCompatTransferActivity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         val id = item.itemId
         when (id){
-            R.id.menu_liquid_glass_center -> {
-                startActivity(android.content.Intent(this, TNTLiquidGlassCenterActivity::class.java))
-            }
             TNTCloudPresence.MENU_ID -> {
                 TNTCloudPresence.showSettingsDialog(this)
             }

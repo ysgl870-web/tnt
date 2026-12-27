@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.widget.LinearLayout
@@ -66,6 +67,8 @@ private object InterfaceStateRuntime {
         val navigationContrastEnforced: Boolean
     )
     private val originals = WeakHashMap<Activity, Original>()
+    private val barOriginals = WeakHashMap<View, android.graphics.drawable.Drawable?>()
+    private val barTouched = WeakHashMap<Activity, MutableList<View>>()
     @Volatile private var installed = false
 
     fun install() {
@@ -128,6 +131,16 @@ private object InterfaceStateRuntime {
     }
 
     private fun restore(activity: Activity) {
+        synchronized(barTouched) {
+            barTouched.remove(activity)?.forEach { view ->
+                runCatching {
+                    if (barOriginals.containsKey(view)) {
+                        view.background = barOriginals.remove(view)
+                        view.invalidate()
+                    }
+                }
+            }
+        }
         val original = synchronized(originals) { originals.remove(activity) } ?: return
         runCatching {
             activity.window.statusBarColor = original.statusColor
@@ -140,6 +153,81 @@ private object InterfaceStateRuntime {
                 activity.window.isNavigationBarContrastEnforced = original.navigationContrastEnforced
             }
         }
+    }
+
+    /** Locate QQ's own in-page top bar / bottom bar and paint them like the system bars. */
+    private fun applyPageBars(
+        activity: Activity,
+        topMode: Int,
+        bottomMode: Int,
+        topColor: Int,
+        topAlpha: Int,
+        bottomColor: Int,
+        bottomAlpha: Int
+    ) {
+        val root = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
+        val width = root.width
+        val height = root.height
+        if (width <= 0 || height <= 0) return
+        val density = activity.resources.displayMetrics.density
+        fun dp(value: Int) = (value * density + .5f).toInt()
+
+        val nodes = ArrayList<View>(96)
+        fun collect(view: View, depth: Int) {
+            if (depth > 14 || nodes.size > 700) return
+            nodes.add(view)
+            if (view is ViewGroup) for (i in 0 until minOf(view.childCount, 60)) collect(view.getChildAt(i), depth + 1)
+        }
+        collect(root, 0)
+
+        val rootLocation = IntArray(2)
+        root.getLocationOnScreen(rootLocation)
+        fun topOffset(view: View): Int {
+            val p = IntArray(2)
+            view.getLocationOnScreen(p)
+            return p[1] - rootLocation[1]
+        }
+        fun token(view: View): String = runCatching {
+            if (view.id == View.NO_ID) "" else activity.resources.getResourceEntryName(view.id).lowercase()
+        }.getOrDefault("")
+
+        val topTokens = listOf("toolbar", "title_bar", "titlebar", "actionbar", "top_bar", "topbar", "nav_title", "aio_title")
+        val bottomTokens = listOf("bottom_tab", "tab_bar", "tabbar", "bottom_nav", "navigation_bar", "nav_bar", "aio_input", "input_panel", "chat_bottom", "bottom_panel")
+
+        val topBar = nodes.filterIsInstance<ViewGroup>().filter { v ->
+            v.width >= width * .62f && v.height in dp(36)..dp(120) &&
+                topOffset(v) < height * .24f &&
+                (token(v).let { t -> topTokens.any { t.contains(it) } } || v.childCount in 1..14)
+        }.sortedByDescending { it.width * minOf(it.childCount + 1, 8) }.firstOrNull()
+
+        val bottomBar = nodes.filterIsInstance<ViewGroup>().filter { v ->
+            v.width >= width * .62f && v.height in dp(36)..dp(160) &&
+                topOffset(v) > height * .68f &&
+                (token(v).let { t -> bottomTokens.any { t.contains(it) } } || v.childCount in 1..16)
+        }.sortedByDescending { it.width * minOf(it.childCount + 1, 8) }.firstOrNull()
+
+        val touched = synchronized(barTouched) { barTouched.getOrPut(activity) { ArrayList() } }
+        fun paint(view: View?, mode: Int, color: Int, alpha: Int) {
+            view ?: return
+            synchronized(barOriginals) {
+                if (!barOriginals.containsKey(view)) barOriginals[view] = view.background
+            }
+            if (!touched.contains(view)) touched.add(view)
+            runCatching {
+                if (mode == 0) {
+                    view.background = synchronized(barOriginals) { barOriginals.remove(view) }
+                } else {
+                    val a = if (mode == 2) 0 else (alpha * 255 / 100)
+                    view.background = android.graphics.drawable.ColorDrawable(
+                        Color.argb(a.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+                    )
+                }
+                view.invalidate()
+            }
+        }
+        // Only paint the side the user actually changed; mode 0 restores the original drawable.
+        paint(topBar, topMode, topColor, topAlpha)
+        paint(bottomBar, bottomMode, bottomColor, bottomAlpha)
     }
 
     fun apply(activity: Activity) {
@@ -242,6 +330,20 @@ private object InterfaceStateRuntime {
         // Preserve unrelated QQ flags and restore layout flags independently per system bar.
         window.decorView.systemUiVisibility = nextFlags
 
+        // Paint QQ's own in-page top / bottom bars with the same palette so the control
+        // actually changes what the user sees inside the app, not just the system bars.
+        // When liquid glass is active it owns those bars; skip to avoid fighting over them.
+        val glassOwnsBars = runCatching {
+            cfg.getBooleanOrFalse("tnt_glass_enabled") && cfg.getIntOrDefault("tnt_glass_mode", 1) == 1
+        }.getOrDefault(false)
+        if (!glassOwnsBars) {
+            applyPageBars(
+                activity, topMode, bottomMode,
+                cfg.getIntOrDefault(TOP_COLOR, 0x182740), cfg.getIntOrDefault(TOP_ALPHA, 86),
+                cfg.getIntOrDefault(BOTTOM_COLOR, 0x182740), cfg.getIntOrDefault(BOTTOM_ALPHA, 86)
+            )
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
                 window.isStatusBarContrastEnforced = false
@@ -282,6 +384,7 @@ internal object QQInterfaceStateDialog {
         fun heading(value: String) {
             root.addView(TextView(context).apply {
                 text = value; textSize = 14f; setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(TNTColors.ink)
                 setPadding(0, dp(context, 10), 0, dp(context, 5))
             })
         }
@@ -292,10 +395,14 @@ internal object QQInterfaceStateDialog {
                 row.addView(TextView(context).apply {
                     text = if (index == initial) "● $label" else label
                     textSize = 12f; gravity = android.view.Gravity.CENTER
+                    setTextColor(if (index == initial) TNTColors.accent else TNTColors.textSecondary)
                     setPadding(dp(context, 7), dp(context, 9), dp(context, 7), dp(context, 9))
                     setOnClickListener {
                         for (i in 0 until row.childCount) (row.getChildAt(i) as TextView).text =
                             listOf("跟随页面", "颜色/半透明", "完全透明")[i]
+                        for (i in 0 until row.childCount) (row.getChildAt(i) as TextView).setTextColor(
+                            if (i == index) TNTColors.accent else TNTColors.textSecondary
+                        )
                         text = "● $label"
                         changed(index)
                     }
@@ -362,11 +469,12 @@ internal object QQInterfaceStateDialog {
         TextView(context).apply {
             text = "悬浮面板同步使用顶栏颜色；透明度可单独调整。"
             textSize = 11f
+            setTextColor(TNTColors.textMuted)
             setPadding(0, dp(context, 7), 0, 0)
         }.also(root::addView)
         AlertDialog.Builder(context)
             .setTitle("抓取区 · 界面状态控制")
-            .setMessage("颜色/半透明模式按透明度绘制系统栏；完全透明模式会让 QQ 内容延伸到系统栏后方。若页面布局不适配，改回“跟随页面”。")
+            .setMessage("颜色/半透明模式按透明度绘制系统栏与 QQ 顶栏/底栏；完全透明模式会让 QQ 内容延伸到系统栏后方。若页面布局不适配，改回“跟随页面”。")
             .setView(ScrollView(context).apply { addView(root) })
             .setPositiveButton("保存并应用") { _, _ ->
                 InterfaceStateRuntime.saveAndApply(
@@ -377,10 +485,10 @@ internal object QQInterfaceStateDialog {
             }
             .setNeutralButton("恢复系统默认") { _, _ ->
                 InterfaceStateRuntime.disableAndRestore(context)
-                Toast.makeText(context, "已恢复当前页面原始系统栏状态", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "已恢复当前页面原始系统栏与顶栏/底栏状态", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("取消", null)
-            .show()
+            .showTNTStarfield(context)
     }
 
     private fun dp(context: Context, value: Int): Int =
