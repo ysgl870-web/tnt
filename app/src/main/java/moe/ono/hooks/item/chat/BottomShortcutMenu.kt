@@ -675,20 +675,24 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
                 // The chat toolbar is created lazily and rebuilt after the first frame on
                 // QQNT. Re-scan after resume/focus instead of relying only on a cached DexKit
                 // method or the toolbar class' onLayout implementation.
-                XposedHelpers.findAndHookMethod(clazz, "onResume", object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val activity = param.thisObject as? Activity ?: return
-                        scheduleActivityScan(activity)
-                    }
-                })
-                XposedHelpers.findAndHookMethod(clazz, "onWindowFocusChanged", Boolean::class.javaPrimitiveType,
-                    object : XC_MethodHook() {
+                runCatching {
+                    XposedHelpers.findAndHookMethod(clazz, "onResume", object : XC_MethodHook() {
                         override fun afterHookedMethod(param: MethodHookParam) {
-                            if (param.args.firstOrNull() != true) return
                             val activity = param.thisObject as? Activity ?: return
                             scheduleActivityScan(activity)
                         }
                     })
+                }.onFailure { Logger.w("BottomShortcutMenu onResume retry hook unavailable: " + it.javaClass.simpleName) }
+                runCatching {
+                    XposedHelpers.findAndHookMethod(clazz, "onWindowFocusChanged", Boolean.TYPE,
+                        object : XC_MethodHook() {
+                            override fun afterHookedMethod(param: MethodHookParam) {
+                                if (param.args.firstOrNull() != true) return
+                                val activity = param.thisObject as? Activity ?: return
+                                scheduleActivityScan(activity)
+                            }
+                        })
+                }.onFailure { Logger.w("BottomShortcutMenu focus retry hook unavailable: " + it.javaClass.simpleName) }
                 splashHookInstalled = true
             } catch (e: ClassNotFoundException) {
                 Logger.e(this.itemName, e)
