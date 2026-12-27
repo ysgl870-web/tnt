@@ -78,7 +78,8 @@ jobs:
           mkdir -p app
           printf '%s' "$KEYSTORE_B64" | base64 --decode > app/ono.jks
           test -s app/ono.jks
-          keytool -list -keystore app/ono.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          keytool -exportcert -keystore app/ono.jks -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" \
+            -file "$RUNNER_TEMP/tnt-release.der"
 
       - name: Build signed Release APK
         env:
@@ -102,7 +103,12 @@ jobs:
             echo "::error::预期生成一个正式 APK，实际数量：${#apks[@]}"
             exit 1
           fi
-          apksigner verify --verbose "${apks[0]}"
+          signer="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK not configured}}/build-tools/35.0.0/apksigner"
+          test -x "$signer" || { echo "::error::Missing Android build-tools 35.0.0 apksigner"; exit 1; }
+          "$signer" verify --verbose --print-certs "${apks[0]}" | tee "$RUNNER_TEMP/tnt-signers.txt"
+          expected=$(sha256sum "$RUNNER_TEMP/tnt-release.der" | cut -d' ' -f1)
+          actual=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' "$RUNNER_TEMP/tnt-signers.txt")
+          [[ "$actual" == "$expected" ]] || { echo '::error::APK signing certificate mismatch'; exit 1; }
           sha256sum "${apks[0]}" | tee TNT-APK-SHA256.txt
 
       - name: Upload formal APK artifact
@@ -118,6 +124,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          target_commitish: ${{ github.sha }}
           tag_name: v${{ inputs.version_name }}
           name: TNT v${{ inputs.version_name }}
           body: |
