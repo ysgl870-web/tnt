@@ -17,6 +17,7 @@ import android.widget.ListView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ScrollView
 import android.widget.Toast
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -797,7 +798,15 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 setOnClickListener { openOfficialDetail(context, row) }
             })
         }
-        AlertDialog.Builder(context).setTitle("气泡详情").setView(preview)
+        val detailScroll = ScrollView(context).apply {
+            isFillViewport = true
+            clipToPadding = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addView(preview, ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        val detailDialog = AlertDialog.Builder(context).setTitle("气泡详情").setView(detailScroll)
             .setPositiveButton("应用此气泡") { _, _ ->
                 if (!runCatching { moe.ono.hooks._core.factory.HookItemFactory.getItem(QQBubbleRedirect::class.java).isEnabled }.getOrDefault(false)) {
                     Toast.makeText(context, "请先开启气泡重定向功能", Toast.LENGTH_LONG).show()
@@ -813,6 +822,10 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             }
             .setNeutralButton("删除收藏") { _, _ -> remove(id); Toast.makeText(context, "已删除", Toast.LENGTH_SHORT).show() }
             .setNegativeButton("关闭", null).showTNTStarfield(context)
+        detailDialog.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            (context.resources.displayMetrics.heightPixels * 0.82f).toInt()
+        )
     }
 
     /**
@@ -1129,12 +1142,22 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 webRef.set(web)
                 web.settings.javaScriptEnabled = true
                 web.settings.domStorageEnabled = true
+                web.settings.databaseEnabled = true
                 web.settings.loadsImagesAutomatically = true
-                web.settings.userAgentString = web.settings.userAgentString + " QQ/9.3"
+                web.settings.userAgentString = web.settings.userAgentString + " QQ/9.3.85"
                 web.isClickable = false
                 web.isFocusable = false
                 web.alpha = 0.01f
-                (activity.window?.decorView as? ViewGroup)?.addView(web, ViewGroup.LayoutParams(1, 1))
+                // A 1x1 WebView never lays out Kuikly product cards correctly. Keep a real
+                // mobile viewport off-screen so item-scoped DOM and JSON can finish rendering.
+                web.translationX = -10000f
+                val cookies = CookieManager.getInstance()
+                cookies.setAcceptCookie(true)
+                cookies.setAcceptThirdPartyCookies(web, true)
+                cookies.flush()
+                (activity.window?.decorView as? ViewGroup)?.addView(
+                    web, ViewGroup.LayoutParams(dpOf(activity, 360), dpOf(activity, 640))
+                )
                 web.webViewClient = object : WebViewClient() {
                     private var attempts = 0
                     private fun inspect(view: WebView) {
@@ -1147,10 +1170,10 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                                 var productContext = /(?:bubble|dress|product|goods|iteminfo|vas|theme)/i;
                                 function valid(v) {
                                   if (typeof v !== "string") return false;
-                                  v = v.replace(/\\s+/g," ").trim();
-                                  return v.length >= 2 && v.length <= 40 && /[\\u4e00-\\u9fffA-Za-z]/.test(v) &&
+                                  v = v.replace(/\s+/g," ").trim();
+                                  return v.length >= 2 && v.length <= 40 && /[\u4e00-\u9fffA-Za-z]/.test(v) &&
                                     !/(找回密码|忘记密码|手机统一登录|统一登录|立即登录|登录|安全验证|验证码|会员|客服|返回|确认|取消|我的装扮|装扮商城)/.test(v) &&
-                                    !/^(QQ|SVIP|VIP|TNT)(\\b|$)/i.test(v) && !/^https?:/i.test(v);
+                                    !/^(QQ|SVIP|VIP|TNT)(\b|$)/i.test(v) && !/^https?:/i.test(v);
                                 }
                                 var seen = 0;
                                 function walk(node, depth, path) {
@@ -1171,9 +1194,9 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                                   if (categoryMatches && (strongMatched || genericIdMatched)) {
                                     for (var n=0;n<explicitNameKeys.length;n++) {
                                       var candidate=node[explicitNameKeys[n]];
-                                      if (valid(candidate)) return candidate.replace(/\\s+/g," ").trim();
+                                      if (valid(candidate)) return candidate.replace(/\s+/g," ").trim();
                                     }
-                                    if (valid(node.name)) return node.name.replace(/\\s+/g," ").trim();
+                                    if (valid(node.name)) return node.name.replace(/\s+/g," ").trim();
                                   }
                                   for (var j=0;j<keys.length;j++) {
                                     var child=node[keys[j]];
@@ -1228,7 +1251,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                                     for(var y=0;y<names.length && !result;y++) {
                                       var child=names[y];
                                       var candidate=child.getAttribute("data-bubble-name")||child.getAttribute("data-item-name")||child.getAttribute("data-goods-name")||child.getAttribute("data-dress-name")||child.getAttribute("data-product-name")||child.textContent||"";
-                                      if(valid(candidate)) result=candidate.replace(/\\s+/g," ").trim();
+                                      if(valid(candidate)) result=candidate.replace(/\s+/g," ").trim();
                                     }
                                   }
                                 }
@@ -1238,7 +1261,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                         """.trimIndent()
                         view.evaluateJavascript(js) { raw ->
                             val name = parseRenderedName(raw, id)
-                            if (!name.isNullOrBlank() || attempts++ >= 9) {
+                            if (!name.isNullOrBlank() || attempts++ >= 15) {
                                 holder.set(name)
                                 latch.countDown()
                             } else view.postDelayed({ inspect(view) }, 700L)
@@ -1251,7 +1274,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
                 web.loadUrl("https://club.vip.qq.com/openKuikly/vas_gxh_dress_detail?app_id=2&item_id=$id")
             }.onFailure { latch.countDown() }
         }
-        runCatching { latch.await(14, java.util.concurrent.TimeUnit.SECONDS) }
+        runCatching { latch.await(20, java.util.concurrent.TimeUnit.SECONDS) }
         activity.runOnUiThread {
             runCatching {
                 webRef.get()?.stopLoading()
