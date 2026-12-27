@@ -166,7 +166,7 @@ internal object TNTInteractiveFeatureSettings {
             sceneCard.addView(shake)
             sceneCard.addView(sound)
             sceneCard.addView(Button(context).apply {
-                text = "打开原版圣诞互动场景"
+                text = "预览圣诞互动效果"
                 TNTUi.styleButton(context, this)
                 setOnClickListener {
                     val activity = moe.ono.util.ContextUtils.getCurrentActivity()
@@ -224,7 +224,7 @@ internal object TNTInteractiveFeatureSettings {
             basketballCard.addView(basketballSpeedLabel)
             basketballCard.addView(basketballSpeedSeek)
             basketballCard.addView(Button(context).apply {
-                text = "打开原版篮球动作面板"
+                text = "预览篮球动作效果"
                 TNTUi.styleButton(context, this)
                 setOnClickListener {
                     val activity = moe.ono.util.ContextUtils.getCurrentActivity()
@@ -264,7 +264,7 @@ internal object TNTInteractiveFeatureSettings {
                 Toast.makeText(context, "互动效果设置已保存，并应用到当前 QQ 页面", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("关闭", null)
-            .show()
+            .showTNTStarfield(context)
     }
 
     private fun dp(context: Context, value: Int) =
