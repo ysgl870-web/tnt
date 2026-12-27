@@ -1685,6 +1685,8 @@ private class InspectorOverlay private constructor(
             colors = intArrayOf(TNTColors.accentWarm, TNTColors.ink))
 
         addSection("QFUN / 互动脚本", "把原脚本的控制入口收进 TNT 悬浮面板；配置由 TNT 管理")
+        addRow("☝  触摸反馈控制" to { TNTTouchFeedbackSettings.show(activity) },
+            colors = intArrayOf(TNTColors.accentWarm, TNTColors.ink))
         addRow("🎄  圣诞互动设置" to {
             TNTInteractiveFeatureSettings.show(activity, "christmas")
         }, "🏀  群友篮球设置" to {
