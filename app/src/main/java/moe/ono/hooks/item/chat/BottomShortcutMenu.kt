@@ -1,6 +1,7 @@
 package moe.ono.hooks.item.chat
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.os.Bundle
 import android.os.SystemClock
@@ -605,6 +606,59 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
         }
     }
 
+    private fun scheduleActivityScan(activity: Activity) {
+        val delays = longArrayOf(280L, 760L, 1450L)
+        delays.forEach { delay ->
+            activity.window?.decorView?.postDelayed({
+                runCatching {
+                    if (!activity.isFinishing && !activity.isDestroyed && this.isEnabled && isSupportedChat()) {
+                        scanCurrentBottomToolbar(activity)
+                    }
+                }.onFailure { Logger.w("BottomShortcutMenu resume scan failed: " + it.javaClass.simpleName) }
+            }, delay)
+        }
+    }
+
+    private fun scanCurrentBottomToolbar(activity: Activity) {
+        val root = runCatching { activity.findViewById<ViewGroup>(android.R.id.content) }.getOrNull() ?: return
+        val density = activity.resources.displayMetrics.density
+        val screenHeight = activity.resources.displayMetrics.heightPixels
+        val screenWidth = activity.resources.displayMetrics.widthPixels
+        val panelClass = runCatching { Initiator.loadClass(Constants.CLAZZ_PANEL_ICON_LINEAR_LAYOUT) }.getOrNull()
+        val layouts = ArrayList<LinearLayout>()
+        fun walk(view: View) {
+            if (view is LinearLayout && view.childCount in 1..24 && view.width > screenWidth * .52f) {
+                val location = IntArray(2)
+                runCatching { view.getLocationOnScreen(location) }
+                val height = view.height
+                val bottom = location[1] + height
+                val hasImage = collectDescendantImageViews(view).any { it.isShown && it.width > 0 && it.height > 0 }
+                if (hasImage && height in (dp(activity, 28)..dp(activity, 112)) &&
+                    bottom >= screenHeight * .62f && location[1] <= screenHeight * .94f) {
+                    layouts.add(view)
+                }
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) walk(view.getChildAt(index))
+            }
+        }
+        walk(root)
+        val selected = layouts.firstOrNull { candidate ->
+            panelClass != null && panelClass.isAssignableFrom(candidate.javaClass)
+        } ?: layouts.minByOrNull { kotlin.math.abs(it.height - dp(activity, 58)) }
+        if (selected == null) {
+            Logger.w("BottomShortcutMenu: QQ 9.3.85 bottom toolbar not found after resume scan")
+            return
+        }
+        val anchorMode = ConfigManager.getDefaultConfig().getStringOrDefault(ANCHOR_KEY, "both")
+        val modes = if (anchorMode == "both") listOf("bubble", "redpacket") else listOf(anchorMode)
+        modes.forEach { installConfiguredAnchor(selected, it) }
+        Logger.i("BottomShortcutMenu: resume scan attached toolbar candidate=" + selected.javaClass.name)
+    }
+
+    private fun dp(context: Context, value: Int): Int =
+        (value * context.resources.displayMetrics.density + .5f).toInt()
+
     @Throws(Throwable::class)
     override fun entry(classLoader: ClassLoader) {
         synchronized(splashHookLock) {
@@ -616,6 +670,23 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
                         override fun afterHookedMethod(param: MethodHookParam) {
                             runCatching { hook() }
                                 .onFailure { Logger.e("BottomShortcutMenu startup hook", it) }
+                        }
+                    })
+                // The chat toolbar is created lazily and rebuilt after the first frame on
+                // QQNT. Re-scan after resume/focus instead of relying only on a cached DexKit
+                // method or the toolbar class' onLayout implementation.
+                XposedHelpers.findAndHookMethod(clazz, "onResume", object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val activity = param.thisObject as? Activity ?: return
+                        scheduleActivityScan(activity)
+                    }
+                })
+                XposedHelpers.findAndHookMethod(clazz, "onWindowFocusChanged", Boolean::class.javaPrimitiveType,
+                    object : XC_MethodHook() {
+                        override fun afterHookedMethod(param: MethodHookParam) {
+                            if (param.args.firstOrNull() != true) return
+                            val activity = param.thisObject as? Activity ?: return
+                            scheduleActivityScan(activity)
                         }
                     })
                 splashHookInstalled = true
