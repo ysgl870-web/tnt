@@ -46,6 +46,7 @@ internal object TNTOriginalInteractiveRuntime {
     private var winter: Any? = null
     private var winterDirectory: File? = null
     private var winterPeer = ""
+    private var winterActivity = WeakReference<Activity>(null)
 
     private var hoopsLoader: DexClassLoader? = null
     private var hoops: Any? = null
@@ -85,34 +86,37 @@ internal object TNTOriginalInteractiveRuntime {
         val christmasOn = cfg.getBooleanOrDefault(CHRISTMAS_ENABLED, false)
         val basketballOn = cfg.getBooleanOrDefault(BASKETBALL_SHAKE, false)
         val activity = activeActivity.get() ?: runCatching { ContextUtils.getCurrentActivity() }.getOrNull()
-        if (!christmasOn && !basketballOn) {
-            main.post {
-                closeWinter()
-                closeHoops()
-            }
-            return
+        // Recreate the isolated engines so changed TNT settings (scene, size, loop,
+        // speed and avatar source) are applied instead of keeping constructor-time values.
+        main.post {
+            closeWinter()
+            closeHoops()
+            if (christmasOn || basketballOn) activity?.let(::syncActivity)
         }
-        if (activity != null) main.post { syncActivity(activity) }
     }
 
     fun previewChristmas(context: Context) {
         val activity = currentGroupActivity(context) ?: return
         val engine = ensureWinter(context) ?: return
         bindWinter(engine, activity, currentGroupId())
+        // The original menu/dialog is intentionally not invoked. TNT owns the controls;
+        // the engine is only bound to the active group and receives the selected scene.
         runCatching {
-            engine.javaClass.getMethod("open", Activity::class.java, String::class.java, Runnable::class.java)
-                .invoke(engine, activity, currentGroupId(), Runnable { persistWinter(engine) })
-        }.onFailure { toast(context, "原版圣诞场景打开失败：" + (it.cause?.message ?: it.message)) }
+            engine.javaClass.getMethod("change", String::class.java).invoke(engine, currentGroupId())
+            persistWinter(engine)
+            toast(context, "圣诞场景参数已应用到当前群聊")
+        }.onFailure { toast(context, "圣诞场景应用失败：" + (it.cause?.message ?: it.message)) }
     }
 
     fun previewBasketball(context: Context) {
         val activity = currentGroupActivity(context) ?: return
         val engine = ensureHoops(context, activity) ?: return
         bindHoops(engine, activity, currentGroupId())
+        // Hoops is bound directly to QQ's current group. Do not expose its legacy panel.
         runCatching {
-            engine.javaClass.getMethod("open", Runnable::class.java)
-                .invoke(engine, Runnable { persistHoops(engine) })
-        }.onFailure { toast(context, "原版篮球面板打开失败：" + (it.cause?.message ?: it.message)) }
+            persistHoops(engine)
+            toast(context, "篮球动作已绑定当前群聊；摇一摇控制由 TNT 设置")
+        }.onFailure { toast(context, "篮球动作应用失败：" + (it.cause?.message ?: it.message)) }
     }
 
     private fun currentGroupActivity(context: Context): Activity? {
@@ -153,8 +157,9 @@ internal object TNTOriginalInteractiveRuntime {
         val cfg = ConfigManager.getDefaultConfig()
         val group = currentGroupId()
         if (group.isBlank()) {
-            if (!cfg.getBooleanOrDefault(CHRISTMAS_ENABLED, false)) closeWinter()
-            if (!cfg.getBooleanOrDefault(BASKETBALL_SHAKE, false)) closeHoops()
+            // Never leave a previous group's scene attached after switching to a private chat.
+            closeWinter()
+            closeHoops()
             return
         }
         if (cfg.getBooleanOrDefault(CHRISTMAS_ENABLED, false)) {
@@ -258,7 +263,7 @@ internal object TNTOriginalInteractiveRuntime {
     }
 
     private fun bindWinter(engine: Any, activity: Activity, group: String) {
-        if (winterPeer == group) {
+        if (winterPeer == group && winterActivity.get() === activity) {
             runCatching { engine.javaClass.getMethod("change", String::class.java).invoke(engine, group) }
             return
         }
@@ -268,6 +273,7 @@ internal object TNTOriginalInteractiveRuntime {
                 .invoke(engine, activity, group, roster)
             engine.javaClass.getMethod("change", String::class.java).invoke(engine, group)
             winterPeer = group
+            winterActivity = WeakReference(activity)
         }.onFailure { android.util.Log.e("TNT-QFun", "Original Winter bind failed", it) }
     }
 
@@ -367,6 +373,7 @@ internal object TNTOriginalInteractiveRuntime {
         winterLoader = null
         winterDirectory = null
         winterPeer = ""
+        winterActivity.clear()
     }
 
     @Synchronized
