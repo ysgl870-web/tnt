@@ -684,7 +684,7 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
                     })
                 }.onFailure { Logger.w("BottomShortcutMenu onResume retry hook unavailable: " + it.javaClass.simpleName) }
                 runCatching {
-                    XposedHelpers.findAndHookMethod(clazz, "onWindowFocusChanged", Boolean.TYPE,
+                    XposedHelpers.findAndHookMethod(clazz, "onWindowFocusChanged", Boolean::class.javaPrimitiveType!!,
                         object : XC_MethodHook() {
                             override fun afterHookedMethod(param: MethodHookParam) {
                                 if (param.args.firstOrNull() != true) return
