@@ -479,10 +479,12 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             dividerHeight = dpOf(context, 7)
             clipToPadding = false
             setPadding(0, dpOf(context, 2), 0, dpOf(context, 2))
-            overScrollMode = View.OVER_SCROLL_NEVER
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            isNestedScrollingEnabled = true
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         }
         root.addView(list, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, TNTUi.listHeight(context, filtered.size, rowHeightDp = 92, maxHeightDp = 480)
+            LinearLayout.LayoutParams.MATCH_PARENT, TNTUi.listHeight(context, filtered.size, rowHeightDp = 92, maxHeightDp = 360)
         ))
         root.addView(empty, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dpOf(context, 150)
@@ -575,7 +577,7 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
         }
         refresh("")
 
-        AlertDialog.Builder(context)
+        val libraryDialog = AlertDialog.Builder(context)
             .setTitle("TNT 气泡库 · ${rows.length()} 个")
             .setView(root)
             .setPositiveButton("导出 JSON") { _, _ ->
@@ -586,6 +588,10 @@ object TNTBubbleLibrary : QQMessageViewListener.OnChatViewUpdateListener {
             .setNeutralButton("数据管理") { _, _ -> showImportAndCleanup(context) }
             .setNegativeButton("关闭", null)
             .showTNTStarfield(context)
+        libraryDialog.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            (context.resources.displayMetrics.heightPixels * 0.88f).toInt()
+        )
     }
 
     fun exportJson(): String = JSONObject()
