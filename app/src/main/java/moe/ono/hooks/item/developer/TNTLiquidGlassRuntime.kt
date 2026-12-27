@@ -51,8 +51,14 @@ object TNTLiquidGlassRuntime {
                     override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
                     override fun onActivityStarted(activity: Activity) = Unit
                     override fun onActivityResumed(activity: Activity) {
+                        if (activity.packageName != "com.tencent.mobileqq" && activity.packageName != "com.tencent.tim") return
                         installPageWatcher(activity)
-                        activity.window.decorView.postDelayed({ runCatching { apply(activity) } }, 260L)
+                        // QQ builds AIO and main-page fragments asynchronously; probe after each layout phase.
+                        listOf(260L, 720L, 1500L).forEach { delay ->
+                            activity.window.decorView.postDelayed({
+                                if (!activity.isFinishing && !activity.isDestroyed) runCatching { apply(activity) }
+                            }, delay)
+                        }
                     }
                     override fun onActivityPaused(activity: Activity) = Unit
                     override fun onActivityStopped(activity: Activity) = Unit
@@ -70,6 +76,12 @@ object TNTLiquidGlassRuntime {
                     }
                 })
                 installed = true
+            }
+            // Hook installation may happen after QQ has already resumed its first page.
+            val current = runCatching { ContextUtils.getCurrentActivity() }.getOrNull()
+            if (current != null && (current.packageName == "com.tencent.mobileqq" || current.packageName == "com.tencent.tim")) {
+                installPageWatcher(current)
+                current.window.decorView.postDelayed({ runCatching { apply(current) } }, 500L)
             }
         }
     }
@@ -137,8 +149,9 @@ object TNTLiquidGlassRuntime {
         val chatPage = className.contains("aio") || className.contains("chat") ||
             className.contains("conversation") || containsBottomEditor(root)
         synchronized(pageKinds) { pageKinds[activity] = chatPage }
-        val pageEnabled = cfg.getBooleanOrFalse(
-            if (chatPage) TNTLiquidGlassCenterActivity.KEY_CHAT else TNTLiquidGlassCenterActivity.KEY_MAIN
+        val pageEnabled = cfg.getBooleanOrDefault(
+            if (chatPage) TNTLiquidGlassCenterActivity.KEY_CHAT else TNTLiquidGlassCenterActivity.KEY_MAIN,
+            true
         )
         if (!pageEnabled) { restore(activity); return }
 
@@ -215,7 +228,13 @@ object TNTLiquidGlassRuntime {
             view is ViewGroup && view.height in dp(activity, 24)..dp(activity, 180) &&
                 tokenMatch(view, listOf("bubble", "msg_bubble", "chat_bubble", "aio_item_bg"))
         } else emptyList()
-        val targets = (top + bottom + bubbles).distinct().take(18)
+        // Style existing QQ layout containers, not replacement controls or overlay widgets.
+        // QQ 9.x often nests the actual page surface directly under android.R.id.content.
+        val pageSurface = nodes.filterIsInstance<ViewGroup>().filter { view ->
+            view.parent === root && wide(view, .94f) &&
+                view.height >= rootHeight * .42f && view.childCount > 0 && view !== root
+        }.maxByOrNull { it.width.toLong() * it.height.toLong() }
+        val targets = (top + bottom + bubbles + listOfNotNull(pageSurface)).distinct().take(18)
         if (targets.isEmpty()) return
         val alpha = (opacity * 1.75f).toInt().coerceIn(55, 190)
         val globalTint = cfg.getIntOrDefault(TNTLiquidGlassCenterActivity.KEY_TINT, 0).coerceIn(0, 2)
