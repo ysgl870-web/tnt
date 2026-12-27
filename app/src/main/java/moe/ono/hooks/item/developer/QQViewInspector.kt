@@ -1684,6 +1684,20 @@ private class InspectorOverlay private constructor(
         addRow("⌕  快速查找控件" to { searchControls() }, "◎  页面诊断" to { QQInspectorDiagnostics.show(activity) },
             colors = intArrayOf(TNTColors.accentWarm, TNTColors.ink))
 
+        addSection("QFUN / 互动脚本", "把原脚本的控制入口收进 TNT 悬浮面板；配置由 TNT 管理")
+        addRow("🎄  圣诞互动设置" to {
+            TNTInteractiveFeatureSettings.show(activity, "christmas")
+        }, "🏀  群友篮球设置" to {
+            TNTInteractiveFeatureSettings.show(activity, "basketball")
+        }, colors = intArrayOf(TNTColors.accentWarm, TNTColors.accent))
+        addRow("✦  互动效果说明" to {
+            AlertDialog.Builder(activity)
+                .setTitle("TNT · 互动脚本")
+                .setMessage("圣诞场景和群友篮球的参数在这里统一配置。进入 QQ 群聊后，启用的效果会由 TNT 自动绑定当前会话。原脚本的旧弹窗不会作为配置入口显示。")
+                .setPositiveButton("知道了", null)
+                .showInspectorStyled(activity)
+        }, colors = intArrayOf(TNTColors.ink, TNTColors.accent))
+
         addSection("CLOUD / 云端服务", "Signal Console 云端授权、公告与版本更新")
         addRow("☁  云端与更新设置" to { moe.ono.util.TNTCloudPresence.showSettingsDialog(activity) },
             "⇧  气泡云端备份" to { TNTBubbleLibrary.show(activity) },
