@@ -60,7 +60,15 @@ internal object TNTOriginalInteractiveRuntime {
         override fun onActivityResumed(activity: Activity) {
             if (activity.packageName != "com.tencent.mobileqq") return
             activeActivity = WeakReference(activity)
-            main.postDelayed({ if (activeActivity.get() === activity) syncActivity(activity) }, 220L)
+            // QQNT restores the Activity before its AIO session/contact is ready.
+            // Retry after the chat fragment and peer id have been populated.
+            longArrayOf(220L, 620L, 1180L, 1960L, 2860L).forEach { delay ->
+                main.postDelayed({
+                    if (activeActivity.get() === activity && !activity.isFinishing && !activity.isDestroyed) {
+                        syncActivity(activity)
+                    }
+                }, delay)
+            }
         }
         override fun onActivityPaused(activity: Activity) = Unit
         override fun onActivityStopped(activity: Activity) = Unit
@@ -179,9 +187,20 @@ internal object TNTOriginalInteractiveRuntime {
     private fun ensurePayload(context: Context, folder: String): File {
         val root = File(context.filesDir, "tnt_qfun_original")
         val destination = File(root, folder)
-        if (File(destination, if (folder == "圣诞节快乐") "winter.dex" else "court.dex").isFile) return destination
+        val required = if (folder == "圣诞节快乐") {
+            listOf("winter.dex", "winter.m4a", "圣诞树/core.html", "圣诞树/tree.html")
+        } else {
+            listOf("court.dex", "court.bin")
+        }
+        if (required.all { File(destination, it).isFile }) return destination
+        // A previous interrupted copy must not be mistaken for a complete engine install.
         root.mkdirs()
         copyAssetTree(context, "qfun/$folder", destination)
+        val missing = required.filterNot { File(destination, it).isFile }
+        check(missing.isEmpty()) {
+            "原脚本资源不完整（" + folder + "）：" + missing.joinToString("、") +
+                "；请检查 APK assets/qfun/" + folder
+        }
         return destination
     }
 
