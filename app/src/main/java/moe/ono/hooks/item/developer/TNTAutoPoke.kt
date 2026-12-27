@@ -190,6 +190,7 @@ internal object TNTAutoPoke {
     }
 
     internal fun currentGroup(): String = currentGroupUin
+    internal fun cachedCurrentGroupMembers(): List<TNTGroupMember> = groupMemberCache[currentGroupUin].orEmpty()
 
     internal fun fetchCurrentGroupMembers(callback: (List<TNTGroupMember>) -> Unit) {
         val group = currentGroupUin
