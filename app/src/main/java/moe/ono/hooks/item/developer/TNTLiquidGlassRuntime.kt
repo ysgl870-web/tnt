@@ -158,7 +158,10 @@ object TNTLiquidGlassRuntime {
             val dark = (a.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             var signature = 31 * (root.width * 31 + root.height) + frame.hashCode()
             signature = 31 * signature + System.identityHashCode(frame.top)
+            signature = 31 * signature + System.identityHashCode(frame.top?.background)
             signature = 31 * signature + System.identityHashCode(frame.bottom)
+            signature = 31 * signature + System.identityHashCode(frame.bottom?.background)
+            signature = 31 * signature + System.identityHashCode(root.background)
             signature = 31 * signature + frame.layers.fold(1) { acc, layer ->
                 31 * acc + System.identityHashCode(layer) + layer.width + layer.height + layer.childCount +
                     System.identityHashCode(layer.background)
