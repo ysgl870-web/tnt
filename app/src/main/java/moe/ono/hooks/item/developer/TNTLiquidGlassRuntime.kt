@@ -11,7 +11,6 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
-import android.graphics.drawable.TransitionDrawable
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
@@ -133,7 +132,7 @@ object TNTLiquidGlassRuntime {
             val a = owner.get() ?: return
             if (!active || !host(a)) return
             lastRun = SystemClock.uptimeMillis()
-            runCatching { render(a) }.onFailure { restore() }
+            runCatching { render(a) }.onFailure { lastSignature = null; restore() }
         }
         private fun restore(keep: Set<View> = emptySet(), keepText: Set<TextView> = emptySet()) {
             changes.keys.toList().forEach { view ->
@@ -168,6 +167,14 @@ object TNTLiquidGlassRuntime {
             signature = 31 * signature + cfg.getIntOrDefault(Page.KEY_TINT, 0)
             signature = 31 * signature + cfg.getIntOrDefault(Page.KEY_OPACITY, 76)
             signature = 31 * signature + cfg.getIntOrDefault(Page.KEY_RADIUS, 22)
+            signature = 31 * signature + cfg.getIntOrDefault(Page.KEY_MAIN_TINT, -1)
+            signature = 31 * signature + cfg.getIntOrDefault(Page.KEY_CHAT_TINT, -1)
+            signature = 31 * signature + if (cfg.getBooleanOrFalse(Page.KEY_ENABLED)) 1 else 0
+            signature = 31 * signature + if (cfg.getBooleanOrDefault(Page.KEY_MAIN, true)) 1 else 0
+            signature = 31 * signature + if (cfg.getBooleanOrDefault(Page.KEY_CHAT, true)) 1 else 0
+            signature = 31 * signature + if (InterfaceStateRuntime.enabled()) 1 else 0
+            signature = 31 * signature + (InterfaceStateRuntime.pageColor(true) ?: 0)
+            signature = 31 * signature + (InterfaceStateRuntime.pageColor(false) ?: 0)
             signature = 31 * signature + if (dark) 1 else 0
             if (lastSignature == signature) return
             lastSignature = signature
