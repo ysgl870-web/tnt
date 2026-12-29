@@ -624,12 +624,15 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
                 .getOrDefault(false)
             if (!found && !activity.isFinishing && !activity.isDestroyed) {
                 decor.postDelayed({
-                    runCatching {
-                        if (!activity.isFinishing && !activity.isDestroyed && this.isEnabled && isSupportedChat()) {
-                            scanCurrentBottomToolbar(activity)
-                        }
-                    }.onFailure { Logger.w("BottomShortcutMenu retry scan failed: " + it.javaClass.simpleName) }
-                    finally { synchronized(scanScheduled) { scanScheduled.remove(activity) } }
+                    try {
+                        runCatching {
+                            if (!activity.isFinishing && !activity.isDestroyed && this.isEnabled && isSupportedChat()) {
+                                scanCurrentBottomToolbar(activity)
+                            }
+                        }.onFailure { Logger.w("BottomShortcutMenu retry scan failed: " + it.javaClass.simpleName) }
+                    } finally {
+                        synchronized(scanScheduled) { scanScheduled.remove(activity) }
+                    }
                 }, 850L)
             } else {
                 synchronized(scanScheduled) { scanScheduled.remove(activity) }
