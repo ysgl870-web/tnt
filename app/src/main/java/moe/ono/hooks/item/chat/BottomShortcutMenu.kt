@@ -52,6 +52,7 @@ import moe.ono.util.Logger
 import moe.ono.util.Session
 import moe.ono.util.SyncUtils
 import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.WeakHashMap
 
 @SuppressLint("DiscouragedApi")
@@ -607,33 +608,60 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
     }
 
     private fun scheduleActivityScan(activity: Activity) {
-        val delays = longArrayOf(280L, 760L, 1450L)
-        delays.forEach { delay ->
-            activity.window?.decorView?.postDelayed({
-                runCatching {
-                    if (!activity.isFinishing && !activity.isDestroyed && this.isEnabled && isSupportedChat()) {
-                        scanCurrentBottomToolbar(activity)
-                    }
-                }.onFailure { Logger.w("BottomShortcutMenu resume scan failed: " + it.javaClass.simpleName) }
-            }, delay)
+        synchronized(scanScheduled) {
+            if (!scanScheduled.add(activity)) return
         }
+        val decor = activity.window?.decorView
+        if (decor == null) {
+            synchronized(scanScheduled) { scanScheduled.remove(activity) }
+            return
+        }
+        decor.postDelayed({
+            val found = runCatching {
+                !activity.isFinishing && !activity.isDestroyed && this.isEnabled && isSupportedChat() &&
+                    scanCurrentBottomToolbar(activity)
+            }.onFailure { Logger.w("BottomShortcutMenu resume scan failed: " + it.javaClass.simpleName) }
+                .getOrDefault(false)
+            if (!found && !activity.isFinishing && !activity.isDestroyed) {
+                decor.postDelayed({
+                    runCatching {
+                        if (!activity.isFinishing && !activity.isDestroyed && this.isEnabled && isSupportedChat()) {
+                            scanCurrentBottomToolbar(activity)
+                        }
+                    }.onFailure { Logger.w("BottomShortcutMenu retry scan failed: " + it.javaClass.simpleName) }
+                    finally { synchronized(scanScheduled) { scanScheduled.remove(activity) } }
+                }, 850L)
+            } else {
+                synchronized(scanScheduled) { scanScheduled.remove(activity) }
+            }
+        }, 650L)
     }
 
-    private fun scanCurrentBottomToolbar(activity: Activity) {
-        val root = runCatching { activity.findViewById<ViewGroup>(android.R.id.content) }.getOrNull() ?: return
+    private fun scanCurrentBottomToolbar(activity: Activity): Boolean {
+        val root = runCatching { activity.findViewById<ViewGroup>(android.R.id.content) }.getOrNull() ?: return false
         val density = activity.resources.displayMetrics.density
         val screenHeight = activity.resources.displayMetrics.heightPixels
         val screenWidth = activity.resources.displayMetrics.widthPixels
         val panelClass = runCatching { Initiator.loadClass(Constants.CLAZZ_PANEL_ICON_LINEAR_LAYOUT) }.getOrNull()
         val layouts = ArrayList<LinearLayout>()
+        // Collect visible image ancestors in the same DFS. The old implementation called
+        // collectDescendantImageViews() for every candidate LinearLayout, producing repeated
+        // nested subtree walks (near O(n²)) on QQ's large chat view tree.
+        val imageAncestors = Collections.newSetFromMap(IdentityHashMap<ViewGroup, Boolean>())
         fun walk(view: View) {
+            if (view is ImageView && view.isShown && view.width > 0 && view.height > 0) {
+                var parent = view.parent as? View
+                while (parent != null && parent !== root) {
+                    if (parent is LinearLayout) imageAncestors.add(parent)
+                    parent = parent.parent as? View
+                }
+            }
             if (view is LinearLayout && view.childCount in 1..24 && view.width > screenWidth * .52f) {
                 val location = IntArray(2)
                 runCatching { view.getLocationOnScreen(location) }
                 val height = view.height
                 val bottom = location[1] + height
-                val hasImage = collectDescendantImageViews(view).any { it.isShown && it.width > 0 && it.height > 0 }
-                if (hasImage && height in (dp(activity, 28)..dp(activity, 112)) &&
+                if (height in (dp(activity, 28)..dp(activity, 112)) &&
                     bottom >= screenHeight * .62f && location[1] <= screenHeight * .94f) {
                     layouts.add(view)
                 }
@@ -643,17 +671,19 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
             }
         }
         walk(root)
+        layouts.removeAll { it !in imageAncestors }
         val selected = layouts.firstOrNull { candidate ->
             panelClass != null && panelClass.isAssignableFrom(candidate.javaClass)
         } ?: layouts.minByOrNull { kotlin.math.abs(it.height - dp(activity, 58)) }
         if (selected == null) {
-            Logger.w("BottomShortcutMenu: QQ 9.3.85 bottom toolbar not found after resume scan")
-            return
+            Logger.w("BottomShortcutMenu: QQ bottom toolbar not found after resume scan")
+            return false
         }
         val anchorMode = ConfigManager.getDefaultConfig().getStringOrDefault(ANCHOR_KEY, "both")
         val modes = if (anchorMode == "both") listOf("bubble", "redpacket") else listOf(anchorMode)
         modes.forEach { installConfiguredAnchor(selected, it) }
         Logger.i("BottomShortcutMenu: resume scan attached toolbar candidate=" + selected.javaClass.name)
+        return true
     }
 
     private fun dp(context: Context, value: Int): Int =
@@ -713,6 +743,7 @@ class BottomShortcutMenu : BaseClickableFunctionHookItem() {
         private var componentMethodNameForMainNickNameBlock: String? = null
         private const val MAX_SIZE = 15
         private val splashHookLock = Any()
+        private val scanScheduled: MutableSet<Activity> = Collections.newSetFromMap(WeakHashMap<Activity, Boolean>())
         @Volatile private var splashHookInstalled = false
 
         fun showCFGDialog(context: Context) {
