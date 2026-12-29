@@ -10,6 +10,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.TransitionDrawable
 import android.os.Bundle
 import android.os.SystemClock
@@ -81,7 +82,6 @@ object TNTLiquidGlassRuntime {
     private data class Surface(val role: Int, val color: Int, val dark: Boolean, val radius: Int, val opacity: Int)
     private data class Applied(val before: Drawable?, val after: Drawable, val surface: Surface)
     private const val PAPER = 1
-    private const val CLEAR = 2
     private const val CHROME = 3
     private const val CUSTOM = 4
 
@@ -92,6 +92,7 @@ object TNTLiquidGlassRuntime {
         private var active = false
         private var queued = false
         private var lastRun = 0L
+        private var lastSignature: Int? = null
         private val changes = WeakHashMap<View, Applied>()
         private val labels = WeakHashMap<TextView, Pair<android.content.res.ColorStateList, Int>>()
         fun resume() {
@@ -108,6 +109,7 @@ object TNTLiquidGlassRuntime {
         }
         fun close() { pause(); restore() }
         fun refresh() {
+            lastSignature = null
             val view = decor.get() ?: return
             if (!isGlassEnabled() && !InterfaceStateRuntime.enabled()) { restore(); if (active) { pause(); active = true }; return }
             if (!active) { restore(); return }
@@ -121,7 +123,10 @@ object TNTLiquidGlassRuntime {
         override fun onGlobalLayout() {
             if (!active || queued) return
             // Coalesce bursts without losing the final layout of asynchronous QQ fragments.
-            queued = decor.get()?.postDelayed(this, (lastRun + 260L - SystemClock.uptimeMillis()).coerceAtLeast(0L)) == true
+            // QQ fires global-layout callbacks during scrolling and animated list updates.
+            // Throttle the expensive structural scan; explicit refreshes still apply immediately.
+            val delay = (lastRun + 1_200L - SystemClock.uptimeMillis()).coerceAtLeast(250L)
+            queued = decor.get()?.postDelayed(this, delay) == true
         }
         override fun run() {
             queued = false
@@ -151,9 +156,23 @@ object TNTLiquidGlassRuntime {
             if (!root.isShown || root.width == 0 || root.height == 0) return
             val frame = QQPageFrame.inspect(root, a.javaClass.simpleName)
             val cfg = config
+            val dark = (a.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            var signature = 31 * (root.width * 31 + root.height) + frame.hashCode()
+            signature = 31 * signature + System.identityHashCode(frame.top)
+            signature = 31 * signature + System.identityHashCode(frame.bottom)
+            signature = 31 * signature + frame.layers.fold(1) { acc, layer ->
+                31 * acc + System.identityHashCode(layer) + layer.width + layer.height + layer.childCount +
+                    System.identityHashCode(layer.background)
+            }
+            signature = 31 * signature + cfg.getIntOrDefault(Page.KEY_MODE, 1)
+            signature = 31 * signature + cfg.getIntOrDefault(Page.KEY_TINT, 0)
+            signature = 31 * signature + cfg.getIntOrDefault(Page.KEY_OPACITY, 76)
+            signature = 31 * signature + cfg.getIntOrDefault(Page.KEY_RADIUS, 22)
+            signature = 31 * signature + if (dark) 1 else 0
+            if (lastSignature == signature) return
+            lastSignature = signature
             val glass = isGlassEnabled() && (frame.chat || frame.home) &&
                 cfg.getBooleanOrDefault(if (frame.chat) Page.KEY_CHAT else Page.KEY_MAIN, true)
-            val dark = (a.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             val tint = cfg.getIntOrDefault(if (frame.chat) Page.KEY_CHAT_TINT else Page.KEY_MAIN_TINT, -1)
                 .takeIf { it in 0..2 } ?: cfg.getIntOrDefault(Page.KEY_TINT, 0).coerceIn(0, 2)
             val surface = Surface(PAPER, tint, dark, dpOf(a, cfg.getIntOrDefault(Page.KEY_RADIUS, 22).coerceIn(10, 34)),
@@ -163,11 +182,10 @@ object TNTLiquidGlassRuntime {
             if (glass) {
                 // Replace the actual content plane, not Window.background hidden below QQ's opaque pages.
                 targets[root] = surface
+                // Tint the existing page containers instead of making them transparent.
+                // This preserves QQ's own drawable/content and avoids exposing a blank root.
                 for (layer in frame.layers) {
-                    val background = original(layer) ?: continue
-                    if (!background.isStateful && background !is android.graphics.drawable.RippleDrawable) {
-                        targets[layer] = surface.copy(role = CLEAR)
-                    }
+                    if (layer !== root) targets[layer] = surface
                 }
             }
             fun bar(view: ViewGroup?, top: Boolean) {
@@ -177,10 +195,6 @@ object TNTLiquidGlassRuntime {
                 targets[view] = if (custom != null) surface.copy(role = CUSTOM, color = custom) else surface.copy(role = CHROME)
                 fun visit(v: View, depth: Int) {
                     if (depth > 5 || v.visibility != View.VISIBLE || v is EditText) return
-                    if (v !== view && v.width >= view.width * .86f && v.height >= view.height * .68f &&
-                        (original(v) is ColorDrawable || v.javaClass.simpleName.contains("BlurView"))) {
-                        targets[v] = surface.copy(role = CLEAR)
-                    }
                     if (v is TextView && v.background == null && v.text.isNotEmpty()) {
                         val base = if (dark) 0xff152331.toInt() else 0xffedf5ff.toInt()
                         val bg = if (custom == null) base else compositeOn(custom, base)
@@ -203,18 +217,16 @@ object TNTLiquidGlassRuntime {
                 val old = changes[v]
                 if (old != null && old.surface == spec && old.after === v.background) return@forEach
                 val before = original(v)
-                val next = when (spec.role) {
-                    CLEAR -> ColorDrawable(Color.TRANSPARENT)
+                val overlay = when (spec.role) {
                     CUSTOM -> ColorDrawable(spec.color)
-                    PAPER -> {
-                        val paper = glassPaper(spec.color, spec.dark)
-                        if (cfg.getBooleanOrFalse(Page.KEY_ANIMATION) && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                            TransitionDrawable(arrayOf(ColorDrawable(if (dark) 0xff142434.toInt() else Color.WHITE), paper))
-                                .apply { startTransition(220) }
-                        } else paper
+                    PAPER -> glassPaper(spec.color, spec.dark).apply {
+                        // On existing QQ surfaces the material is a translucent tint layer;
+                        // the original drawable remains underneath and is restored verbatim.
+                        alpha = if (before == null) 232 else 112
                     }
                     else -> glassChrome(a, spec.dark, spec.radius, spec.opacity)
                 }
+                val next = if (before == null) overlay else LayerDrawable(arrayOf(before, overlay))
                 changes[v] = Applied(before, next, spec)
                 v.setSurface(next)
             }
