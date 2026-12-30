@@ -193,6 +193,7 @@ class PageAppearanceFragment : androidx.fragment.app.Fragment() {
                 cfg.edit().putBoolean(KEY_ENABLED, false).putInt(KEY_MODE, 0).apply()
                 QQInterfaceStateDialog.reset(screenActivity)
                 mode.check(native.id)
+                TNTLiquidGlassRuntime.refreshAll()
                 Toast.makeText(screenActivity, "已恢复原生 QQ 界面", Toast.LENGTH_SHORT).show()
             }
         }
