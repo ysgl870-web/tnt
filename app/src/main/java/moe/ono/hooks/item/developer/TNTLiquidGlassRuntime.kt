@@ -165,7 +165,7 @@ object TNTLiquidGlassRuntime {
             val a = owner.get() ?: return
             if (!active || !host(a)) return
             lastRun = SystemClock.uptimeMillis()
-            runCatching { render(a) }.onFailure { lastSignature = null; restore() }
+            runCatching { render(a) }.onFailure { lastSignature = null; lastQuickSignature = null; restore() }
         }
         private fun restore(keep: Set<View> = emptySet(), keepText: Set<TextView> = emptySet()) {
             changes.keys.toList().forEach { view ->
