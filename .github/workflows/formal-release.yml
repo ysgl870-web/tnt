@@ -7,12 +7,12 @@ on:
         description: '正式版本号，例如 1.0.0'
         required: true
         type: string
-        default: '1.0.0'
+        default: '1.0.1'
       version_code:
         description: '必须大于已发布版本的整数 versionCode'
         required: true
         type: string
-        default: '26120723'
+        default: '26123001'
       release_notes:
         description: '正式版更新说明'
         required: true
@@ -59,7 +59,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$TNT_VERSION_NAME" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]{0,39}$ ]]
+          [[ "$TNT_VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$TNT_VERSION_CODE" =~ ^[1-9][0-9]{5,9}$ ]]
 
       - name: Decode and validate permanent release keystore
