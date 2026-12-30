@@ -32,7 +32,7 @@ internal data class QQPageFrame(
             var home = activity == "SplashActivity" || activity == "MainActivity"
             var chat = activity.contains("aio", true) || activity.contains("chat", true)
             var remaining = 550
-            fun visit(v: View, depth: Int, editorBar: ViewGroup?) {
+            fun visit(v: View, depth: Int, editorBar: ViewGroup?, pageAncestor: Boolean) {
                 if (--remaining < 0 || depth > 36 || v.visibility != View.VISIBLE || v.alpha < .05f ||
                     v.width == 0 || v.height == 0 || v.tag == "tnt.qq.inspector.entry") return
                 if (v is EditText && editorBar != null && v.isShown) {
@@ -50,7 +50,9 @@ internal data class QQPageFrame(
                     val isPage = v !== root && v.width >= w * .90f && v.height >= h * .52f &&
                         end >= h * .54f && start <= h * .37f && kotlin.math.abs(loc[0] - left) < w * .08f
                     if (isPage) {
-                        layers += v
+                        // Keep only outermost page planes; nested containers are already
+                        // covered by their ancestor and must not receive another glass layer.
+                        if (!pageAncestor) layers += v
                         if (v.id == PAGE_950) home = true
                     }
                     if (!isList && v.height in (30 * px).toInt()..(175 * px).toInt() && v.childCount > 0) {
@@ -81,10 +83,10 @@ internal data class QQPageFrame(
                 }
                 if (!isList) for (i in v.childCount - 1 downTo 0) {
                     if (remaining <= 0) break
-                    visit(v.getChildAt(i), depth + 1, editorCandidate)
+                    visit(v.getChildAt(i), depth + 1, editorCandidate, pageAncestor || isPage)
                 }
             }
-            visit(root, 0, null)
+            visit(root, 0, null, false)
             return QQPageFrame(home, chat, layers, bestTop, bestBottom)
         }
     }
