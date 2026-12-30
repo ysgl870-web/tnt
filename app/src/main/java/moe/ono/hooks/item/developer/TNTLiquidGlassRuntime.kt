@@ -92,6 +92,7 @@ object TNTLiquidGlassRuntime {
         private var queued = false
         private var lastRun = 0L
         private var lastSignature: Int? = null
+        private var lastQuickSignature: Int? = null
         private val changes = WeakHashMap<View, Applied>()
         private val labels = WeakHashMap<TextView, Pair<android.content.res.ColorStateList, Int>>()
         fun resume() {
@@ -109,6 +110,7 @@ object TNTLiquidGlassRuntime {
         fun close() { pause(); restore() }
         fun refresh() {
             lastSignature = null
+            lastQuickSignature = null
             val view = decor.get() ?: return
             if (!isGlassEnabled() && !InterfaceStateRuntime.enabled()) { restore(); if (active) { pause(); active = true }; return }
             if (!active) { restore(); return }
@@ -121,11 +123,42 @@ object TNTLiquidGlassRuntime {
         }
         override fun onGlobalLayout() {
             if (!active || queued) return
-            // Coalesce bursts without losing the final layout of asynchronous QQ fragments.
-            // QQ fires global-layout callbacks during scrolling and animated list updates.
-            // Throttle the expensive structural scan; explicit refreshes still apply immediately.
-            val delay = (lastRun + 1_200L - SystemClock.uptimeMillis()).coerceAtLeast(250L)
+            val activity = owner.get() ?: return
+            val root = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
+            // Most QQ global-layout callbacks are caused by RecyclerView scrolling or
+            // item animations. Compare a bounded shallow signature first; do not run
+            // the expensive structural inspector unless the page tree actually changed.
+            val quick = quickSignature(root)
+            if (lastQuickSignature == quick) return
+            lastQuickSignature = quick
+            val delay = (lastRun + 400L - SystemClock.uptimeMillis()).coerceAtLeast(120L)
             queued = decor.get()?.postDelayed(this, delay) == true
+        }
+
+        private fun quickSignature(root: ViewGroup): Int {
+            var signature = 31 * (root.width * 31 + root.height) + root.childCount
+            var remaining = 96
+            fun visit(view: View, depth: Int) {
+                if (remaining-- <= 0 || depth > 3 || view.visibility != View.VISIBLE) return
+                val group = view as? ViewGroup
+                val type = view.javaClass.simpleName
+                signature = 31 * signature + System.identityHashCode(view)
+                signature = 31 * signature + view.width
+                signature = 31 * signature + view.height
+                signature = 31 * signature + view.id
+                signature = 31 * signature + System.identityHashCode(view.background)
+                signature = 31 * signature + (group?.childCount ?: 0)
+                if (group != null && !type.contains("RecyclerView", true) &&
+                    !type.contains("ListView", true) && !type.contains("GridView", true)
+                ) {
+                    for (i in 0 until minOf(group.childCount, 12)) {
+                        if (remaining <= 0) break
+                        visit(group.getChildAt(i), depth + 1)
+                    }
+                }
+            }
+            visit(root, 0)
+            return signature
         }
         override fun run() {
             queued = false
@@ -154,6 +187,7 @@ object TNTLiquidGlassRuntime {
             val root = a.findViewById<ViewGroup>(android.R.id.content) ?: return
             if (!root.isShown || root.width == 0 || root.height == 0) return
             val frame = QQPageFrame.inspect(root, a.javaClass.simpleName)
+            lastQuickSignature = quickSignature(root)
             val cfg = config
             val dark = (a.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             var signature = 31 * (root.width * 31 + root.height) + frame.hashCode()
@@ -190,21 +224,24 @@ object TNTLiquidGlassRuntime {
             val targets = LinkedHashMap<View, Surface>()
             val textTargets = HashSet<TextView>()
             if (glass) {
-                // Replace the actual content plane, not Window.background hidden below QQ's opaque pages.
-                targets[root] = surface
-                // Tint the existing page containers instead of making them transparent.
-                // This preserves QQ's own drawable/content and avoids exposing a blank root.
-                for (layer in frame.layers) {
-                    if (layer !== root) targets[layer] = surface
-                }
+                // Prefer the outermost detected page plane. Applying the same translucent
+                // material to every nested page container compounds overdraw and darkens
+                // the UI several times. Fall back to the content root only when no plane
+                // can be identified on this QQ build.
+                val planes = frame.layers
+                if (planes.isEmpty()) targets[root] = surface
+                else planes.forEach { targets[it] = surface }
             }
             fun bar(view: ViewGroup?, top: Boolean) {
                 view ?: return
                 val custom = InterfaceStateRuntime.pageColor(top)
                 if (!glass && custom == null) return
                 targets[view] = if (custom != null) surface.copy(role = CUSTOM, color = custom) else surface.copy(role = CHROME)
+                var remainingLabels = 96
                 fun visit(v: View, depth: Int) {
-                    if (depth > 5 || v.visibility != View.VISIBLE || v is EditText) return
+                    if (remainingLabels-- <= 0 || depth > 3 ||
+                        v.visibility != View.VISIBLE || v is EditText
+                    ) return
                     if (v is TextView && v.background == null && v.text.isNotEmpty()) {
                         val base = if (dark) 0xff152331.toInt() else 0xffedf5ff.toInt()
                         val bg = if (custom == null) base else compositeOn(custom, base)
@@ -217,7 +254,15 @@ object TNTLiquidGlassRuntime {
                             if (v.currentTextColor != color) v.setTextColor(color)
                         }
                     }
-                    if (v is ViewGroup) for (i in 0 until minOf(40, v.childCount)) visit(v.getChildAt(i), depth + 1)
+                    if (v is ViewGroup &&
+                        !v.javaClass.simpleName.contains("RecyclerView", true) &&
+                        !v.javaClass.simpleName.contains("ListView", true)
+                    ) {
+                        for (i in 0 until minOf(16, v.childCount)) {
+                            if (remainingLabels <= 0) break
+                            visit(v.getChildAt(i), depth + 1)
+                        }
+                    }
                 }
                 visit(view, 0)
             }
@@ -232,7 +277,8 @@ object TNTLiquidGlassRuntime {
                     PAPER -> glassPaper(spec.color, spec.dark).apply {
                         // On existing QQ surfaces the material is a translucent tint layer;
                         // the original drawable remains underneath and is restored verbatim.
-                        alpha = if (before == null) 232 else 112
+                        alpha = if (before == null) spec.opacity.coerceAtMost(168)
+                            else (spec.opacity * 0.42f).toInt().coerceIn(32, 120)
                     }
                     else -> glassChrome(a, spec.dark, spec.radius, spec.opacity)
                 }
