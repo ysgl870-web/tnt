@@ -44,10 +44,11 @@ internal data class QQPageFrame(
                 if (type.contains("webview") || type.contains("inspectoroverlay")) return
                 val isList = v is AbsListView || lists.containsMatchIn(type)
                 var editorCandidate = editorBar
+                var isPage = false
                 if (v.width >= w * .74f && visible.width() >= w * .67f) {
                     v.getLocationOnScreen(loc)
                     val start = loc[1] - y; val end = start + v.height
-                    val isPage = v !== root && v.width >= w * .90f && v.height >= h * .52f &&
+                    isPage = v !== root && v.width >= w * .90f && v.height >= h * .52f &&
                         end >= h * .54f && start <= h * .37f && kotlin.math.abs(loc[0] - left) < w * .08f
                     if (isPage) {
                         // Keep the deepest full-page surface on each branch. Its background
