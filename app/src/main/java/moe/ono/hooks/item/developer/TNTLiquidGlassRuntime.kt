@@ -228,9 +228,14 @@ object TNTLiquidGlassRuntime {
                 // material to every nested page container compounds overdraw and darkens
                 // the UI several times. Fall back to the content root only when no plane
                 // can be identified on this QQ build.
-                val planes = frame.layers
-                if (planes.isEmpty()) targets[root] = surface
-                else planes.forEach { targets[it] = surface }
+                // Never paint the decor/content root as a fallback. On QQ builds
+                // where page-plane detection is uncertain, a root-sized translucent
+                // drawable still becomes a full-screen veil and can hide the entire UI.
+                // Only decorate positively identified, non-root QQ page containers.
+                frame.layers.asSequence()
+                    .filter { it !== root && it.isShown && it.width >= root.width * .82f }
+                    .distinct()
+                    .forEach { targets[it] = surface }
             }
             fun bar(view: ViewGroup?, top: Boolean) {
                 view ?: return
@@ -277,8 +282,12 @@ object TNTLiquidGlassRuntime {
                     PAPER -> glassPaper(spec.color, spec.dark).apply {
                         // On existing QQ surfaces the material is a translucent tint layer;
                         // the original drawable remains underneath and is restored verbatim.
-                        alpha = if (before == null) spec.opacity.coerceAtMost(168)
-                            else (spec.opacity * 0.42f).toInt().coerceIn(32, 120)
+                        // Keep the QQ content dominant: glass is a subtle tint,
+                        // not an opaque replacement background. Empty surfaces get an
+                        // even lighter treatment because there is no original drawable
+                        // to preserve beneath the material.
+                        alpha = if (before == null) spec.opacity.coerceAtMost(88)
+                            else (spec.opacity * 0.22f).toInt().coerceIn(24, 64)
                     }
                     else -> glassChrome(a, spec.dark, spec.radius, spec.opacity)
                 }
