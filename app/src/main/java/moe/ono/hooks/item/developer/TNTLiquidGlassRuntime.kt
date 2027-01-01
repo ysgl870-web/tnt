@@ -314,7 +314,11 @@ internal fun glassPaper(tint: Int, dark: Boolean): GradientDrawable {
         else -> if (dark) intArrayOf(0xff192e48.toInt(), 0xff101c30.toInt(), 0xff203b4e.toInt())
              else intArrayOf(0xffcae4fa.toInt(), 0xffedf3ff.toInt(), 0xffc0e5ef.toInt())
     }
-    return GradientDrawable(GradientDrawable.Orientation.TL_BR, colors)
+    return GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply {
+        // A restrained specular edge gives the material a glass-like boundary
+        // without adding another full-screen overlay or expensive blur pass.
+        setStroke(1, if (dark) 0x557fb9e8 else 0x88ffffff.toInt())
+    }
 }
 
 internal fun glassChrome(context: Context, dark: Boolean, radius: Int, opacity: Int): Drawable {
